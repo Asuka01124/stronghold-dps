@@ -55,11 +55,11 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement) {
     for (let n = 0; n <= 3; n += 1) {
       const value = ceiling * n / 3
       const py = y(value)
-      ctx.strokeStyle = '#e9ebee'
+      ctx.strokeStyle = '#e4e6e2'
       ctx.beginPath()
       ctx.moveTo(left, py)
       ctx.lineTo(right, py)
-      ctx.stroke()
+      if (n === 0) ctx.stroke()
       ctx.fillText(compact(value), left - 9, py)
     }
     ctx.fillStyle = '#646b74'
@@ -81,7 +81,7 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement) {
     results.forEach((result, index) => {
       if (index === 0) {
         const fill = ctx.createLinearGradient(0, top, 0, bottom)
-        fill.addColorStop(0, 'rgba(36, 112, 229, .12)')
+        fill.addColorStop(0, 'rgba(56, 129, 197, .09)')
         fill.addColorStop(1, 'rgba(36, 112, 229, .015)')
         ctx.beginPath()
         drawLine(result.points)
@@ -92,7 +92,7 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement) {
       }
       ctx.beginPath()
       drawLine(result.points)
-      ctx.strokeStyle = index === 0 ? '#2672e6' : '#292b30'
+      ctx.strokeStyle = index === 0 ? '#3881c5' : '#292b30'
       ctx.lineWidth = index === 0 ? 2 : 1.6
       ctx.setLineDash(index === 0 ? [] : [4, 3])
       ctx.stroke()

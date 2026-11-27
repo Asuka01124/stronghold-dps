@@ -27,6 +27,7 @@ function restoreState(): State {
 }
 
 let state = restoreState()
+let gearOpen = false
 let advancedOpen = false
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 let pickerMode: 'switch' | 'example' = 'switch'
@@ -36,43 +37,34 @@ const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 })
 const dps = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const signed = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, signDisplay: 'exceptZero' })
 
+const paths = {
+  mark: '<path d="M10 10H6a4 4 0 1 1 4-4v4Zm4 0V6a4 4 0 1 1 4 4h-4ZM10 14v4a4 4 0 1 1-4-4h4Zm4 0h4a4 4 0 1 1-4 4v-4Z"/>',
+  more: '<circle cx="4" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="20" cy="12" r="1" />',
+  user: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20v-2a7 6 0 0 1 14 0v2"/>',
+  target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',
+  layers: '<path d="m3 8 9-5 9 5-9 5-9-5Zm0 5 9 5 9-5m-18 4 9 5 9-5"/>',
+  gear: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8 10h8m-8 4h5"/>',
+  sliders: '<path d="M3 7h6m4 0h8M3 17h11m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="16" cy="17" r="2"/>',
+}
+function icon(name: keyof typeof paths) {
+  return `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`
+}
+
 const app = document.querySelector<HTMLDivElement>('#app')!
 app.innerHTML = `
   <header class="site-header">
-    <div class="header-inner">
-      <a class="brand" href="./" aria-label="卫戍伤害实验室首页"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>卫戍伤害实验室</a>
-      <nav class="nav" aria-label="主导航">
-        <a href="#workbench" aria-current="page">计算台</a>
-        <button type="button" data-action="rules">计算说明</button>
-      </nav>
-      <button type="button" class="quiet-button share-button" data-action="share"><span class="link-icon" aria-hidden="true"></span>复制链接</button>
-    </div>
+    <a class="brand" href="./">${icon('mark')}卫戍伤害实验室</a>
+    <button class="round-button" data-action="more" aria-label="更多操作" aria-haspopup="dialog">${icon('more')}</button>
   </header>
   <main id="workbench" class="page">
-    <div class="page-heading">
-      <div>
-        <p class="season"><span class="dot"></span>规程 · 序列Ⅰ</p>
-        <h1>Boss DPS 计算</h1>
-        <p class="lede">调整干员、装备与盟约，查看单个技能窗口内的输出。</p>
-      </div>
-      <div class="page-actions">
-        <button class="button secondary" type="button" data-action="examples">载入示例</button>
-        <button class="button primary" id="compare-button" type="button" data-action="compare"><span class="plus" aria-hidden="true">+</span> 复制方案做对比</button>
-      </div>
-    </div>
+    <header class="page-heading"><h1>伤害计算</h1></header>
+    <div class="toolbar"><div id="scenario-tabs"></div><button id="compare-button" data-action="compare"></button></div>
     <div class="workbench">
-      <section class="configuration" aria-labelledby="config-title">
-        <div class="section-heading">
-          <h2 id="config-title">作战配置</h2>
-          <div id="scenario-tabs"></div>
-        </div>
+      <section class="configuration" aria-label="作战配置">
         <div id="form-controls"></div>
       </section>
       <section class="output" aria-labelledby="result-title">
-        <div class="section-heading result-heading">
-          <h2 id="result-title">计算结果</h2>
-          <button class="status" type="button" data-action="rules"><span class="dot"></span>理论估算</button>
-        </div>
+        <h2 id="result-title"><span class="dot"></span>理论 DPS</h2>
         <div class="summary" id="summary" aria-live="polite"></div>
         <section class="result-section trend" aria-labelledby="trend-title">
           <div class="subheading"><h3 id="trend-title">累计伤害</h3><div id="legend"></div></div>
@@ -81,16 +73,20 @@ app.innerHTML = `
             <span class="chart-tooltip" id="chart-tooltip" aria-hidden="true" hidden></span>
           </div>
         </section>
-        <section class="result-section breakdown" aria-labelledby="breakdown-title">
-          <div class="subheading"><h3 id="breakdown-title">伤害明细</h3><span id="damage-caption"></span></div>
+        <details class="result-section breakdown">
+          <summary>伤害明细<span id="damage-caption"></span><i class="chevron"></i></summary>
           <div id="damage-rows"></div>
-        </section>
-        <p class="result-note" id="result-note"></p>
+          <p class="result-note" id="result-note"></p>
+        </details>
       </section>
     </div>
-    <footer class="footer"><span>数据版本 · 11 月 16 日热修</span><button type="button" data-action="rules">数据来源与计算口径</button></footer>
   </main>
-  <div class="mobile-result"><span><strong id="mobile-dps"></strong> DPS</span><button type="button" class="button secondary" data-action="result">查看结果</button></div>
+  <div class="mobile-result"><span><i class="dot"></i><strong id="mobile-dps"></strong> DPS</span><button data-action="result">查看结果 ↓</button></div>
+  <dialog class="dialog" id="more-dialog" aria-labelledby="more-title">
+    <div class="dialog-body"><div class="dialog-header"><h2 id="more-title">更多操作</h2><button class="close-button" data-action="close" aria-label="关闭">×</button></div>
+      <div class="action-list"><button data-action="examples">载入示例</button><button data-action="share">复制配置链接</button><button data-action="rules">计算说明与来源</button></div>
+    </div>
+  </dialog>
   <dialog class="dialog" id="operator-dialog" aria-labelledby="picker-title">
     <div class="dialog-body">
       <div class="dialog-header"><h2 id="picker-title">选择干员</h2><button class="close-button" type="button" data-action="close" aria-label="关闭">×</button></div>
@@ -105,7 +101,7 @@ app.innerHTML = `
         <dt>伤害窗口</dt><dd>按领袖轮 20 逻辑帧、理论间隔就近取整，用固定节奏估算出手。表中的累计伤害按简化命中时序绘制。</dd>
         <dt>目标血量</dt><dd>默认按所选起始血量的阶段计算完整一轮。打开「随伤害推进血量」会逐段扣血、应用胄的阶段减伤，并在归零时停止统计。DPS 始终使用完整技能窗口作分母。</dd>
         <dt>本版效果范围</dt><dd>支持两位样例干员与所列配置。灵巧按已覆盖计算，奥术按基础附伤计算。维什戴尔的过载命中数由你指定，余震并入当次出手。残影爆炸、实际前摇与弹道、额外减抗、掉帧和吞伤均待验证。</dd>
-        <dt>参考资料</dt><dd class="source-list">${sourceLinks.map(([label, href]) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('')}</dd>
+        <dt>参考资料 · 11 月 16 日热修</dt><dd class="source-list">${sourceLinks.map(([label, href]) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('')}</dd>
       </dl>
     </div>
   </dialog>
@@ -146,16 +142,15 @@ function renderControls() {
     ? `<div class="segments small" aria-label="正在编辑的方案">
         <button type="button" data-action="scenario-a" aria-pressed="${state.editing === 'a'}">方案 A</button>
         <button type="button" data-action="scenario-b" aria-pressed="${state.editing === 'b'}">方案 B</button>
-      </div>` : '<span class="context-label">方案 A</span>'
-  element('compare-button').innerHTML = state.b ? '结束对比' : '<span class="plus" aria-hidden="true">+</span> 复制方案做对比'
-  element('compare-button').className = state.b ? 'button secondary' : 'button primary'
+      </div>` : '<span class="current-plan">方案 A</span>'
+  element('compare-button').innerHTML = state.b ? '结束对比' : '<span aria-hidden="true">＋</span> 对比方案'
   const gearOptions = Object.entries(equipment).map(([id, item]): [string, string] => [id, item.name])
   element('form-controls').innerHTML = `
     <section class="form-group">
-      <div class="subheading"><h3>干员与技能</h3><span>${op.family}</span></div>
+      <div class="subheading"><h3>${icon('user')}干员</h3></div>
       <div class="two-up">
-        <div class="field"><span>干员</span><button class="field-button" type="button" data-action="operator" aria-label="选择干员，当前 ${op.name}">${op.name}<i class="chevron" aria-hidden="true"></i></button></div>
-        <div class="field"><span>技能</span><div class="field-static"><strong>${op.code}</strong> ${op.skill}</div></div>
+        <div class="field"><button class="field-button" type="button" data-action="operator" aria-label="选择干员，当前 ${op.name}">${op.name}<i class="chevron" aria-hidden="true"></i></button></div>
+        <div class="field"><div class="field-static"><strong>${op.code}</strong> ${op.skill}</div></div>
       </div>
       <div class="state-row">
         <div class="segments" aria-label="干员状态">
@@ -166,23 +161,23 @@ function renderControls() {
       </div>
     </section>
     <section class="form-group">
-      <div class="subheading"><h3>测试目标</h3><span>${scenario.boss === 'dummy' ? '定值测试' : '终极模拟'}</span></div>
+      <div class="subheading"><h3>${icon('target')}目标</h3></div>
       ${select('boss', scenario.boss, Object.entries(bosses).map(([id, b]) => [id, b.name + (id === 'armorCore' ? ' · 隐秘核心' : '')]), '选择 Boss')}
       <div class="target-meta"><span>防御 <b>${integer.format(boss.defense)}</b></span><span>法抗 <b>${boss.resistance}</b></span><span>最大生命 <b>${boss.hp > 0 ? integer.format(boss.hp) : '—'}</b></span></div>
     </section>
     <section class="form-group covenant-group">
-      <div class="subheading"><h3>盟约</h3><span>填写领袖轮层数</span></div>
+      <div class="subheading"><h3>${icon('layers')}盟约</h3></div>
       <div class="covenant"><div><strong>灵巧</strong><span id="agile-status"></span></div>${numberInput('agile', scenario.agile, '灵巧层数', '层')}${switchField('agileOn', scenario.agileOn, '灵巧覆盖')}</div>
       <div class="covenant"><div><strong>奥术</strong><span id="arcane-status"></span></div>${numberInput('arcane', scenario.arcane, '奥术层数', '层')}${switchField('arcaneOn', scenario.arcaneOn, '奥术已激活')}</div>
     </section>
-    <section class="form-group gear-group">
-      <div class="subheading"><h3>装备</h3><span>${Array.from({ length: slots }, (_, i) => scenario.gear[i]).filter(id => id && id !== 'none').length} / ${slots} 件</span></div>
+    <details class="gear-group" id="gear"${gearOpen ? ' open' : ''}>
+      <summary>${icon('gear')}装备<span>${Array.from({ length: slots }, (_, i) => scenario.gear[i]).filter(id => id && id !== 'none').length} / ${slots} 件</span><i class="chevron"></i></summary>
       <div class="gear-grid">
         ${Array.from({ length: slots }, (_, i) => select(`gear-${i}`, scenario.gear[i] ?? 'none', gearOptions, `装备栏 ${i + 1}`)).join('')}
       </div>
-    </section>
+    </details>
     <details id="advanced" class="advanced"${advancedOpen ? ' open' : ''}>
-      <summary>进阶参数<span>策略、支援与目标状态</span><i class="chevron" aria-hidden="true"></i></summary>
+      <summary>${icon('sliders')}进阶参数<i class="chevron" aria-hidden="true"></i></summary>
       <div class="advanced-body">
         <div class="advanced-grid">
           <div class="field"><span>Boss 起始血量</span>${numberInput('hp', scenario.hp, 'Boss 起始血量', '%', 0.1)}</div>
@@ -199,6 +194,8 @@ function renderControls() {
       </div>
     </details>
   `
+  const gear = element<HTMLDetailsElement>('gear')
+  gear.addEventListener('toggle', () => { gearOpen = gear.open })
   const advanced = element<HTMLDetailsElement>('advanced')
   advanced.addEventListener('toggle', () => { advancedOpen = advanced.open })
 }
@@ -223,13 +220,13 @@ function renderResult() {
   const result = state.editing === 'b' && b ? b : a
   const op = operators[scenario.operator]
   const boss = bosses[scenario.boss]
-  element('agile-status').textContent = scenario.agileOn ? '攻速加成 · 已覆盖本干员' : '灵巧效果关闭'
+  element('agile-status').textContent = scenario.agileOn ? '攻速加成生效' : '已关闭'
   element('arcane-status').textContent = result.arcaneActive ? '奥术附伤已生效'
-    : hasArcane(scenario) ? '已有奥术归属 · 盟约未激活' : '可用转职或手动指定归属'
+    : hasArcane(scenario) ? '盟约未激活' : '需奥术归属'
   element('mobile-dps').textContent = dps.format(result.dps)
   element('summary').innerHTML = `
-    <p class="result-context">${op.name} · ${op.skill} <span>/</span> ${boss.name}${scenario.boss === 'armorCore' ? ' · 隐秘核心' : ''}</p>
-    <p class="dps-value" id="dps-value">${dps.format(result.dps)} <span>DPS</span></p>
+    <p class="dps-value" id="dps-value">${dps.format(result.dps)}</p>
+    <p class="result-context">${op.name} · ${op.skill} <span>→</span> ${boss.name}${scenario.boss === 'armorCore' ? ' · 隐秘核心' : ''}</p>
     <div class="metrics">
       ${metric('技能总伤', integer.format(result.total))}
       ${metric('出手次数', integer.format(result.shots), '次')}
@@ -237,7 +234,7 @@ function renderResult() {
     </div>
     ${b ? comparison(a, b) : ''}
   `
-  element('legend').innerHTML = b ? '<span class="legend-item"><i></i>方案 A</span><span class="legend-item alt"><i></i>方案 B</span>' : '<span class="legend-item"><i></i>技能窗口</span>'
+  element('legend').innerHTML = b ? '<span class="legend-item"><i></i>方案 A</span><span class="legend-item alt"><i></i>方案 B</span>' : `<span>${result.window} 秒</span>`
   renderChart(b ? [a, b] : [result])
   element('damage-caption').textContent = `${result.window} 秒 · ${bossFps} 逻辑帧/秒`
   element('damage-rows').innerHTML = result.rows.length ? `<table aria-label="伤害明细">
@@ -317,6 +314,11 @@ app.addEventListener('click', event => {
     button.closest('dialog')?.close()
     return
   }
+  if (action === 'more') {
+    element<HTMLDialogElement>('more-dialog').showModal()
+    return
+  }
+  if (button.closest('#more-dialog')) element<HTMLDialogElement>('more-dialog').close()
   if (action === 'share') {
     void share()
     return
