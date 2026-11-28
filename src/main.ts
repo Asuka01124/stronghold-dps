@@ -39,6 +39,7 @@ const signed = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, signDi
 const paths = {
   mark: '<path d="M10 10H6a4 4 0 1 1 4-4v4Zm4 0V6a4 4 0 1 1 4 4h-4ZM10 14v4a4 4 0 1 1-4-4h4Zm4 0h4a4 4 0 1 1-4 4v-4Z"/>',
   folder: '<path d="M3 6h6l2 2h10v12H3z"/><path d="M3 10h18"/>',
+  search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
 }
 function icon(name: keyof typeof paths) {
   return `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`
@@ -101,18 +102,37 @@ function escape(value: string) {
   return value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!)
 }
 
-function selectField(key: string, label: string, value: string, choices: Choice[]) {
-  return `<label class="field"><span>${label}</span><select data-select="${key}">${choices.map(([id, name]) =>
-    `<option value="${escape(id)}"${id === value ? ' selected' : ''}>${escape(name)}</option>`).join('')}</select></label>`
+function selectField(key: 'tier' | 'skill' | 'module', label: string, value: string, choices: Choice[]) {
+  const chosen = choices.find(([id]) => id === value)?.[1] ?? choices[0]?.[1] ?? '未选择'
+  const menuId = `field-options-${key}`
+  return `<div class="field field-select">
+    <span id="field-label-${key}">${escape(label)}</span>
+    <div class="field-select-control">
+      <button class="field-select-trigger" type="button" data-action="field-select" data-select-field="${key}" role="combobox"
+        aria-labelledby="field-label-${key}" aria-controls="${menuId}" aria-expanded="false" aria-haspopup="listbox"${key === 'skill' && !value ? ' disabled' : ''}>
+        <span>${escape(chosen)}</span><i class="field-select-arrow" aria-hidden="true"></i>
+      </button>
+      <div class="field-select-options" id="${menuId}" role="listbox" aria-labelledby="field-label-${key}" hidden inert>
+        ${choices.map(([id, name], index) => `<div class="field-select-option" id="${menuId}-${index}" role="option" aria-selected="${id === value}" data-field-option="${escape(id)}">
+          <span>${escape(name)}</span>${id === value ? '<span class="field-select-check" aria-hidden="true">✓</span>' : ''}
+        </div>`).join('')}
+      </div>
+    </div>
+  </div>`
+}
+
+function isPlainPicker(key: string) {
+  return key === 'operator' || key === 'boss'
 }
 
 function inlinePicker(key: string, label: string, content: string, className = 'picker-trigger') {
   const headerAction = className === 'header-action'
+  const plain = isPlainPicker(key)
   const search = `<input type="search" data-picker-search aria-label="搜索${label}" placeholder="${key === 'operator' ? '搜索名称或简称' : '搜索'}" aria-controls="picker-${key}" autocomplete="off" hidden />`
-  return `<div class="inline-picker">
+  return `<div class="inline-picker${plain ? ' inline-picker--plain' : ''}">
     <div class="picker-heading">
       <button class="${className}" type="button" data-action="choose" data-key="${key}" aria-expanded="false" aria-controls="picker-${key}">${content}${headerAction ? '' : '<i class="chevron" aria-hidden="true"></i>'}</button>
-      ${headerAction ? '' : search}
+      ${headerAction ? '' : plain ? `<label class="picker-search">${icon('search')}${search}</label>` : search}
     </div>
     <div id="picker-${key}" class="picker-panel" data-picker-panel hidden>
       ${headerAction ? search : ''}
@@ -165,7 +185,8 @@ function showBondInfo(id: string) {
   const previous = app.querySelector<HTMLButtonElement>(`[data-action="bond-info"][data-id="${explainedBond}"]`)
   previous?.setAttribute('aria-expanded', 'false')
   explainedBond = id
-  element('bond-info').hidden = !id
+  const panel = element('bond-info')
+  panel.inert = panel.hidden = !id
   if (!id) return
   const button = app.querySelector<HTMLButtonElement>(`[data-action="bond-info"][data-id="${id}"]`)
   button?.setAttribute('aria-expanded', 'true')
@@ -178,6 +199,7 @@ function renderControls() {
   const scenario = current()
   const op = operators[scenario.operator]
   const stats = profile(scenario)
+  const bondNames = stats.bondIds.map(id => bonds[id]?.name).filter(Boolean).join(' / ')
   const skill = selectedSkill(scenario)
   const boss = bosses[scenario.boss]
   const slots = slotCount(scenario)
@@ -199,9 +221,11 @@ function renderControls() {
           <button type="button" data-action="normal" aria-pressed="${!scenario.elite}">初始</button>
           <button type="button" data-action="elite" aria-pressed="${scenario.elite}">精锐</button>
         </div>
-        <span>${catalog.roman[scenario.tier]} 阶 · ${op.source}</span>
+        <span class="state-meta">
+          <span>${catalog.roman[scenario.tier]} 阶 · ${op.source}</span>
+          ${bondNames ? `<span>${escape(bondNames)}</span>` : ''}
+        </span>
       </div>
-      ${stats.bondIds.length ? `<div class="training">固有盟约 · ${stats.bondIds.map(id => bonds[id]?.name).filter(Boolean).map(escape).join(' / ')}</div>` : ''}
       ${Object.keys(op.tiers).length > 1 ? selectField('tier', '自选阶级', String(scenario.tier),
         Object.keys(op.tiers).map(tier => [tier, `${catalog.roman[Number(tier)]} 阶`])) : ''}
       ${selectField('skill', '技能', scenario.skill, stats.skillOptions.length ? stats.skillOptions.map(item =>
@@ -382,13 +406,16 @@ function renderPicker({ key, search, group, list }: Picker) {
   const selection = key === 'operator' ? scenario.operator : key === 'boss' ? scenario.boss
     : key === 'strategy' ? scenario.strategy || 'none' : key.startsWith('gear-') ? scenario.gear[Number(key.slice(5))] ?? 'none' : ''
   const reference = key === 'reference'
+  const plain = isPlainPicker(key)
   const rows = pickerRows(key, group.value).filter(row => `${row.name} ${row.keyword ?? ''}`.toLowerCase().includes(query))
   list.innerHTML = rows.map(row => {
     const description = escape(row.description ?? '')
-    const summary = `<span class="picker-row-label"><strong>${escape(row.name)}</strong>${description ? `<small>${description}</small>` : ''}</span>`
+    const selected = row.id === selection
+    const summary = `<span class="picker-row-label"><strong>${escape(row.name)}</strong>${description && !plain ? `<small>${description}</small>` : ''}</span>`
     const tag = row.tag ? `<span class="picker-tag">${escape(row.tag)}</span>` : ''
     if (reference) return `<details class="reference-item"><summary class="picker-row">${summary}${tag}<i class="chevron" aria-hidden="true"></i></summary><p>${description}</p></details>`
-    return `<button type="button" class="picker-row" data-action="pick" data-id="${escape(row.id)}"${row.id === selection ? ' aria-current="true"' : ''}${description ? ` title="${description}"` : ''}>${summary}${tag}</button>`
+    const check = plain && selected ? '<span class="picker-check" aria-hidden="true">✓</span>' : ''
+    return `<button type="button" class="picker-row" data-action="pick" data-id="${escape(row.id)}"${selected ? ' aria-current="true"' : ''}${description ? ` title="${description}"` : ''}>${summary}${tag}${check}</button>`
   }).join('') || `<p class="empty" role="status">${key === 'operator' ? '没有匹配的干员' : '没有匹配的记录'}</p>`
   list.scrollTop = 0
 }
@@ -398,6 +425,7 @@ function closePicker(restoreFocus = false) {
   const { button, panel, search } = activePicker
   activePicker = undefined
   button.setAttribute('aria-expanded', 'false')
+  panel.inert = true
   panel.hidden = search.hidden = true
   if (restoreFocus) button.focus({ preventScroll: true })
 }
@@ -431,6 +459,7 @@ function togglePicker(button: HTMLButtonElement, pointerOpened: boolean) {
   }
   activePicker = { key, root, button, panel, search, group, list }
   button.setAttribute('aria-expanded', 'true')
+  panel.inert = false
   panel.hidden = search.hidden = false
   search.value = ''
   search.toggleAttribute('data-pointer-focus', pointerOpened)
@@ -449,21 +478,135 @@ function showNotice(value: string) {
 function setHeaderPanel(key: 'rules' | 'share', open: boolean, restoreFocus = false) {
   const button = element(`${key}-toggle`)
   button.setAttribute('aria-expanded', String(open))
-  element(`${key}-panel`).hidden = !open
+  const panel = element(`${key}-panel`)
+  panel.inert = panel.hidden = !open
   if (restoreFocus) button.focus({ preventScroll: true })
+}
+
+function openedFieldSelect() {
+  return app.querySelector<HTMLButtonElement>('[data-select-field][aria-expanded="true"]')
+}
+
+function fieldMenu(trigger: HTMLButtonElement) {
+  return element(trigger.getAttribute('aria-controls')!)
+}
+
+function closeFieldSelect(trigger = openedFieldSelect()) {
+  if (!trigger) return
+  const menu = fieldMenu(trigger)
+  trigger.setAttribute('aria-expanded', 'false')
+  trigger.removeAttribute('aria-activedescendant')
+  menu.inert = menu.hidden = true
+}
+
+function placeFieldMenu(trigger: HTMLButtonElement) {
+  const menu = fieldMenu(trigger)
+  const bounds = trigger.getBoundingClientRect()
+  const footer = app.querySelector<HTMLElement>('.mobile-result')!
+  const bottom = footer.offsetHeight ? footer.getBoundingClientRect().top : document.documentElement.clientHeight
+  const above = bounds.top - 12
+  const below = bottom - bounds.bottom - 12
+  const opensUp = below < Math.min(260, menu.scrollHeight) && above > below
+  menu.toggleAttribute('data-opens-up', opensUp)
+  menu.style.maxHeight = `${Math.max(0, Math.min(260, opensUp ? above : below))}px`
+}
+
+function highlightFieldOption(trigger: HTMLButtonElement, option: HTMLElement) {
+  const menu = fieldMenu(trigger)
+  if (option.hasAttribute('data-highlighted') && trigger.getAttribute('aria-activedescendant') === option.id) return
+  menu.querySelector('[data-highlighted]')?.removeAttribute('data-highlighted')
+  option.setAttribute('data-highlighted', '')
+  trigger.setAttribute('aria-activedescendant', option.id)
+  const top = option.offsetTop
+  const bottom = top + option.offsetHeight
+  if (top < menu.scrollTop) menu.scrollTop = top
+  else if (bottom > menu.scrollTop + menu.clientHeight) menu.scrollTop = bottom - menu.clientHeight
+}
+
+function toggleFieldSelect(trigger: HTMLButtonElement) {
+  if (openedFieldSelect() === trigger) {
+    closeFieldSelect(trigger)
+    return
+  }
+  closeFieldSelect()
+  closePicker()
+  trigger.focus({ preventScroll: true })
+  const menu = fieldMenu(trigger)
+  trigger.setAttribute('aria-expanded', 'true')
+  menu.hidden = menu.inert = false
+  placeFieldMenu(trigger)
+  const selected = menu.querySelector<HTMLElement>('[aria-selected="true"]') ?? menu.querySelector<HTMLElement>('[role="option"]')
+  if (selected) highlightFieldOption(trigger, selected)
+}
+
+function chooseFieldOption(trigger: HTMLButtonElement, option: HTMLElement) {
+  closeFieldSelect(trigger)
+  trigger.focus({ preventScroll: true })
+  if (option.getAttribute('aria-selected') === 'true') return
+  const scenario = current()
+  const key = trigger.dataset.selectField!
+  const value = option.dataset.fieldOption!
+  if (key === 'tier') scenario.tier = Number(value)
+  else if (key === 'skill') scenario.skill = value
+  else scenario.moduleId = value
+  updateProfile(scenario)
+  refresh()
+  app.querySelector<HTMLButtonElement>(`[data-select-field="${key}"]`)?.focus({ preventScroll: true })
+}
+
+function handleFieldSelectKey(event: KeyboardEvent, trigger: HTMLButtonElement) {
+  const open = trigger.getAttribute('aria-expanded') === 'true'
+  const key = event.key
+  if (open && (key === 'Tab' || key === 'Escape')) {
+    closeFieldSelect(trigger)
+    if (key === 'Escape') event.preventDefault()
+    return true
+  }
+  if (open && (key === 'Enter' || key === ' ')) {
+    event.preventDefault()
+    const selected = fieldMenu(trigger).querySelector<HTMLElement>('[data-highlighted]')
+    if (selected) chooseFieldOption(trigger, selected)
+    return true
+  }
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(key)) return false
+  event.preventDefault()
+  if (!open) {
+    toggleFieldSelect(trigger)
+    if (key === 'ArrowDown' || key === 'ArrowUp') return true
+  }
+  const options = Array.from(fieldMenu(trigger).querySelectorAll<HTMLElement>('[role="option"]'))
+  const currentIndex = options.findIndex(option => option.hasAttribute('data-highlighted'))
+  const next = key === 'Home' ? 0 : key === 'End' ? options.length - 1
+    : clamp(currentIndex + (key === 'ArrowDown' ? 1 : -1), 0, options.length - 1)
+  if (options[next]) highlightFieldOption(trigger, options[next])
+  return true
 }
 
 const headerActions = app.querySelector('.header-actions')!
 
-function dismissHeaderDropdowns(event: Event) {
-  if (!(event.target instanceof Node) || headerActions.contains(event.target)) return
+function dismissOutsideDropdowns(event: Event) {
+  if (!(event.target instanceof Node)) return
+  const field = openedFieldSelect()
+  if (field && !field.closest('.field-select')!.contains(event.target)) closeFieldSelect(field)
+  if (headerActions.contains(event.target)) return
   if (activePicker && headerActions.contains(activePicker.root)) closePicker()
   if (!element('rules-panel').hidden) setHeaderPanel('rules', false)
   if (!element('share-panel').hidden) setHeaderPanel('share', false)
 }
 
-document.addEventListener('pointerdown', dismissHeaderDropdowns)
-document.addEventListener('focusin', dismissHeaderDropdowns)
+document.addEventListener('pointerdown', dismissOutsideDropdowns)
+document.addEventListener('focusin', dismissOutsideDropdowns)
+window.addEventListener('resize', () => {
+  const field = openedFieldSelect()
+  if (field) placeFieldMenu(field)
+})
+
+app.addEventListener('pointermove', event => {
+  if (event.pointerType !== 'mouse' || !(event.target instanceof Element)) return
+  const option = event.target.closest<HTMLElement>('[data-field-option]')
+  const field = option && openedFieldSelect()
+  if (field && fieldMenu(field).contains(option)) highlightFieldOption(field, option)
+})
 
 async function share() {
   const url = new URL(location.href)
@@ -485,9 +628,19 @@ async function share() {
 
 app.addEventListener('click', event => {
   if (!(event.target instanceof Element)) return
+  const fieldOption = event.target.closest<HTMLElement>('[data-field-option]')
+  if (fieldOption) {
+    const field = openedFieldSelect()
+    if (field && fieldMenu(field).contains(fieldOption)) chooseFieldOption(field, fieldOption)
+    return
+  }
   const button = event.target.closest<HTMLButtonElement>('button[data-action]')
   if (!button) return
   const action = button.dataset.action
+  if (action === 'field-select') {
+    toggleFieldSelect(button)
+    return
+  }
   if (action === 'share') {
     void share()
     return
@@ -608,15 +761,6 @@ app.addEventListener('change', event => {
     return
   }
   if (input instanceof HTMLInputElement && updateBondInput(input, true)) return
-  if (input instanceof HTMLSelectElement && input.dataset.select) {
-    const key = input.dataset.select
-    if (key === 'tier') scenario.tier = Number(input.value)
-    else if (key === 'skill') scenario.skill = input.value
-    else scenario.moduleId = input.value
-    updateProfile(scenario)
-    refresh()
-    app.querySelector<HTMLSelectElement>(`[data-select="${key}"]`)?.focus({ preventScroll: true })
-  }
   if (input instanceof HTMLInputElement && input.dataset.toggle) {
     const key = input.dataset.toggle as BooleanKey
     scenario[key] = input.checked
@@ -633,6 +777,7 @@ app.addEventListener('change', event => {
 app.addEventListener('keydown', event => {
   const target = event.target
   if (!(target instanceof HTMLElement) || event.isComposing) return
+  if (target instanceof HTMLButtonElement && target.dataset.selectField && handleFieldSelectKey(event, target)) return
   const picker = activePicker?.root.contains(target) ? activePicker : undefined
   if (event.key === 'Escape') {
     if (picker) closePicker(true)
