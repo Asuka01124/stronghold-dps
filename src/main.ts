@@ -402,7 +402,7 @@ function closePicker(restoreFocus = false) {
   if (restoreFocus) button.focus({ preventScroll: true })
 }
 
-function togglePicker(button: HTMLButtonElement) {
+function togglePicker(button: HTMLButtonElement, pointerOpened: boolean) {
   if (activePicker?.button === button) {
     closePicker(true)
     return
@@ -433,6 +433,7 @@ function togglePicker(button: HTMLButtonElement) {
   button.setAttribute('aria-expanded', 'true')
   panel.hidden = search.hidden = false
   search.value = ''
+  search.toggleAttribute('data-pointer-focus', pointerOpened)
   renderPicker(activePicker)
   search.focus({ preventScroll: true })
 }
@@ -505,7 +506,7 @@ app.addEventListener('click', event => {
     return
   }
   if (action === 'choose') {
-    togglePicker(button)
+    togglePicker(button, event.detail > 0)
     return
   }
   const scenario = current()
@@ -581,6 +582,10 @@ app.addEventListener('input', event => {
   const value = clamp(input.valueAsNumber, min, max)
   current()[key] = key === 'hp' ? value : Math.round(value)
   renderResult()
+})
+
+app.addEventListener('focusout', event => {
+  if (event.target instanceof HTMLInputElement) event.target.removeAttribute('data-pointer-focus')
 })
 
 app.addEventListener('change', event => {
