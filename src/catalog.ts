@@ -1,0 +1,55 @@
+import seasonUrl from './data/season.json?url'
+
+export type Skill = {
+  id: string; code: string; name: string; level: number; description: string; duration: number
+  spCost?: number; initSp?: number; params: Record<string, number>
+}
+export type Profile = {
+  phase: number; level: number; bondIds: string[]; equipmentSlots: number
+  attack: number; defense: number; hp: number; resistance: number; interval: number; speed: number
+  attackMultiplier: number; trait: string; talents: { name: string; description: string }[]; skillOptions: Skill[]; defaultSkill: string
+  moduleLevel: number; defaultModule: string; moduleIds: string[]
+}
+export type Operator = {
+  name: string; alias: string; source: string; defaultTier: number; tiers: Record<number, [Profile, Profile]>
+}
+export type Target = {
+  name: string; label: string; kind: 'boss' | 'enemy' | 'dummy'; mode?: string
+  hp: number; defense: number; resistance: number; lowHp: boolean
+}
+export type Gear = {
+  name: string; label: string; description: string; kind: string; modeled: boolean
+  model?: 'hammer' | 'arcane' | 'scope' | 'morph'; bond?: string
+  attack?: number; speed?: number; radius?: number; multiplier?: number
+}
+type Module = { name: string; type: string; phases: Record<number, { stats: Record<string, number>; effects: string[] }> }
+type Bond = { name: string; count: number; description: string; values?: Record<string, number> }
+type Strategy = { name: string; description: string; effectId: string }
+type Catalog = {
+  version: { revision: string; clientVersion: string; dataVersion: string }
+  roman: string[]; operators: Record<string, Operator>; targets: Record<string, Target>
+  targetGroups: Record<string, { name: string; targets: string[] }>
+  gear: Record<string, Gear>; modules: Record<string, Module>; bonds: Record<string, Bond>
+  strategies: Strategy[]; commands: Strategy[]; commandAttack: number
+}
+
+async function loadSeason(): Promise<Catalog> {
+  try {
+    const response = await fetch(seasonUrl)
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    return await response.json() as Catalog
+  } catch (error) {
+    const status = document.querySelector('#app')
+    if (status) status.textContent = '赛季数据载入失败，请刷新页面重试。'
+    throw error
+  }
+}
+
+export const catalog = await loadSeason()
+export const { operators, targets: bosses, gear: equipment, bonds, modules } = catalog
+export const strategies = Object.fromEntries(
+  [...catalog.strategies, ...catalog.commands].map(strategy => [strategy.effectId, strategy]),
+)
+
+export const modeledSkills = new Set(['skchr_acrbot_1', 'skchr_wisdel_2', 'skchr_heyak_2'])
+export const modeledStrategy = 'aceffect_band_17'

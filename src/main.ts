@@ -1,13 +1,14 @@
 import './style.css'
 import {
-  bossFps, bosses, calculate, clamp, equipment, example, hasArcane, numberFields,
-  operators, readScenario, slotCount, sourceLinks,
-  type BossId, type EquipmentId, type OperatorId, type Result, type Scenario,
+  arcaneEnabled, bossFps, calculate, clamp, example, hasArcane, hasBond, numberFields,
+  profile, readScenario, selectedSkill, selectOperator, slotCount, sourceLinks, unavailable, updateProfile,
+  type Result, type Scenario,
 } from './calculator'
+import { bonds, bosses, catalog, equipment, modeledSkills, modeledStrategy, modules, operators, strategies } from './catalog'
 import { mountChart } from './chart'
 
 type NumericKey = keyof typeof numberFields
-type BooleanKey = 'agileOn' | 'arcaneOn' | 'arcaneMember' | 'owned' | 'module' | 'command' | 'trackHp'
+type BooleanKey = 'agileOn' | 'arcaneOn' | 'arcaneMember' | 'owned' | 'trackHp'
 type State = { a: Scenario; b: Scenario | null; editing: 'a' | 'b' }
 
 const initialState = (): State => ({ a: example(), b: null, editing: 'a' })
@@ -76,13 +77,14 @@ app.innerHTML = `
   <div class="mobile-result"><span><i class="dot"></i><strong id="mobile-dps"></strong> DPS</span><button data-action="result">查看结果 ↓</button></div>
   <dialog class="dialog" id="more-dialog" aria-labelledby="more-title">
     <div class="dialog-body"><div class="dialog-header"><h2 id="more-title">更多操作</h2><button class="close-button" data-action="close" aria-label="关闭">×</button></div>
-      <div class="action-list"><button data-action="examples">载入示例</button><button data-action="share">复制配置链接</button><button data-action="rules">计算说明与来源</button></div>
+      <div class="action-list"><button data-action="examples">载入示例</button><button data-action="reference">赛季资料</button><button data-action="share">复制配置链接</button><button data-action="rules">计算说明与来源</button></div>
     </div>
   </dialog>
   <dialog class="dialog" id="operator-dialog" aria-labelledby="picker-title">
     <div class="dialog-body">
-      <div class="dialog-header"><h2 id="picker-title">载入示例</h2><button class="close-button" type="button" data-action="close" aria-label="关闭">×</button></div>
-      <label class="field picker-search"><span>搜索干员</span><input id="operator-search" type="search" placeholder="名称或简称，例如大丑" autocomplete="off" /></label>
+      <div class="dialog-header"><h2 id="picker-title"></h2><button class="close-button" type="button" data-action="close" aria-label="关闭">×</button></div>
+      <label class="field picker-search"><span>搜索名称或简称</span><input id="operator-search" type="search" autocomplete="off" /></label>
+      <label class="field picker-filter" id="picker-filter"><span id="picker-filter-label"></span><select id="picker-group"></select></label>
       <div id="operator-list" class="operator-list"></div>
     </div>
   </dialog>
@@ -90,10 +92,10 @@ app.innerHTML = `
     <div class="dialog-body">
       <div class="dialog-header"><h2 id="rules-title">计算说明</h2><button class="close-button" type="button" data-action="close" aria-label="关闭">×</button></div>
       <dl class="rules">
-        <dt>伤害窗口</dt><dd>按领袖轮 20 逻辑帧、理论间隔就近取整，用固定节奏估算出手。表中的累计伤害按简化命中时序绘制。</dd>
-        <dt>目标血量</dt><dd>默认按所选起始血量的阶段计算完整一轮。打开「随伤害推进血量」会逐段扣血、应用胄的阶段减伤，并在归零时停止统计。DPS 始终使用完整技能窗口作分母。</dd>
-        <dt>本版效果范围</dt><dd>支持两位样例干员与所列配置。灵巧按已覆盖计算，奥术按基础附伤计算。维什戴尔的过载命中数由你指定，余震并入当次出手。残影爆炸、实际前摇与弹道、额外减抗、掉帧和吞伤均待验证。</dd>
-        <dt>参考资料 · 11 月 16 日热修</dt><dd class="source-list">${sourceLinks.map(([label, href]) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('')}</dd>
+        <dt>伤害窗口</dt><dd>本页按 20 帧/秒的固定节奏估算出手间隔。霍尔海雅一轮计九发，维什戴尔过载命中数可设定。弹体在各轮出手时统一结算。</dd>
+        <dt>目标血量</dt><dd>默认固定目标血量。开启「随伤害推进血量」后逐段扣血，胄会按血量应用减伤。DPS 用完整技能窗口作分母。其他领袖采用面板防抗。</dd>
+        <dt>计算范围</dt><dd>已接入大丑一技能、维什戴尔二技能和霍尔海雅二技能。已建模的装备、盟约与策略会参与结算，选择待建模项时可查看资料。伤害按干员当前面板、已选模组和单目标命中假设计入。</dd>
+        <dt>参考资料 · ${catalog.version.clientVersion}</dt><dd class="source-list">${sourceLinks.map(([label, href]) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('')}</dd>
       </dl>
     </div>
   </dialog>
@@ -113,17 +115,18 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
 const renderChart = mountChart(element<HTMLCanvasElement>('damage-chart'), element('chart-tooltip'))
 type Choice = [string, string]
 
-function choiceGroup(key: string, label: string, value: string, choices: Choice[]) {
-  const selected = choices.find(([id]) => id === value)?.[1] ?? ''
-  return `<details class="choices" id="group-${key}">
-    <summary id="label-${key}">${icon('folder')}${label}<span>${selected}</span><i class="chevron"></i></summary>
-    <div class="choice-list" role="radiogroup" aria-label="${label}">
-      ${choices.map(([id, name]) => `<label class="choice">
-        <input type="radio" name="${key}" data-choice="${key}" value="${id}"${id === value ? ' checked' : ''}>
-        <span>${name}</span>
-      </label>`).join('')}
-    </div>
-  </details>`
+function escape(value: string) {
+  return value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!)
+}
+
+function selectField(key: string, label: string, value: string, choices: Choice[]) {
+  return `<label class="field"><span>${label}</span><select data-select="${key}">${choices.map(([id, name]) =>
+    `<option value="${escape(id)}"${id === value ? ' selected' : ''}>${escape(name)}</option>`).join('')}</select></label>`
+}
+
+function pickerField(key: string, label: string, value: string) {
+  return `<button class="picker-trigger" type="button" data-action="choose" data-key="${key}" aria-haspopup="dialog">
+    ${icon('folder')}${label}<span>${escape(value)}</span><i class="chevron"></i></button>`
 }
 
 function numberInput(key: NumericKey, value: number, label: string, suffix = '', step = 1) {
@@ -138,45 +141,60 @@ function switchField(key: BooleanKey, checked: boolean, label: string) {
 function renderControls() {
   const scenario = current()
   const op = operators[scenario.operator]
+  const stats = profile(scenario)
+  const skill = selectedSkill(scenario)
   const boss = bosses[scenario.boss]
+  const currentModule = modules[scenario.moduleId]?.phases[stats.moduleLevel]
   const slots = slotCount(scenario)
   const controls = element('form-controls')
-  const openGroups = controls.childElementCount
-    ? Array.from(controls.querySelectorAll('details[open]'), group => group.id)
-    : ['group-boss']
+  const openGroups = Array.from(controls.querySelectorAll('details[open]'), group => group.id)
   element('scenario-tabs').innerHTML = state.b
     ? `<div class="segments small" aria-label="正在编辑的方案">
         <button type="button" data-action="scenario-a" aria-pressed="${state.editing === 'a'}">方案 A</button>
         <button type="button" data-action="scenario-b" aria-pressed="${state.editing === 'b'}">方案 B</button>
       </div>` : '<span class="current-plan">方案 A</span>'
   element('compare-button').innerHTML = state.b ? '结束对比' : '<span aria-hidden="true">＋</span> 对比方案'
-  const gearOptions = Object.entries(equipment).map(([id, item]): [string, string] => [id, item.name])
   controls.innerHTML = `
     <section class="form-group">
-      ${choiceGroup('operator', '干员', scenario.operator, Object.entries(operators).map(([id, op]) => [id, op.name]))}
+      ${pickerField('operator', '干员', op.name)}
       <div class="state-row">
         <div class="segments" aria-label="干员状态">
           <button type="button" data-action="normal" aria-pressed="${!scenario.elite}">初始</button>
           <button type="button" data-action="elite" aria-pressed="${scenario.elite}">精锐</button>
         </div>
-        <span>${op.code} · ${op.skill}</span>
+        <span>${catalog.roman[scenario.tier]} 阶 · ${op.source}</span>
       </div>
-      <div class="training">精二 Lv.${scenario.elite ? '60' : '1'} · 技能 ${scenario.elite ? '7' : '4'} 级
-      </div>
+      <div class="training">${['精零', '精一', '精二'][stats.phase]} Lv.${stats.level} · 基础攻击 ${stats.attack} · 攻击间隔 ${stats.interval} 秒</div>
+      <div class="target-meta"><span>生命 <b>${integer.format(stats.hp)}</b></span><span>防御 <b>${stats.defense}</b></span><span>法抗 <b>${stats.resistance}</b></span></div>
+      ${stats.bondIds.length ? `<div class="training">固有盟约 · ${stats.bondIds.map(id => bonds[id]?.name).filter(Boolean).map(escape).join(' / ')}</div>` : ''}
+      ${Object.keys(op.tiers).length > 1 ? selectField('tier', '自选阶级', String(scenario.tier),
+        Object.keys(op.tiers).map(tier => [tier, `${catalog.roman[Number(tier)]} 阶`])) : ''}
+      ${selectField('skill', '技能', scenario.skill, stats.skillOptions.length ? stats.skillOptions.map(item =>
+        [item.id, `${item.code} · ${item.name} · ${item.level} 级${modeledSkills.has(item.id) ? '' : ' · 待建模'}`]) : [['', '无可用技能']])}
+      ${stats.moduleIds.length ? selectField('module', `模组 · ${stats.moduleLevel} 级`, scenario.moduleId,
+        [['', '未装备'], ...stats.moduleIds.map((id): Choice => [id, modules[id].name])]) : ''}
+      ${skill || stats.trait || stats.talents.length || currentModule ? `<details class="config-detail" id="profile-detail">
+        <summary>技能与特质<i class="chevron"></i></summary>
+        ${skill ? `<p>${escape(skill.description)}</p><p class="training">${skill.duration > 0 ? `持续 ${skill.duration} 秒 · ` : ''}初始技力 ${skill.initSp ?? '—'} · 消耗技力 ${skill.spCost ?? '—'}</p>` : ''}
+        ${stats.trait ? `<p>${escape(stats.trait)}</p>` : ''}
+        ${stats.talents.map(talent => `<p><strong>${escape(talent.name)}</strong> · ${escape(talent.description)}</p>`).join('')}
+        ${currentModule?.effects.map(effect => `<p>${escape(effect)}</p>`).join('') ?? ''}
+      </details>` : ''}
     </section>
     <section class="form-group">
-      ${choiceGroup('boss', '目标', scenario.boss, Object.entries(bosses).map(([id, b]) => [id, b.name + (id === 'armorCore' ? ' · 隐秘核心' : '')]))}
+      ${pickerField('boss', '目标', boss.mode ? `${boss.label} · ${boss.mode}` : boss.label)}
       <div class="target-meta"><span>防御 <b>${integer.format(boss.defense)}</b></span><span>法抗 <b>${boss.resistance}</b></span><span>最大生命 <b>${boss.hp > 0 ? integer.format(boss.hp) : '—'}</b></span></div>
     </section>
     <section class="form-group covenant-group">
       <div class="subheading"><h3>${icon('folder')}盟约</h3></div>
       <div class="covenant"><div><strong>灵巧</strong><span id="agile-status"></span></div>${numberInput('agile', scenario.agile, '灵巧层数', '层')}${switchField('agileOn', scenario.agileOn, '灵巧覆盖')}</div>
       <div class="covenant"><div><strong>奥术</strong><span id="arcane-status"></span></div>${numberInput('arcane', scenario.arcane, '奥术层数', '层')}${switchField('arcaneOn', scenario.arcaneOn, '奥术已激活')}</div>
+      ${hasBond(scenario, 'preciShip') ? `<div class="covenant"><div><strong>精准</strong><span>按在场人数激活</span></div>${numberInput('precise', scenario.precise, '精准层数', '层')}${numberInput('preciseCount', scenario.preciseCount, '在场精准干员', '人')}</div>` : ''}
     </section>
     <details class="gear-group" id="gear">
       <summary>${icon('folder')}装备<span>${Array.from({ length: slots }, (_, i) => scenario.gear[i]).filter(id => id && id !== 'none').length} / ${slots} 件</span><i class="chevron"></i></summary>
       <div class="gear-grid">
-        ${Array.from({ length: slots }, (_, i) => choiceGroup(`gear-${i}`, `装备栏 ${i + 1}`, scenario.gear[i] ?? 'none', gearOptions)).join('')}
+        ${Array.from({ length: slots }, (_, i) => pickerField(`gear-${i}`, `装备栏 ${i + 1}`, equipment[scenario.gear[i] ?? 'none'].label)).join('')}
       </div>
     </details>
     <details id="advanced" class="advanced">
@@ -186,14 +204,14 @@ function renderControls() {
           <div class="field"><span>Boss 起始血量</span>${numberInput('hp', scenario.hp, 'Boss 起始血量', '%', 0.1)}</div>
           <div class="field"><span>与目标的距离</span>${numberInput('distance', scenario.distance, '与目标的距离', '格', 0.1)}</div>
           <div class="field"><span>额外攻速</span>${numberInput('extraSpeed', scenario.extraSpeed, '额外攻速')}</div>
-          ${scenario.operator === 'wisdel' ? `<div class="field"><span>过载每轮命中</span>${numberInput('overloadHits', scenario.overloadHits, '过载每轮命中', '发')}</div>` : ''}
+          ${skill?.id === 'skchr_wisdel_2' ? `<div class="field"><span>过载每轮命中</span>${numberInput('overloadHits', scenario.overloadHits, '过载每轮命中', '发')}</div>` : ''}
+          <div class="field"><span>在场奥术干员</span>${numberInput('arcaneCount', scenario.arcaneCount, '在场奥术干员', '人')}</div>
         </div>
         <div class="setting-line"><span>随伤害推进血量</span>${switchField('trackHp', scenario.trackHp, '随伤害推进血量')}</div>
         <div class="setting-line"><span>本局已有奥术归属</span>${switchField('arcaneMember', scenario.arcaneMember, '本局已有奥术归属')}</div>
         <div class="setting-line"><span>自持有加攻 10%</span>${switchField('owned', scenario.owned, '自持有加攻 10%')}</div>
-        ${scenario.operator === 'wisdel' && scenario.elite ? `<div class="setting-line"><span>模组「祖宗发射器」1 级</span>${switchField('module', scenario.module, '祖宗发射器 1 级')}</div>` : ''}
-        <div class="setting-line"><span>策略「统御号令」</span>${switchField('command', scenario.command, '统御号令')}</div>
-        ${scenario.command ? `<div class="field"><span>在场精锐干员</span>${numberInput('eliteCount', scenario.eliteCount, '在场精锐干员', '人')}</div>` : ''}
+        ${pickerField('strategy', '策略', strategies[scenario.strategy]?.name ?? '未选择')}
+        ${scenario.strategy === modeledStrategy ? `<div class="field"><span>在场精锐干员</span>${numberInput('eliteCount', scenario.eliteCount, '在场精锐干员', '人')}</div>` : ''}
       </div>
     </details>
   `
@@ -220,25 +238,42 @@ function renderResult() {
   const scenario = current()
   const a = calculate(state.a)
   const b = state.b ? calculate(state.b) : null
-  const result = state.editing === 'b' && b ? b : a
+  const result = state.editing === 'b' ? b : a
   const op = operators[scenario.operator]
+  const skill = selectedSkill(scenario)
   const boss = bosses[scenario.boss]
   element('agile-status').textContent = scenario.agileOn ? '攻速加成生效' : '已关闭'
-  element('arcane-status').textContent = result.arcaneActive ? '奥术附伤已生效'
+  element('arcane-status').textContent = arcaneEnabled(scenario) ? '奥术附伤已生效'
     : hasArcane(scenario) ? '盟约未激活' : '需奥术归属'
-  element('mobile-dps').textContent = dps.format(result.dps)
+  element('mobile-dps').textContent = result ? dps.format(result.dps) : '—'
+  const trend = element('trend-title').closest<HTMLElement>('section')!
+  const breakdown = element('damage-caption').closest('details')!
+  trend.hidden = breakdown.hidden = result === null
+  const context = `${escape(op.name)} · ${escape(skill?.name ?? '无可用技能')} <span>→</span> ${escape(boss.label)}`
+  if (!result) {
+    const reasons = unavailable(scenario).join('、')
+    element('summary').innerHTML = `<p class="dps-value">— <small>DPS</small></p><p class="result-context">${context}</p>
+      <p class="result-note">${escape(reasons)}的伤害机制待建模。</p>`
+    element('legend').textContent = ''
+    renderChart([])
+    element('damage-caption').textContent = '待建模'
+    element('damage-rows').innerHTML = '<p class="empty">当前配置暂无伤害明细。</p>'
+    element('result-note').textContent = ''
+    return
+  }
+  const comparing = a !== null && b !== null
   element('summary').innerHTML = `
     <p class="dps-value" id="dps-value">${dps.format(result.dps)} <small>DPS</small></p>
-    <p class="result-context">${op.name} · ${op.skill} <span>→</span> ${boss.name}${scenario.boss === 'armorCore' ? ' · 隐秘核心' : ''}</p>
+    <p class="result-context">${context}</p>
     <div class="metrics">
       ${metric('技能总伤', integer.format(result.total))}
       ${metric('出手次数', integer.format(result.shots), '次')}
       ${metric('出手间隔', `${result.frames} 帧`, `${(result.frames / bossFps).toFixed(2)}s`)}
     </div>
-    ${b ? comparison(a, b) : ''}
+    ${comparing ? comparison(a, b) : ''}
   `
-  element('legend').innerHTML = b ? '<span class="legend-item"><i></i>方案 A</span><span class="legend-item alt"><i></i>方案 B</span>' : `<span>${result.window} 秒</span>`
-  renderChart(b ? [a, b] : [result])
+  element('legend').innerHTML = comparing ? '<span class="legend-item"><i></i>方案 A</span><span class="legend-item alt"><i></i>方案 B</span>' : `<span>${result.window} 秒</span>`
+  renderChart(comparing ? [a, b] : [result])
   element('damage-caption').textContent = `${result.window} 秒 · ${bossFps} 逻辑帧/秒`
   element('damage-rows').innerHTML = result.rows.length ? `<table aria-label="伤害明细">
     <thead><tr><th scope="col">来源</th><th scope="col">类型</th><th scope="col">命中段数</th><th scope="col">伤害合计</th></tr></thead>
@@ -253,30 +288,90 @@ function refresh() {
   renderResult()
 }
 
-const operatorIds = Object.keys(operators) as OperatorId[]
 const operatorDialog = element<HTMLDialogElement>('operator-dialog')
 const search = element<HTMLInputElement>('operator-search')
+const pickerGroup = element<HTMLSelectElement>('picker-group')
+const byName = new Intl.Collator('zh-CN')
+const operatorIds = Object.keys(operators).sort((a, b) => byName.compare(operators[a].name, operators[b].name))
+const enemyIds = Object.keys(bosses).filter(id => bosses[id].kind === 'enemy')
+let pickerKey = ''
+type PickerRow = { id: string; name: string; description?: string; keyword?: string; tag?: string }
+
+function pickerRows(): PickerRow[] {
+  if (pickerKey === 'operator' || pickerKey === 'examples') {
+    const ids = pickerKey === 'examples' ? ['acrbot', 'wisdel', 'heyak'] : operatorIds
+    return ids.map(id => {
+      const actor = operators[id]
+      return { id, name: actor.name, keyword: actor.alias, description: `${catalog.roman[actor.defaultTier]} 阶 · ${actor.source}` }
+    })
+  }
+  if (pickerKey === 'boss') {
+    const ids = pickerGroup.value === 'enemy' ? enemyIds : catalog.targetGroups[pickerGroup.value]?.targets ?? []
+    return ['trainingDummy', ...ids].map(id => {
+      const target = bosses[id]
+      return { id, name: target.label, description: `防御 ${target.defense} · 法抗 ${target.resistance}` }
+    })
+  }
+  if (pickerKey === 'strategy') {
+    return [{ id: 'none', name: '未选择' }, ...Object.entries(strategies).map(([id, item]) =>
+      ({ id, name: item.name, description: item.description, tag: id === modeledStrategy ? '可计算' : '待建模' }))]
+  }
+  if (pickerKey === 'reference') {
+    switch (pickerGroup.value) {
+      case 'bonds': return Object.entries(bonds).map(([id, item]) => ({
+        id, name: item.name, description: `激活人数 ${item.count}\n${item.description}`,
+      }))
+      case 'equipment': return Object.entries(equipment).filter(([id]) => id !== 'none').map(([id, item]) =>
+        ({ id, name: item.label, description: item.description }))
+      case 'strategy': return catalog.strategies.map((item, index) => ({
+        id: String(index), name: item.name, description: item.description,
+      }))
+      default: return catalog.commands.map((item, index) => ({
+        id: String(index), name: item.name, description: item.description,
+      }))
+    }
+  }
+  return Object.entries(equipment).filter(([, item]) => ['EQUIP', 'none'].includes(item.kind)).map(([id, item]) => ({
+    id, name: item.label, description: item.description, tag: item.modeled ? '' : '待建模',
+  }))
+}
 
 function renderPicker() {
   const query = search.value.trim().toLowerCase()
-  const filtered = operatorIds.filter(id => {
-    const op = operators[id]
-    return `${op.name} ${op.alias} ${op.skill}`.toLowerCase().includes(query)
-  })
-  element('operator-list').innerHTML = filtered.map(id => {
-    const op = operators[id]
-    return `<button type="button" class="operator-option" data-action="pick-operator" data-id="${id}"><span><strong>${op.name}</strong><small>${op.code} · ${op.skill}</small></span><span>载入</span></button>`
-  }).join('') || '<p class="empty">没有匹配的干员。</p>'
+  const filtered = pickerRows().filter(row => `${row.name} ${row.keyword ?? ''}`.toLowerCase().includes(query))
+  element('operator-list').innerHTML = filtered.map(row => {
+    const name = escape(row.name)
+    const info = row.description ? `<small>${escape(row.description)}</small>` : ''
+    return pickerKey === 'reference'
+      ? `<div class="operator-option reference-item"><span><strong>${name}</strong>${info}</span></div>`
+      : `<button type="button" class="operator-option" data-action="pick" data-id="${escape(row.id)}"><span><strong>${name}</strong>${info}</span><span>${row.tag ?? ''}</span></button>`
+  }).join('') || '<p class="empty">没有匹配的记录。</p>'
 }
 
-function openExamples() {
+function openPicker(key: string) {
+  pickerKey = key
+  const title = { examples: '载入示例', operator: '选择干员', boss: '选择目标', strategy: '选择策略', reference: '赛季资料' }
+  element('picker-title').textContent = title[key as keyof typeof title] ?? '选择装备'
   search.value = ''
+  const filter = element('picker-filter')
+  filter.hidden = key !== 'boss' && key !== 'reference'
+  if (!filter.hidden) {
+    const choices: Choice[] = key === 'reference'
+      ? [['bonds', '盟约'], ['equipment', '装备与法术'], ['strategy', '策略'], ['commands', '策略指令']]
+      : [...Object.entries(catalog.targetGroups).map(([id, group]): Choice => [id, group.name]), ['enemy', '普通与精英敌人']]
+    const target = bosses[current().boss]
+    const currentGroup = key === 'reference' ? 'bonds' : target.kind === 'enemy' ? 'enemy'
+      : current().boss.split(':')[0] === 'trainingDummy' ? 'mode_multi_abyss' : current().boss.split(':')[0]
+    element('picker-filter-label').textContent = key === 'boss' ? '难度或目标类型' : '资料分类'
+    pickerGroup.innerHTML = choices.map(([id, name]) => `<option value="${escape(id)}"${id === currentGroup ? ' selected' : ''}>${escape(name)}</option>`).join('')
+  }
   renderPicker()
   operatorDialog.showModal()
   search.focus()
 }
 
 search.addEventListener('input', renderPicker)
+pickerGroup.addEventListener('change', renderPicker)
 search.addEventListener('keydown', event => {
   if (event.key === 'Enter') {
     event.preventDefault()
@@ -332,8 +427,8 @@ app.addEventListener('click', event => {
     element('result-title').scrollIntoView({ block: 'start' })
     return
   }
-  if (action === 'examples') {
-    openExamples()
+  if (action === 'examples' || action === 'reference' || action === 'choose') {
+    openPicker(action === 'choose' ? button.dataset.key! : action)
     return
   }
   const scenario = current()
@@ -344,17 +439,25 @@ app.addEventListener('click', event => {
       break
     case 'scenario-a': state.editing = 'a'; break
     case 'scenario-b': state.editing = 'b'; break
-    case 'normal': scenario.elite = false; break
-    case 'elite': scenario.elite = true; break
-    case 'pick-operator': {
-      const id = button.dataset.id as OperatorId
-      if (!Object.hasOwn(operators, id)) return
-      if (state.editing === 'b') state.b = example(id)
-      else state.a = example(id)
-      showNotice('已载入示例')
+    case 'normal':
+    case 'elite':
+      scenario.elite = action === 'elite'
+      updateProfile(scenario, scenario.elite)
+      break
+    case 'pick': {
+      const id = button.dataset.id!
+      if (pickerKey === 'examples') {
+        if (state.editing === 'b') state.b = example(id)
+        else state.a = example(id)
+        showNotice('已载入示例')
+      } else if (pickerKey === 'operator') selectOperator(scenario, id)
+      else if (pickerKey === 'boss') scenario.boss = id
+      else if (pickerKey === 'strategy') scenario.strategy = id === 'none' ? '' : id
+      else scenario.gear[Number(pickerKey.slice(5))] = id
       operatorDialog.close()
       refresh()
-      app.querySelector<HTMLButtonElement>('[data-action="more"]')?.focus()
+      const focus = pickerKey === 'examples' ? '[data-action="more"]' : `[data-key="${pickerKey}"]`
+      app.querySelector<HTMLButtonElement>(focus)?.focus({ preventScroll: true })
       return
     }
     default: return
@@ -378,25 +481,19 @@ app.addEventListener('input', event => {
 app.addEventListener('change', event => {
   const input = event.target
   const scenario = current()
-  if (input instanceof HTMLInputElement && input.dataset.choice) {
-    const key = input.dataset.choice
-    if (key === 'boss') scenario.boss = input.value as BossId
-    else if (key === 'operator') {
-      scenario.operator = input.value as OperatorId
-      scenario.arcaneMember = false
-      scenario.module = scenario.operator === 'wisdel'
-    } else scenario.gear[Number(key.slice(5))] = input.value as EquipmentId
+  if (input instanceof HTMLSelectElement && input.dataset.select) {
+    const key = input.dataset.select
+    if (key === 'tier') scenario.tier = Number(input.value)
+    else if (key === 'skill') scenario.skill = input.value
+    else scenario.moduleId = input.value
+    updateProfile(scenario)
     refresh()
-    const group = element<HTMLDetailsElement>(`group-${key}`)
-    group.querySelector<HTMLInputElement>('input:checked')?.focus({ preventScroll: true })
+    app.querySelector<HTMLSelectElement>(`[data-select="${key}"]`)?.focus({ preventScroll: true })
   }
   if (input instanceof HTMLInputElement && input.dataset.toggle) {
     const key = input.dataset.toggle as BooleanKey
     scenario[key] = input.checked
-    if (key === 'command' || key === 'arcaneMember') {
-      refresh()
-      app.querySelector<HTMLInputElement>(`[data-toggle="${key}"]`)?.focus()
-    } else renderResult()
+    renderResult()
   }
   if (input instanceof HTMLInputElement && input.dataset.number) {
     const key = input.dataset.number as NumericKey
