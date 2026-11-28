@@ -71,19 +71,21 @@ app.innerHTML = `
       </section>
       <section class="output" aria-labelledby="result-title">
         <h2 id="result-title">${icon('folder')}理论输出</h2>
-        <div class="summary" id="summary" aria-live="polite"></div>
-        <section class="result-section trend" aria-labelledby="trend-title">
-          <div class="subheading"><h3 id="trend-title">累计伤害</h3><div id="legend"></div></div>
-          <div class="chart">
-            <canvas id="damage-chart" role="img" aria-label="技能窗口内的累计伤害趋势"></canvas>
-            <span class="chart-tooltip" id="chart-tooltip" aria-hidden="true" hidden></span>
-          </div>
-        </section>
-        <details class="result-section breakdown">
-          <summary>伤害明细<span id="damage-caption"></span><i class="chevron"></i></summary>
-          <div id="damage-rows"></div>
-          <p class="result-note" id="result-note"></p>
-        </details>
+        <div id="result-content">
+          <div class="summary" id="summary" aria-live="polite"></div>
+          <section class="result-section trend" aria-labelledby="trend-title">
+            <div class="subheading"><h3 id="trend-title">累计伤害</h3><div id="legend"></div></div>
+            <div class="chart">
+              <canvas id="damage-chart" role="img" aria-label="技能窗口内的累计伤害趋势"></canvas>
+              <span class="chart-tooltip" id="chart-tooltip" aria-hidden="true" hidden></span>
+            </div>
+          </section>
+          <details class="result-section breakdown">
+            <summary>伤害明细<span id="damage-caption"></span><i class="chevron"></i></summary>
+            <div id="damage-rows"></div>
+            <p class="result-note" id="result-note"></p>
+          </details>
+        </div>
       </section>
     </div>
   </main>
@@ -96,25 +98,42 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
 }
 
 const renderChart = mountChart(element<HTMLCanvasElement>('damage-chart'), element('chart-tooltip'))
+const resultContent = element('result-content')
+const allowMotion = matchMedia('(prefers-reduced-motion: no-preference)')
+let resultAnimation: Animation | undefined
+allowMotion.addEventListener('change', () => resultAnimation?.cancel())
 type Choice = [string, string]
+type FieldChoice = { id: string; name: string; code?: string; detail?: string }
 
 function escape(value: string) {
   return value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!)
 }
 
-function selectField(key: 'tier' | 'skill' | 'module', label: string, value: string, choices: Choice[]) {
-  const chosen = choices.find(([id]) => id === value)?.[1] ?? choices[0]?.[1] ?? '未选择'
+function fieldChoiceText({ name, code, detail }: FieldChoice) {
+  return `<span class="field-choice">
+    ${code ? `<span class="field-choice-meta">${escape(code)}</span>` : ''}
+    <span class="field-choice-name">${escape(name)}</span>
+    ${detail ? `<span class="field-choice-meta field-choice-detail">${escape(detail)}</span>` : ''}
+  </span>`
+}
+
+function selectField(key: 'tier' | 'skill' | 'module' | 'target-group', label: string, value: string, choices: FieldChoice[]) {
+  const chosen = choices.find(item => item.id === value) ?? choices[0] ?? { id: '', name: '未选择' }
   const menuId = `field-options-${key}`
-  return `<div class="field field-select">
-    <span id="field-label-${key}">${escape(label)}</span>
+  const filter = key === 'target-group'
+  const borderless = key === 'skill' || key === 'module'
+  const name = filter ? `aria-label="${escape(label)}"` : `aria-labelledby="field-label-${key}"`
+  return `<div class="field field-select${borderless ? ' field-select--borderless' : ''}">
+    ${filter ? '' : `<span id="field-label-${key}">${escape(label)}</span>`}
     <div class="field-select-control">
       <button class="field-select-trigger" type="button" data-action="field-select" data-select-field="${key}" role="combobox"
-        aria-labelledby="field-label-${key}" aria-controls="${menuId}" aria-expanded="false" aria-haspopup="listbox"${key === 'skill' && !value ? ' disabled' : ''}>
-        <span>${escape(chosen)}</span><i class="field-select-arrow" aria-hidden="true"></i>
+        ${name} aria-controls="${menuId}" aria-expanded="false" aria-haspopup="listbox"${key === 'skill' && !value ? ' disabled' : ''}>
+        ${fieldChoiceText(chosen)}<i class="${key === 'tier' ? 'field-select-arrow' : 'chevron'}" aria-hidden="true"></i>
       </button>
-      <div class="field-select-options" id="${menuId}" role="listbox" aria-labelledby="field-label-${key}" hidden inert>
-        ${choices.map(([id, name], index) => `<div class="field-select-option" id="${menuId}-${index}" role="option" aria-selected="${id === value}" data-field-option="${escape(id)}">
-          <span>${escape(name)}</span>${id === value ? '<span class="field-select-check" aria-hidden="true">✓</span>' : ''}
+      <div class="field-select-options" id="${menuId}" role="listbox" ${name} hidden inert>
+        ${filter ? `<div class="field-select-menu-heading" aria-hidden="true">${escape(label)}</div>` : ''}
+        ${choices.map((item, index) => `<div class="field-select-option" id="${menuId}-${index}" role="option" aria-selected="${item.id === value}" data-field-option="${escape(item.id)}">
+          ${fieldChoiceText(item)}<span class="field-select-check" aria-hidden="true">${item.id === value ? '✓' : ''}</span>
         </div>`).join('')}
       </div>
     </div>
@@ -129,6 +148,7 @@ function inlinePicker(key: string, label: string, content: string, className = '
   const headerAction = className === 'header-action'
   const plain = isPlainPicker(key)
   const search = `<input type="search" data-picker-search aria-label="搜索${label}" placeholder="${key === 'operator' ? '搜索名称或简称' : '搜索'}" aria-controls="picker-${key}" autocomplete="off" hidden />`
+  const list = `<div class="picker-list" data-picker-list role="group" aria-label="${label}列表"></div>`
   return `<div class="inline-picker${plain ? ' inline-picker--plain' : ''}">
     <div class="picker-heading">
       <button class="${className}" type="button" data-action="choose" data-key="${key}" aria-expanded="false" aria-controls="picker-${key}">${content}${headerAction ? '' : '<i class="chevron" aria-hidden="true"></i>'}</button>
@@ -136,8 +156,11 @@ function inlinePicker(key: string, label: string, content: string, className = '
     </div>
     <div id="picker-${key}" class="picker-panel" data-picker-panel hidden>
       ${headerAction ? search : ''}
-      <label class="picker-filter" hidden><span></span><select data-picker-group></select></label>
-      <div class="picker-list" data-picker-list role="group" aria-label="${label}列表"></div>
+      ${key === 'reference' ? '<label class="picker-filter"><span>资料分类</span><select data-picker-group></select></label>' : ''}
+      ${key === 'boss' ? '<div class="target-list-heading"><span>目标列表</span><div data-target-filter></div></div>' : ''}
+      ${plain ? `<div class="picker-list-frame">${list}
+        <button class="picker-scroll-next" type="button" data-action="picker-scroll-next" aria-label="查看更多${label}" hidden><i class="chevron" aria-hidden="true"></i></button>
+      </div>` : list}
     </div>
   </div>`
 }
@@ -162,22 +185,31 @@ function bondInput(id: string, key: keyof BondSetting, value: number) {
 }
 
 const bondIds = [...modeledBonds.keys(), ...Object.keys(bonds).filter(id => !modeledBonds.has(id))]
+const visibleBondRows = 5
+
+function expandedBondRows(scenario: Scenario) {
+  const settings = scenario.bondSettings
+  return bondIds.slice(0, visibleBondRows * 2).filter((id, index) =>
+    settings[id] && (index % 2 === 0 || !settings[bondIds[index - 1]])).length
+}
 
 function bondTile(id: string, setting?: BondSetting) {
   const name = escape(bonds[id].name)
   const model = modeledBonds.get(id)
   const values = model ? setting ?? defaultBond(id) : undefined
-  return `<div class="bond-tile">
+  return `<div class="bond-tile${model ? '' : ' bond-tile--unmodeled'}">
     <div class="bond-tile-heading">
       <button class="bond-name" type="button" data-action="bond-info" data-id="${id}" aria-expanded="false" aria-controls="bond-info">
-        <strong>${name}</strong><small id="bond-status-${id}">${model ? '未启用' : '待建模'}</small>
+        <strong>${name}</strong>
       </button>
-      ${model ? `<label class="switch"><input type="checkbox" role="switch" data-bond-toggle="${id}" aria-label="启用${name}"${setting ? ' checked' : ''} /><span aria-hidden="true"></span></label>` : ''}
+      ${model ? `<label class="switch"><input type="checkbox" role="switch" data-bond-toggle="${id}" aria-label="启用${name}"${setting ? ' checked' : ''} /><span aria-hidden="true"></span></label>`
+    : '<span class="bond-pending">待建模</span>'}
     </div>
-    ${values ? `<div class="bond-values" hidden>
-      ${model?.stacks !== undefined ? bondInput(id, 'stacks', values.stacks) : ''}
-      ${bondInput(id, 'count', values.count)}
-    </div>` : ''}
+    ${values ? `<small class="bond-status" id="bond-status-${id}"${setting ? '' : ' hidden'}></small>
+      <div class="bond-values"${setting ? '' : ' hidden'}>
+        ${model?.stacks !== undefined ? bondInput(id, 'stacks', values.stacks) : ''}
+        ${bondInput(id, 'count', values.count)}
+      </div>` : ''}
   </div>`
 }
 
@@ -227,19 +259,22 @@ function renderControls() {
         </span>
       </div>
       ${Object.keys(op.tiers).length > 1 ? selectField('tier', '自选阶级', String(scenario.tier),
-        Object.keys(op.tiers).map(tier => [tier, `${catalog.roman[Number(tier)]} 阶`])) : ''}
-      ${selectField('skill', '技能', scenario.skill, stats.skillOptions.length ? stats.skillOptions.map(item =>
-        [item.id, `${item.code} · ${item.name} · ${item.level} 级${modeledSkills.has(item.id) ? '' : ' · 待建模'}`]) : [['', '无可用技能']])}
-      ${stats.moduleIds.length ? selectField('module', `模组 · ${stats.moduleLevel} 级`, scenario.moduleId,
-        [['', '未装备'], ...stats.moduleIds.map((id): Choice => [id, modules[id].name])]) : ''}
+        Object.keys(op.tiers).map(tier => ({ id: tier, name: `${catalog.roman[Number(tier)]} 阶` }))) : ''}
+      ${selectField('skill', '技能', scenario.skill, stats.skillOptions.length ? stats.skillOptions.map(item => ({
+        id: item.id, name: item.name, code: item.code,
+        detail: `${item.level} 级${modeledSkills.has(item.id) ? '' : ' · 待建模'}`,
+      })) : [{ id: '', name: '无可用技能' }])}
+      ${stats.moduleIds.length ? selectField('module', '模组', scenario.moduleId,
+        [...stats.moduleIds.map(id => ({ id, name: modules[id].name, detail: `${stats.moduleLevel} 级` })), { id: '', name: '未装备' }]) : ''}
     </section>
     <section class="form-group">
-      ${pickerField('boss', '目标', boss.mode ? `${boss.label} · ${boss.mode}` : boss.label)}
+      ${pickerField('boss', '目标', boss.label)}
       <div class="target-meta"><span>防御 <b>${integer.format(boss.defense)}</b></span><span>法抗 <b>${boss.resistance}</b></span><span>最大生命 <b>${boss.hp > 0 ? integer.format(boss.hp) : '—'}</b></span></div>
     </section>
     <details class="form-group" id="bond-group"${bondsOpen ? ' open' : ''}>
       <summary>${icon('folder')}盟约<i class="chevron" aria-hidden="true"></i></summary>
-      <div class="bond-grid" id="bond-grid" role="group" aria-label="盟约列表" tabindex="0">
+      <div class="bond-grid" id="bond-grid" role="group" aria-label="盟约列表" tabindex="0"
+        style="--bond-visible-rows:${visibleBondRows};--bond-expanded-rows:${expandedBondRows(scenario)}">
         ${bondIds.map(id => bondTile(id, scenario.bondSettings[id])).join('')}
       </div>
       <div class="bond-info" id="bond-info" role="region" aria-labelledby="bond-info-title" hidden>
@@ -290,7 +325,7 @@ function comparison(a: Result, b: Result) {
   </div>`
 }
 
-function renderResult() {
+function updateResult() {
   const scenario = current()
   const a = calculate(state.a)
   const b = state.b ? calculate(state.b) : null
@@ -303,8 +338,10 @@ function renderResult() {
     const status = element(`bond-status-${id}`)
     const message = setting ? bondEffect(scenario, id, setting).status : '未启用'
     if (status.textContent !== message) status.textContent = status.title = message
+    status.hidden = !setting
     status.closest('.bond-tile')!.querySelector<HTMLElement>('.bond-values')!.hidden = !setting
   }
+  element('bond-grid').style.setProperty('--bond-expanded-rows', String(expandedBondRows(scenario)))
   element('mobile-dps').textContent = result ? dps.format(result.dps) : '—'
   const trend = element('trend-title').closest<HTMLElement>('section')!
   const breakdown = element('damage-caption').closest('details')!
@@ -343,19 +380,40 @@ function renderResult() {
   element('result-note').textContent = `局内攻速 ${number.format(result.speed)} · ${next}${result.phaseReduction ? ' · 已计入低血量减伤' : ''}`
 }
 
-function refresh() {
+function renderResult(animate = false) {
+  const fromHeight = animate && allowMotion.matches ? resultContent.getBoundingClientRect().height : null
+  resultAnimation?.cancel()
+  resultAnimation = undefined
+  updateResult()
+  if (fromHeight === null) return
+
+  const toHeight = resultContent.getBoundingClientRect().height
+  const start: Keyframe = { opacity: .58, transform: 'translateY(4px)' }
+  const end: Keyframe = { opacity: 1, transform: 'translateY(0)' }
+  if (fromHeight !== toHeight) {
+    Object.assign(start, { height: `${fromHeight}px`, overflow: 'clip' })
+    Object.assign(end, { height: `${toHeight}px`, overflow: 'clip' })
+  }
+  resultAnimation = resultContent.animate([start, end], { duration: 200, easing: 'cubic-bezier(.22,.8,.32,1)' })
+}
+
+function refresh(animateResult = false) {
   closePicker()
   renderControls()
-  renderResult()
+  renderResult(animateResult)
 }
 
 const byName = new Intl.Collator('zh-CN')
 const operatorIds = Object.keys(operators).sort((a, b) => byName.compare(operators[a].name, operators[b].name))
 const enemyIds = Object.keys(bosses).filter(id => bosses[id].kind === 'enemy')
 const referenceGroups: Choice[] = [['bonds', '盟约'], ['equipment', '装备与法术'], ['strategy', '策略'], ['commands', '策略指令']]
+const targetGroups: FieldChoice[] = [
+  ...Object.entries(catalog.targetGroups).map(([id, group]) => ({ id, name: group.name })),
+  { id: 'enemy', name: '普通与精英敌人' },
+]
 type Picker = {
   key: string; root: HTMLElement; button: HTMLButtonElement; panel: HTMLElement
-  search: HTMLInputElement; group: HTMLSelectElement; list: HTMLElement
+  search: HTMLInputElement; group: string; list: HTMLElement; scrollNext: HTMLButtonElement | null
 }
 let activePicker: Picker | undefined
 type PickerRow = { id: string; name: string; description?: string; keyword?: string; tag?: string }
@@ -400,14 +458,22 @@ function pickerRows(key: string, group: string): PickerRow[] {
   }))
 }
 
-function renderPicker({ key, search, group, list }: Picker) {
+function updatePickerScrollHint({ list, scrollNext }: Picker) {
+  if (!scrollNext) return
+  const atEnd = list.scrollHeight - list.clientHeight - list.scrollTop <= 1
+  if (atEnd && scrollNext === document.activeElement) list.querySelector<HTMLElement>('.picker-row:last-child')?.focus({ preventScroll: true })
+  scrollNext.hidden = atEnd
+}
+
+function renderPicker(picker: Picker) {
+  const { key, search, group, list } = picker
   const query = search.value.trim().toLowerCase()
   const scenario = current()
   const selection = key === 'operator' ? scenario.operator : key === 'boss' ? scenario.boss
     : key === 'strategy' ? scenario.strategy || 'none' : key.startsWith('gear-') ? scenario.gear[Number(key.slice(5))] ?? 'none' : ''
   const reference = key === 'reference'
   const plain = isPlainPicker(key)
-  const rows = pickerRows(key, group.value).filter(row => `${row.name} ${row.keyword ?? ''}`.toLowerCase().includes(query))
+  const rows = pickerRows(key, group).filter(row => `${row.name} ${row.keyword ?? ''}`.toLowerCase().includes(query))
   list.innerHTML = rows.map(row => {
     const description = escape(row.description ?? '')
     const selected = row.id === selection
@@ -418,16 +484,23 @@ function renderPicker({ key, search, group, list }: Picker) {
     return `<button type="button" class="picker-row" data-action="pick" data-id="${escape(row.id)}"${selected ? ' aria-current="true"' : ''}${description ? ` title="${description}"` : ''}>${summary}${tag}${check}</button>`
   }).join('') || `<p class="empty" role="status">${key === 'operator' ? '没有匹配的干员' : '没有匹配的记录'}</p>`
   list.scrollTop = 0
+  updatePickerScrollHint(picker)
 }
 
 function closePicker(restoreFocus = false) {
   if (!activePicker) return
   const { button, panel, search } = activePicker
+  const field = openedFieldSelect()
+  if (field && panel.contains(field)) closeFieldSelect(field)
   activePicker = undefined
   button.setAttribute('aria-expanded', 'false')
   panel.inert = true
   panel.hidden = search.hidden = true
   if (restoreFocus) button.focus({ preventScroll: true })
+}
+
+function renderTargetFilter(picker: Picker) {
+  picker.panel.querySelector('[data-target-filter]')!.innerHTML = selectField('target-group', '模拟难度', picker.group, targetGroups)
 }
 
 function togglePicker(button: HTMLButtonElement, pointerOpened: boolean) {
@@ -445,19 +518,19 @@ function togglePicker(button: HTMLButtonElement, pointerOpened: boolean) {
   const search = root.querySelector<HTMLInputElement>('[data-picker-search]')!
   const panel = root.querySelector<HTMLElement>('[data-picker-panel]')!
   const list = root.querySelector<HTMLElement>('[data-picker-list]')!
-  const group = root.querySelector<HTMLSelectElement>('[data-picker-group]')!
-  if (key === 'boss' || key === 'reference') {
-    const filter = group.closest('label')!
-    filter.hidden = false
-    filter.querySelector('span')!.textContent = key === 'boss' ? '难度或目标类型' : '资料分类'
-    const choices: Choice[] = key === 'reference' ? referenceGroups
-      : [...Object.entries(catalog.targetGroups).map(([id, group]): Choice => [id, group.name]), ['enemy', '普通与精英敌人']]
+  const scrollNext = root.querySelector<HTMLButtonElement>('.picker-scroll-next')
+  let group = ''
+  if (key === 'reference') {
+    const select = root.querySelector<HTMLSelectElement>('[data-picker-group]')!
+    select.replaceChildren(...referenceGroups.map(([id, name]) => new Option(name, id)))
+    group = select.value
+  } else if (key === 'boss') {
     const boss = current().boss
-    const selected = key === 'reference' ? 'bonds' : bosses[boss].kind === 'enemy' ? 'enemy'
+    group = bosses[boss].kind === 'enemy' ? 'enemy'
       : boss === 'trainingDummy' ? 'mode_multi_abyss' : boss.split(':')[0]
-    group.replaceChildren(...choices.map(([id, name]) => new Option(name, id, false, id === selected)))
   }
-  activePicker = { key, root, button, panel, search, group, list }
+  activePicker = { key, root, button, panel, search, group, list, scrollNext }
+  if (key === 'boss') renderTargetFilter(activePicker)
   button.setAttribute('aria-expanded', 'true')
   panel.inert = false
   panel.hidden = search.hidden = false
@@ -506,9 +579,10 @@ function placeFieldMenu(trigger: HTMLButtonElement) {
   const bottom = footer.offsetHeight ? footer.getBoundingClientRect().top : document.documentElement.clientHeight
   const above = bounds.top - 12
   const below = bottom - bounds.bottom - 12
-  const opensUp = below < Math.min(260, menu.scrollHeight) && above > below
+  const heightLimit = trigger.dataset.selectField === 'target-group' ? 204 : 260
+  const opensUp = below < Math.min(heightLimit, menu.scrollHeight) && above > below
   menu.toggleAttribute('data-opens-up', opensUp)
-  menu.style.maxHeight = `${Math.max(0, Math.min(260, opensUp ? above : below))}px`
+  menu.style.maxHeight = `${Math.max(0, Math.min(heightLimit, opensUp ? above : below))}px`
 }
 
 function highlightFieldOption(trigger: HTMLButtonElement, option: HTMLElement) {
@@ -529,7 +603,7 @@ function toggleFieldSelect(trigger: HTMLButtonElement) {
     return
   }
   closeFieldSelect()
-  closePicker()
+  if (!activePicker?.panel.contains(trigger)) closePicker()
   trigger.focus({ preventScroll: true })
   const menu = fieldMenu(trigger)
   trigger.setAttribute('aria-expanded', 'true')
@@ -543,9 +617,17 @@ function chooseFieldOption(trigger: HTMLButtonElement, option: HTMLElement) {
   closeFieldSelect(trigger)
   trigger.focus({ preventScroll: true })
   if (option.getAttribute('aria-selected') === 'true') return
-  const scenario = current()
   const key = trigger.dataset.selectField!
   const value = option.dataset.fieldOption!
+  if (key === 'target-group') {
+    if (!activePicker || activePicker.key !== 'boss') return
+    activePicker.group = value
+    renderTargetFilter(activePicker)
+    renderPicker(activePicker)
+    activePicker.panel.querySelector<HTMLElement>('[data-select-field="target-group"]')?.focus({ preventScroll: true })
+    return
+  }
+  const scenario = current()
   if (key === 'tier') scenario.tier = Number(value)
   else if (key === 'skill') scenario.skill = value
   else scenario.moduleId = value
@@ -596,9 +678,13 @@ function dismissOutsideDropdowns(event: Event) {
 
 document.addEventListener('pointerdown', dismissOutsideDropdowns)
 document.addEventListener('focusin', dismissOutsideDropdowns)
+app.addEventListener('scroll', event => {
+  if (activePicker && event.target === activePicker.list) updatePickerScrollHint(activePicker)
+}, true)
 window.addEventListener('resize', () => {
   const field = openedFieldSelect()
   if (field) placeFieldMenu(field)
+  if (activePicker) updatePickerScrollHint(activePicker)
 })
 
 app.addEventListener('pointermove', event => {
@@ -662,6 +748,13 @@ app.addEventListener('click', event => {
     togglePicker(button, event.detail > 0)
     return
   }
+  if (action === 'picker-scroll-next') {
+    if (activePicker?.scrollNext === button) {
+      const { list } = activePicker
+      list.scrollBy({ top: list.clientHeight, behavior: allowMotion.matches ? 'smooth' : 'auto' })
+    }
+    return
+  }
   const scenario = current()
   switch (action) {
     case 'compare':
@@ -705,9 +798,9 @@ app.addEventListener('click', event => {
     }
     default: return
   }
-  refresh()
+  refresh(action === 'normal' || action === 'elite')
   if (action === 'scenario-a' || action === 'scenario-b' || action === 'normal' || action === 'elite') {
-    app.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)?.focus()
+    app.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)?.focus({ preventScroll: true })
   }
 })
 
@@ -737,13 +830,22 @@ app.addEventListener('input', event => {
   renderResult()
 })
 
+app.addEventListener('pointerdown', event => {
+  const search = activePicker?.search
+  if (event.button !== 0 || !search || !(event.target instanceof Element)) return
+  if (event.target === search || search.closest('label')?.contains(event.target)) {
+    search.setAttribute('data-pointer-focus', '')
+  }
+})
+
 app.addEventListener('focusout', event => {
   if (event.target instanceof HTMLInputElement) event.target.removeAttribute('data-pointer-focus')
 })
 
 app.addEventListener('change', event => {
   const input = event.target
-  if (activePicker && input === activePicker.group) {
+  if (activePicker?.key === 'reference' && input instanceof HTMLSelectElement && input.matches('[data-picker-group]')) {
+    activePicker.group = input.value
     renderPicker(activePicker)
     return
   }
