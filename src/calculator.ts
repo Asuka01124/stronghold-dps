@@ -1,11 +1,13 @@
-import { bosses, bonds, catalog, equipment, modeledSkills, modeledStrategy, modules, operators, strategies } from './catalog'
+import { bosses, bonds, catalog, equipment, modeledBonds, modeledSkills, modeledStrategy, modules, operators, strategies } from './catalog'
+
+export type BondSetting = { count: number; stacks: number }
 
 export type Scenario = {
   operator: string; tier: number; elite: boolean; skill: string; moduleId: string
   boss: string; gear: string[]; strategy: string
-  agile: number; arcane: number; precise: number; agileOn: boolean; arcaneOn: boolean; arcaneMember: boolean
-  owned: boolean; eliteCount: number; extraSpeed: number; hp: number; distance: number
-  overloadHits: number; trackHp: boolean; arcaneCount: number; preciseCount: number
+  bondSettings: Record<string, BondSetting>; arcaneMember: boolean
+  owned: boolean; eliteCount: number; extraSpeed: number; hp: number
+  overloadHits: number; trackHp: boolean
 }
 
 export const sourceLinks = [
@@ -52,9 +54,9 @@ export function example(operator = 'acrbot'): Scenario {
   const scenario: Scenario = {
     operator, tier: operators[operator].defaultTier, elite: true, skill: '', moduleId: '',
     boss: defaultBoss, gear: operator === 'acrbot' ? [...initialGear] : [], strategy: '',
-    agile: 270, arcane: 200, precise: 0, agileOn: true, arcaneOn: true, arcaneMember: false,
-    owned: false, eliteCount: 4, extraSpeed: 0, hp: 100, distance: operator === 'wisdel' ? 4 : 2,
-    overloadHits: 4, trackHp: false, arcaneCount: 2, preciseCount: 0,
+    bondSettings: { skillfulShip: defaultBond('skillfulShip'), arcaneShip: defaultBond('arcaneShip') }, arcaneMember: false,
+    owned: false, eliteCount: 4, extraSpeed: 0, hp: 100,
+    overloadHits: 4, trackHp: false,
   }
   updateProfile(scenario, true)
   return scenario
@@ -83,9 +85,23 @@ export function hasArcane(scenario: Scenario) {
 }
 
 export const numberFields = {
-  agile: [0, 10000], arcane: [0, 10000], precise: [0, 10000], hp: [0, 100], distance: [0, 20],
-  eliteCount: [0, 8], extraSpeed: [-80, 600], overloadHits: [0, 4], arcaneCount: [0, 8], preciseCount: [0, 8],
+  hp: [0, 100], eliteCount: [0, 8], extraSpeed: [-80, 600], overloadHits: [0, 4],
 } as const
+
+export const bondNumberFields = { count: [0, 8], stacks: [0, 10000] } as const
+
+export function defaultBond(id: string): BondSetting {
+  const model = modeledBonds.get(id)!
+  return { count: model.count ?? bonds[id].count, stacks: model.stacks ?? 0 }
+}
+
+function readBond(id: string, count: unknown, stacks: unknown): BondSetting {
+  const defaults = defaultBond(id)
+  return {
+    count: typeof count === 'number' && Number.isFinite(count) ? Math.round(clamp(count, ...bondNumberFields.count)) : defaults.count,
+    stacks: typeof stacks === 'number' && Number.isFinite(stacks) ? Math.round(clamp(stacks, ...bondNumberFields.stacks)) : defaults.stacks,
+  }
+}
 
 export function readScenario(input: unknown): Scenario | null {
   if (!input || typeof input !== 'object') return null
@@ -110,15 +126,31 @@ export function readScenario(input: unknown): Scenario | null {
   else if (raw.module === false) result.moduleId = ''
   if (typeof raw.strategy === 'string' && Object.hasOwn(strategies, raw.strategy)) result.strategy = raw.strategy
   else if (raw.command === true) result.strategy = modeledStrategy
-  for (const key of ['elite', 'agileOn', 'arcaneOn', 'arcaneMember', 'owned', 'trackHp'] as const) {
+  for (const key of ['elite', 'arcaneMember', 'owned', 'trackHp'] as const) {
     if (typeof raw[key] === 'boolean') result[key] = raw[key]
+  }
+  if (raw.bondSettings && typeof raw.bondSettings === 'object' && !Array.isArray(raw.bondSettings)) {
+    result.bondSettings = {}
+    for (const [id, setting] of Object.entries(raw.bondSettings)) {
+      if (modeledBonds.has(id) && setting && typeof setting === 'object') {
+        result.bondSettings[id] = readBond(id, setting.count, setting.stacks)
+      }
+    }
+  } else {
+    if (raw.agileOn === false) delete result.bondSettings.skillfulShip
+    else result.bondSettings.skillfulShip = readBond('skillfulShip', undefined, raw.agile)
+    if (raw.arcaneOn === false) delete result.bondSettings.arcaneShip
+    else result.bondSettings.arcaneShip = readBond('arcaneShip', raw.arcaneCount, raw.arcane)
+    if (typeof raw.preciseCount === 'number' && raw.preciseCount > 0) {
+      result.bondSettings.preciShip = readBond('preciShip', raw.preciseCount, raw.precise)
+    }
   }
   for (const key of Object.keys(numberFields) as (keyof typeof numberFields)[]) {
     const value = raw[key]
     if (typeof value !== 'number' || !Number.isFinite(value)) continue
     const [min, max] = numberFields[key]
     const bounded = clamp(value, min, max)
-    result[key] = key === 'hp' || key === 'distance' ? bounded : Math.round(bounded)
+    result[key] = key === 'hp' ? bounded : Math.round(bounded)
   }
   updateProfile(result)
   return result
@@ -138,8 +170,54 @@ function framesAt(interval: number, speed: number) {
   return Math.max(1, Math.round(interval * bossFps * 100 / clamp(speed, 20, 600)))
 }
 
-export function arcaneEnabled(scenario: Scenario) {
-  return scenario.arcaneOn && scenario.arcaneCount >= bonds.arcaneShip.count && hasArcane(scenario)
+type BondEffect = {
+  status: string; attack?: number; speed?: number; damage?: number; pierce?: boolean
+  arcaneScale?: number; resistanceLoss?: { step: number; cap: number }
+}
+
+export function bondEffect(scenario: Scenario, id: string, { count, stacks }: BondSetting): BondEffect {
+  const bond = bonds[id]
+  const data = bond.values!
+  if (count < bond.count) return { status: `至少需要 ${bond.count} 人` }
+
+  switch (id) {
+    case 'skillfulShip':
+      return { status: '按灵巧覆盖计算', speed: data.base_attack_speed + stacks * data.attack_speed_per_stack }
+    case 'arcaneShip': {
+      const member = hasArcane(scenario)
+      const powered = count >= data.power_bond_char_cnt
+      return {
+        status: member ? powered ? '法术附伤、逐次减法抗' : '法术附伤' : powered ? '逐次减法抗' : '附伤需要奥术归属',
+        arcaneScale: member ? data.atk_base + stacks * data.atk_per_stack : 0,
+        resistanceLoss: powered ? {
+          step: -data.magic_res_add,
+          cap: Math.min(-data.magic_res_max_min, -data.magic_res_max_base - data.magic_res_max_per_stack * stacks),
+        } : undefined,
+      }
+    }
+    case 'preciShip': {
+      const pierce = count >= data.power_bond_char_cnt
+      const ranged = ['RANGED', 'ALL'].includes(profile(scenario).position)
+      if (!hasBond(scenario, id) && !(pierce && ranged)) return { status: '需要精准归属或三精准覆盖远程位' }
+      return { status: pierce ? '加攻、无视 30% 防御与法抗' : '攻击力加成', attack: data.base_atk + stacks * data.atk_per_stack, pierce }
+    }
+    case 'steadShip':
+      return count >= data.power_bond_char_cnt
+        ? { status: '按 Boss 全程 40% 脆弱计算', damage: data.damage_scale }
+        : { status: '3 人触发 Boss 脆弱' }
+    case 'raidShip': {
+      const speed = stacks >= data.power_bond_stack_cnt ? data.power_attack_speed : 0
+      const attack = hasBond(scenario, id) ? data.base_atk + stacks * data.atk_per_stack : 0
+      const status = speed ? attack ? '全队 +50 攻速、突袭加攻' : '全队 +50 攻速' : attack ? '按突袭完成后加攻计算' : '50 层触发全队攻速'
+      return { status, speed, attack }
+    }
+    case 'emptyShip':
+      if (!hasBond(scenario, id)) return { status: '增伤需要协防干员归属' }
+      return { status: scenario.elite ? '精锐协防伤害 ×1.4' : '协防伤害 ×1.2', damage: scenario.elite ? data.damage_scale_extra : data.damage_scale_normal }
+    case 'suntShip':
+      return scenario.elite ? { status: '精锐干员攻击力 +30%', attack: data.power_atk } : { status: '加攻需要精锐状态' }
+    default: return { status: '待建模' }
+  }
 }
 
 export function unavailable(scenario: Scenario): string[] {
@@ -161,21 +239,21 @@ export function calculate(scenario: Scenario): Result | null {
   const heyak = skill.id === 'skchr_heyak_2'
   const moduleStats = modules[scenario.moduleId]?.phases[op.moduleLevel]?.stats ?? {}
   const moduleWisdel = wisdel && scenario.moduleId === 'uniequip_002_wisdel'
-  const agile = bonds.skillfulShip.values!
-  const arcane = bonds.arcaneShip.values!
   const precise = bonds.preciShip.values!
-  const arcaneActive = arcaneEnabled(scenario)
-  const preciseActive = scenario.preciseCount >= bonds.preciShip.count && hasBond(scenario, 'preciShip')
-  const pierce = preciseActive && scenario.preciseCount >= precise.power_bond_char_cnt
+  const effects = Object.entries(scenario.bondSettings).map(([id, setting]) => bondEffect(scenario, id, setting))
+  const arcaneScale = effects.find(effect => effect.arcaneScale !== undefined)?.arcaneScale ?? 0
+  const arcanePower = effects.find(effect => effect.resistanceLoss)?.resistanceLoss
+  const arcaneActive = arcaneScale > 0
+  const pierce = effects.some(effect => effect.pierce)
   const baseResistance = boss.resistance - (heyak && scenario.moduleId === 'uniequip_002_heyak' ? 10 : 0)
   const defense = boss.defense * (pierce ? 1 - precise.power_def_penetrate : 1)
   const bonusAttack = gear.reduce((sum, item) => sum + (item.attack ?? 0), 0)
     + (scenario.owned ? 0.1 : 0)
     + (scenario.elite && scenario.strategy === modeledStrategy ? scenario.eliteCount * catalog.commandAttack : 0)
-    + (preciseActive ? precise.base_atk + scenario.precise * precise.atk_per_stack : 0)
+    + effects.reduce((sum, effect) => sum + (effect.attack ?? 0), 0)
   const attack = (op.attack + (moduleStats.atk ?? 0)) * op.attackMultiplier * (1 + (skill.params.atk ?? 0) + bonusAttack)
   const speed = clamp(op.speed + scenario.extraSpeed + (moduleStats.attack_speed ?? 0)
-    + (scenario.agileOn ? agile.base_attack_speed + scenario.agile * agile.attack_speed_per_stack : 0)
+    + effects.reduce((sum, effect) => sum + (effect.speed ?? 0), 0)
     + gear.reduce((sum, item) => sum + (item.speed ?? 0), 0), 20, 600)
   const interval = op.interval + (skill.params.base_attack_time ?? 0)
   const frames = framesAt(interval, speed)
@@ -188,13 +266,13 @@ export function calculate(scenario: Scenario): Result | null {
   }
 
   const damageMultiplier = gear.reduce((value, item) =>
-    value * (item.radius !== undefined && scenario.distance > item.radius ? item.multiplier ?? 1 : 1), 1)
+    value * (item.model === 'scope' ? item.multiplier ?? 1 : 1), 1)
+    * effects.reduce((value, effect) => value * (effect.damage ?? 1), 1)
   const points: Point[] = [{ time: 0, total: 0 }]
   const records = new Map<string, DamageRow>()
   let total = 0
   let shots = 0
   let resistanceLoss = 0
-  const maxLoss = Math.min(-arcane.magic_res_max_min, -arcane.magic_res_max_base - arcane.magic_res_max_per_stack * scenario.arcane)
   const initialHp = boss.hp * scenario.hp / 100
   const trackHp = scenario.trackHp && boss.hp > 0
   let remaining = initialHp
@@ -215,15 +293,13 @@ export function calculate(scenario: Scenario): Result | null {
     records.set(label, row)
     total += applied
     if (trackHp) remaining -= applied
+    if (arcanePower) resistanceLoss = Math.min(arcanePower.cap, resistanceLoss + arcanePower.step)
     return true
   }
 
   const damageSegment = (label: string, type: DamageRow['type'], raw: number) => {
     if (!add(label, type, raw) || !arcaneActive) return
-    add('奥术附伤', '法术', attack * (arcane.atk_base + arcane.atk_per_stack * scenario.arcane))
-    if (scenario.arcaneCount >= arcane.power_bond_char_cnt) {
-      resistanceLoss = Math.min(maxLoss, resistanceLoss - arcane.magic_res_add)
-    }
+    add('奥术附伤', '法术', attack * arcaneScale)
   }
 
   for (let frame = frames; frame <= skill.duration * bossFps; frame += frames) {

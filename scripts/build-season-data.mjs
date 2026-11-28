@@ -76,7 +76,7 @@ function profile(actorId, status, mode) {
     }]
   })
   return {
-    phase, level: status.charLevel, bondIds: mode.bondIds, equipmentSlots: mode.equipSlotNum,
+    phase, level: status.charLevel, bondIds: mode.bondIds, equipmentSlots: mode.equipSlotNum, position: actor.position,
     attack: Math.round(atLevel('atk')), defense: Math.round(atLevel('def')), hp: Math.round(atLevel('maxHp')),
     resistance: atLevel('magicResistance'), interval: atLevel('baseAttackTime'), speed: atLevel('attackSpeed'),
     attackMultiplier: garrisonMultiplier ? params(garrisonMultiplier.blackboard).atk ?? 1 : 1,

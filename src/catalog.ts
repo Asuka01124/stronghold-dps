@@ -6,6 +6,7 @@ export type Skill = {
 }
 export type Profile = {
   phase: number; level: number; bondIds: string[]; equipmentSlots: number
+  position: string
   attack: number; defense: number; hp: number; resistance: number; interval: number; speed: number
   attackMultiplier: number; trait: string; talents: { name: string; description: string }[]; skillOptions: Skill[]; defaultSkill: string
   moduleLevel: number; defaultModule: string; moduleIds: string[]
@@ -52,4 +53,13 @@ export const strategies = Object.fromEntries(
 )
 
 export const modeledSkills = new Set(['skchr_acrbot_1', 'skchr_wisdel_2', 'skchr_heyak_2'])
+export const modeledBonds = new Map<string, { stacks?: number; count?: number }>([
+  ['skillfulShip', { stacks: 270 }],
+  ['arcaneShip', { stacks: 200 }],
+  ['preciShip', { stacks: 0 }],
+  ['steadShip', { count: bonds.steadShip.values!.power_bond_char_cnt }],
+  ['raidShip', { stacks: bonds.raidShip.values!.power_bond_stack_cnt }],
+  ['emptyShip', {}],
+  ['suntShip', {}],
+])
 export const modeledStrategy = 'aceffect_band_17'

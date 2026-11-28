@@ -1,14 +1,14 @@
 import './style.css'
 import {
-  arcaneEnabled, bossFps, calculate, clamp, example, hasArcane, hasBond, numberFields,
+  bondEffect, bondNumberFields, bossFps, calculate, clamp, defaultBond, example, numberFields,
   profile, readScenario, selectedSkill, selectOperator, slotCount, sourceLinks, unavailable, updateProfile,
-  type Result, type Scenario,
+  type BondSetting, type Result, type Scenario,
 } from './calculator'
-import { bonds, bosses, catalog, equipment, modeledSkills, modeledStrategy, modules, operators, strategies } from './catalog'
+import { bonds, bosses, catalog, equipment, modeledBonds, modeledSkills, modeledStrategy, modules, operators, strategies } from './catalog'
 import { mountChart } from './chart'
 
 type NumericKey = keyof typeof numberFields
-type BooleanKey = 'agileOn' | 'arcaneOn' | 'arcaneMember' | 'owned' | 'trackHp'
+type BooleanKey = 'arcaneMember' | 'owned' | 'trackHp'
 type State = { a: Scenario; b: Scenario | null; editing: 'a' | 'b' }
 
 const initialState = (): State => ({ a: example(), b: null, editing: 'a' })
@@ -29,6 +29,7 @@ function restoreState(): State {
 
 let state = restoreState()
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
+let explainedBond = ''
 const current = () => state.editing === 'b' && state.b ? state.b : state.a
 const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 })
@@ -37,7 +38,6 @@ const signed = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, signDi
 
 const paths = {
   mark: '<path d="M10 10H6a4 4 0 1 1 4-4v4Zm4 0V6a4 4 0 1 1 4 4h-4ZM10 14v4a4 4 0 1 1-4-4h4Zm4 0h4a4 4 0 1 1-4 4v-4Z"/>',
-  more: '<circle cx="4" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="20" cy="12" r="1" />',
   folder: '<path d="M3 6h6l2 2h10v12H3z"/><path d="M3 10h18"/>',
 }
 function icon(name: keyof typeof paths) {
@@ -47,8 +47,20 @@ function icon(name: keyof typeof paths) {
 const app = document.querySelector<HTMLDivElement>('#app')!
 app.innerHTML = `
   <header class="site-header">
-    <div class="heading"><a class="brand" href="./">${icon('mark')}卫戍伤害实验室</a><h1>伤害计算</h1></div>
-    <button class="round-button" data-action="more" aria-label="更多操作" aria-haspopup="dialog">${icon('more')}</button>
+    <h1 class="heading"><a class="brand" href="./">${icon('mark')}卫戍伤害实验室</a></h1>
+    <div class="header-actions" role="group" aria-label="页眉操作">
+      ${inlinePicker('examples', '示例', '载入示例', 'header-action')}
+      ${inlinePicker('reference', '赛季资料', '赛季资料', 'header-action')}
+      <button id="share-toggle" class="header-action" type="button" data-action="share" aria-expanded="false" aria-controls="share-panel">复制配置链接</button>
+      <label id="share-panel" class="field header-detail" hidden><span>配置链接</span><textarea id="share-value" readonly rows="3"></textarea></label>
+      <button id="rules-toggle" class="header-action" type="button" data-action="rules" aria-expanded="false" aria-controls="rules-panel">计算说明与来源</button>
+      <dl id="rules-panel" class="rules header-detail" hidden>
+        <dt>伤害窗口</dt><dd>本页按 20 帧/秒的固定节奏估算出手间隔。霍尔海雅一轮计九发，维什戴尔过载命中数可设定。弹体在各轮出手时统一结算。</dd>
+        <dt>目标血量</dt><dd>默认固定目标血量。开启「随伤害推进血量」后逐段扣血，胄会按血量应用减伤。DPS 用完整技能窗口作分母。其他领袖采用面板防抗。</dd>
+        <dt>计算范围</dt><dd>已接入大丑一技能、维什戴尔二技能和霍尔海雅二技能。已建模的装备、盟约与策略会参与结算，选择待建模项时可查看资料。伤害按干员当前面板、已选模组和单目标命中假设计入。已装备的精准狙击镜按全部触发计算。</dd>
+        <dt>参考资料 · ${catalog.version.clientVersion}</dt><dd class="source-list">${sourceLinks.map(([label, href]) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('')}</dd>
+      </dl>
+    </div>
   </header>
   <main id="workbench" class="page">
     <div class="toolbar"><div id="scenario-tabs"></div><button id="compare-button" data-action="compare"></button></div>
@@ -75,36 +87,6 @@ app.innerHTML = `
     </div>
   </main>
   <div class="mobile-result"><span><i class="dot"></i><strong id="mobile-dps"></strong> DPS</span><button data-action="result">查看结果 ↓</button></div>
-  <dialog class="dialog" id="more-dialog" aria-labelledby="more-title">
-    <div class="dialog-body"><div class="dialog-header"><h2 id="more-title">更多操作</h2><button class="close-button" data-action="close" aria-label="关闭">×</button></div>
-      <div class="action-list"><button data-action="examples">载入示例</button><button data-action="reference">赛季资料</button><button data-action="share">复制配置链接</button><button data-action="rules">计算说明与来源</button></div>
-    </div>
-  </dialog>
-  <dialog class="dialog" id="operator-dialog" aria-labelledby="picker-title">
-    <div class="dialog-body">
-      <div class="dialog-header"><h2 id="picker-title"></h2><button class="close-button" type="button" data-action="close" aria-label="关闭">×</button></div>
-      <label class="field picker-search"><span>搜索名称或简称</span><input id="operator-search" type="search" autocomplete="off" /></label>
-      <label class="field picker-filter" id="picker-filter"><span id="picker-filter-label"></span><select id="picker-group"></select></label>
-      <div id="operator-list" class="operator-list"></div>
-    </div>
-  </dialog>
-  <dialog class="dialog" id="rules-dialog" aria-labelledby="rules-title">
-    <div class="dialog-body">
-      <div class="dialog-header"><h2 id="rules-title">计算说明</h2><button class="close-button" type="button" data-action="close" aria-label="关闭">×</button></div>
-      <dl class="rules">
-        <dt>伤害窗口</dt><dd>本页按 20 帧/秒的固定节奏估算出手间隔。霍尔海雅一轮计九发，维什戴尔过载命中数可设定。弹体在各轮出手时统一结算。</dd>
-        <dt>目标血量</dt><dd>默认固定目标血量。开启「随伤害推进血量」后逐段扣血，胄会按血量应用减伤。DPS 用完整技能窗口作分母。其他领袖采用面板防抗。</dd>
-        <dt>计算范围</dt><dd>已接入大丑一技能、维什戴尔二技能和霍尔海雅二技能。已建模的装备、盟约与策略会参与结算，选择待建模项时可查看资料。伤害按干员当前面板、已选模组和单目标命中假设计入。</dd>
-        <dt>参考资料 · ${catalog.version.clientVersion}</dt><dd class="source-list">${sourceLinks.map(([label, href]) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('')}</dd>
-      </dl>
-    </div>
-  </dialog>
-  <dialog class="dialog" id="share-dialog" aria-labelledby="share-title">
-    <div class="dialog-body">
-      <div class="dialog-header"><h2 id="share-title">分享配置</h2><button class="close-button" type="button" data-action="close" aria-label="关闭">×</button></div>
-      <label class="field"><span>配置链接</span><textarea id="share-value" readonly rows="3"></textarea></label>
-    </div>
-  </dialog>
   <div class="notice" id="notice" role="status" hidden></div>
 `
 
@@ -124,9 +106,24 @@ function selectField(key: string, label: string, value: string, choices: Choice[
     `<option value="${escape(id)}"${id === value ? ' selected' : ''}>${escape(name)}</option>`).join('')}</select></label>`
 }
 
+function inlinePicker(key: string, label: string, content: string, className = 'picker-trigger') {
+  const headerAction = className === 'header-action'
+  const search = `<input type="search" data-picker-search aria-label="搜索${label}" placeholder="${key === 'operator' ? '搜索名称或简称' : '搜索'}" aria-controls="picker-${key}" autocomplete="off" hidden />`
+  return `<div class="inline-picker">
+    <div class="picker-heading">
+      <button class="${className}" type="button" data-action="choose" data-key="${key}" aria-expanded="false" aria-controls="picker-${key}">${content}${headerAction ? '' : '<i class="chevron" aria-hidden="true"></i>'}</button>
+      ${headerAction ? '' : search}
+    </div>
+    <div id="picker-${key}" class="picker-panel" data-picker-panel hidden>
+      ${headerAction ? search : ''}
+      <label class="picker-filter" hidden><span></span><select data-picker-group></select></label>
+      <div class="picker-list" data-picker-list role="group" aria-label="${label}列表"></div>
+    </div>
+  </div>`
+}
+
 function pickerField(key: string, label: string, value: string) {
-  return `<button class="picker-trigger" type="button" data-action="choose" data-key="${key}" aria-haspopup="dialog">
-    ${icon('folder')}${label}<span>${escape(value)}</span><i class="chevron"></i></button>`
+  return inlinePicker(key, label, `${icon('folder')}${label}<span>${escape(value)}</span>`)
 }
 
 function numberInput(key: NumericKey, value: number, label: string, suffix = '', step = 1) {
@@ -138,16 +135,56 @@ function switchField(key: BooleanKey, checked: boolean, label: string) {
   return `<label class="switch"><input type="checkbox" data-toggle="${key}" aria-label="${label}"${checked ? ' checked' : ''} /><span aria-hidden="true"></span></label>`
 }
 
+function bondInput(id: string, key: keyof BondSetting, value: number) {
+  const [min, max] = bondNumberFields[key]
+  const label = `${bonds[id].name}${key === 'count' ? '在场人数' : '层数'}`
+  return `<label class="number-input"><input type="number" data-bond="${id}" data-bond-field="${key}" min="${min}" max="${max}" step="1" value="${value}" aria-label="${escape(label)}" /><span>${key === 'count' ? '人' : '层'}</span></label>`
+}
+
+const bondIds = [...modeledBonds.keys(), ...Object.keys(bonds).filter(id => !modeledBonds.has(id))]
+
+function bondTile(id: string, setting?: BondSetting) {
+  const name = escape(bonds[id].name)
+  const model = modeledBonds.get(id)
+  const values = model ? setting ?? defaultBond(id) : undefined
+  return `<div class="bond-tile">
+    <div class="bond-tile-heading">
+      <button class="bond-name" type="button" data-action="bond-info" data-id="${id}" aria-expanded="false" aria-controls="bond-info">
+        <strong>${name}</strong><small id="bond-status-${id}">${model ? '未启用' : '待建模'}</small>
+      </button>
+      ${model ? `<label class="switch"><input type="checkbox" role="switch" data-bond-toggle="${id}" aria-label="启用${name}"${setting ? ' checked' : ''} /><span aria-hidden="true"></span></label>` : ''}
+    </div>
+    ${values ? `<div class="bond-values" hidden>
+      ${model?.stacks !== undefined ? bondInput(id, 'stacks', values.stacks) : ''}
+      ${bondInput(id, 'count', values.count)}
+    </div>` : ''}
+  </div>`
+}
+
+function showBondInfo(id: string) {
+  const previous = app.querySelector<HTMLButtonElement>(`[data-action="bond-info"][data-id="${explainedBond}"]`)
+  previous?.setAttribute('aria-expanded', 'false')
+  explainedBond = id
+  element('bond-info').hidden = !id
+  if (!id) return
+  const button = app.querySelector<HTMLButtonElement>(`[data-action="bond-info"][data-id="${id}"]`)
+  button?.setAttribute('aria-expanded', 'true')
+  const bond = bonds[id]
+  element('bond-info-title').textContent = bond.name
+  element('bond-info-text').textContent = bond.description
+}
+
 function renderControls() {
   const scenario = current()
   const op = operators[scenario.operator]
   const stats = profile(scenario)
   const skill = selectedSkill(scenario)
   const boss = bosses[scenario.boss]
-  const currentModule = modules[scenario.moduleId]?.phases[stats.moduleLevel]
   const slots = slotCount(scenario)
   const controls = element('form-controls')
+  const bondsOpen = controls.querySelector<HTMLDetailsElement>('#bond-group')?.open ?? true
   const openGroups = Array.from(controls.querySelectorAll('details[open]'), group => group.id)
+  const bondScroll = document.getElementById('bond-grid')?.scrollTop ?? 0
   element('scenario-tabs').innerHTML = state.b
     ? `<div class="segments small" aria-label="正在编辑的方案">
         <button type="button" data-action="scenario-a" aria-pressed="${state.editing === 'a'}">方案 A</button>
@@ -164,8 +201,6 @@ function renderControls() {
         </div>
         <span>${catalog.roman[scenario.tier]} 阶 · ${op.source}</span>
       </div>
-      <div class="training">${['精零', '精一', '精二'][stats.phase]} Lv.${stats.level} · 基础攻击 ${stats.attack} · 攻击间隔 ${stats.interval} 秒</div>
-      <div class="target-meta"><span>生命 <b>${integer.format(stats.hp)}</b></span><span>防御 <b>${stats.defense}</b></span><span>法抗 <b>${stats.resistance}</b></span></div>
       ${stats.bondIds.length ? `<div class="training">固有盟约 · ${stats.bondIds.map(id => bonds[id]?.name).filter(Boolean).map(escape).join(' / ')}</div>` : ''}
       ${Object.keys(op.tiers).length > 1 ? selectField('tier', '自选阶级', String(scenario.tier),
         Object.keys(op.tiers).map(tier => [tier, `${catalog.roman[Number(tier)]} 阶`])) : ''}
@@ -173,24 +208,21 @@ function renderControls() {
         [item.id, `${item.code} · ${item.name} · ${item.level} 级${modeledSkills.has(item.id) ? '' : ' · 待建模'}`]) : [['', '无可用技能']])}
       ${stats.moduleIds.length ? selectField('module', `模组 · ${stats.moduleLevel} 级`, scenario.moduleId,
         [['', '未装备'], ...stats.moduleIds.map((id): Choice => [id, modules[id].name])]) : ''}
-      ${skill || stats.trait || stats.talents.length || currentModule ? `<details class="config-detail" id="profile-detail">
-        <summary>技能与特质<i class="chevron"></i></summary>
-        ${skill ? `<p>${escape(skill.description)}</p><p class="training">${skill.duration > 0 ? `持续 ${skill.duration} 秒 · ` : ''}初始技力 ${skill.initSp ?? '—'} · 消耗技力 ${skill.spCost ?? '—'}</p>` : ''}
-        ${stats.trait ? `<p>${escape(stats.trait)}</p>` : ''}
-        ${stats.talents.map(talent => `<p><strong>${escape(talent.name)}</strong> · ${escape(talent.description)}</p>`).join('')}
-        ${currentModule?.effects.map(effect => `<p>${escape(effect)}</p>`).join('') ?? ''}
-      </details>` : ''}
     </section>
     <section class="form-group">
       ${pickerField('boss', '目标', boss.mode ? `${boss.label} · ${boss.mode}` : boss.label)}
       <div class="target-meta"><span>防御 <b>${integer.format(boss.defense)}</b></span><span>法抗 <b>${boss.resistance}</b></span><span>最大生命 <b>${boss.hp > 0 ? integer.format(boss.hp) : '—'}</b></span></div>
     </section>
-    <section class="form-group covenant-group">
-      <div class="subheading"><h3>${icon('folder')}盟约</h3></div>
-      <div class="covenant"><div><strong>灵巧</strong><span id="agile-status"></span></div>${numberInput('agile', scenario.agile, '灵巧层数', '层')}${switchField('agileOn', scenario.agileOn, '灵巧覆盖')}</div>
-      <div class="covenant"><div><strong>奥术</strong><span id="arcane-status"></span></div>${numberInput('arcane', scenario.arcane, '奥术层数', '层')}${switchField('arcaneOn', scenario.arcaneOn, '奥术已激活')}</div>
-      ${hasBond(scenario, 'preciShip') ? `<div class="covenant"><div><strong>精准</strong><span>按在场人数激活</span></div>${numberInput('precise', scenario.precise, '精准层数', '层')}${numberInput('preciseCount', scenario.preciseCount, '在场精准干员', '人')}</div>` : ''}
-    </section>
+    <details class="form-group" id="bond-group"${bondsOpen ? ' open' : ''}>
+      <summary>${icon('folder')}盟约<i class="chevron" aria-hidden="true"></i></summary>
+      <div class="bond-grid" id="bond-grid" role="group" aria-label="盟约列表" tabindex="0">
+        ${bondIds.map(id => bondTile(id, scenario.bondSettings[id])).join('')}
+      </div>
+      <div class="bond-info" id="bond-info" role="region" aria-labelledby="bond-info-title" hidden>
+        <div class="subheading"><strong id="bond-info-title"></strong><button type="button" data-action="close-bond-info" aria-label="收起盟约说明">×</button></div>
+        <p id="bond-info-text"></p>
+      </div>
+    </details>
     <details class="gear-group" id="gear">
       <summary>${icon('folder')}装备<span>${Array.from({ length: slots }, (_, i) => scenario.gear[i]).filter(id => id && id !== 'none').length} / ${slots} 件</span><i class="chevron"></i></summary>
       <div class="gear-grid">
@@ -202,10 +234,8 @@ function renderControls() {
       <div class="advanced-body">
         <div class="advanced-grid">
           <div class="field"><span>Boss 起始血量</span>${numberInput('hp', scenario.hp, 'Boss 起始血量', '%', 0.1)}</div>
-          <div class="field"><span>与目标的距离</span>${numberInput('distance', scenario.distance, '与目标的距离', '格', 0.1)}</div>
           <div class="field"><span>额外攻速</span>${numberInput('extraSpeed', scenario.extraSpeed, '额外攻速')}</div>
           ${skill?.id === 'skchr_wisdel_2' ? `<div class="field"><span>过载每轮命中</span>${numberInput('overloadHits', scenario.overloadHits, '过载每轮命中', '发')}</div>` : ''}
-          <div class="field"><span>在场奥术干员</span>${numberInput('arcaneCount', scenario.arcaneCount, '在场奥术干员', '人')}</div>
         </div>
         <div class="setting-line"><span>随伤害推进血量</span>${switchField('trackHp', scenario.trackHp, '随伤害推进血量')}</div>
         <div class="setting-line"><span>本局已有奥术归属</span>${switchField('arcaneMember', scenario.arcaneMember, '本局已有奥术归属')}</div>
@@ -215,6 +245,8 @@ function renderControls() {
       </div>
     </details>
   `
+  element('bond-grid').scrollTop = bondScroll
+  if (explainedBond) showBondInfo(explainedBond)
   for (const id of openGroups) {
     const group = document.getElementById(id)
     if (group instanceof HTMLDetailsElement) group.open = true
@@ -242,9 +274,13 @@ function renderResult() {
   const op = operators[scenario.operator]
   const skill = selectedSkill(scenario)
   const boss = bosses[scenario.boss]
-  element('agile-status').textContent = scenario.agileOn ? '攻速加成生效' : '已关闭'
-  element('arcane-status').textContent = arcaneEnabled(scenario) ? '奥术附伤已生效'
-    : hasArcane(scenario) ? '盟约未激活' : '需奥术归属'
+  for (const id of modeledBonds.keys()) {
+    const setting = scenario.bondSettings[id]
+    const status = element(`bond-status-${id}`)
+    const message = setting ? bondEffect(scenario, id, setting).status : '未启用'
+    if (status.textContent !== message) status.textContent = status.title = message
+    status.closest('.bond-tile')!.querySelector<HTMLElement>('.bond-values')!.hidden = !setting
+  }
   element('mobile-dps').textContent = result ? dps.format(result.dps) : '—'
   const trend = element('trend-title').closest<HTMLElement>('section')!
   const breakdown = element('damage-caption').closest('details')!
@@ -284,42 +320,46 @@ function renderResult() {
 }
 
 function refresh() {
+  closePicker()
   renderControls()
   renderResult()
 }
 
-const operatorDialog = element<HTMLDialogElement>('operator-dialog')
-const search = element<HTMLInputElement>('operator-search')
-const pickerGroup = element<HTMLSelectElement>('picker-group')
 const byName = new Intl.Collator('zh-CN')
 const operatorIds = Object.keys(operators).sort((a, b) => byName.compare(operators[a].name, operators[b].name))
 const enemyIds = Object.keys(bosses).filter(id => bosses[id].kind === 'enemy')
-let pickerKey = ''
+const referenceGroups: Choice[] = [['bonds', '盟约'], ['equipment', '装备与法术'], ['strategy', '策略'], ['commands', '策略指令']]
+type Picker = {
+  key: string; root: HTMLElement; button: HTMLButtonElement; panel: HTMLElement
+  search: HTMLInputElement; group: HTMLSelectElement; list: HTMLElement
+}
+let activePicker: Picker | undefined
 type PickerRow = { id: string; name: string; description?: string; keyword?: string; tag?: string }
 
-function pickerRows(): PickerRow[] {
-  if (pickerKey === 'operator' || pickerKey === 'examples') {
-    const ids = pickerKey === 'examples' ? ['acrbot', 'wisdel', 'heyak'] : operatorIds
-    return ids.map(id => {
-      const actor = operators[id]
-      return { id, name: actor.name, keyword: actor.alias, description: `${catalog.roman[actor.defaultTier]} 阶 · ${actor.source}` }
-    })
-  }
-  if (pickerKey === 'boss') {
-    const ids = pickerGroup.value === 'enemy' ? enemyIds : catalog.targetGroups[pickerGroup.value]?.targets ?? []
+function operatorRow(id: string) {
+  const actor = operators[id]
+  return { id, name: actor.name, keyword: actor.alias, description: `${catalog.roman[actor.defaultTier]} 阶 · ${actor.source}` }
+}
+
+function pickerRows(key: string, group: string): PickerRow[] {
+  if (key === 'operator') return operatorIds.map(operatorRow)
+  if (key === 'examples') return ['acrbot', 'wisdel', 'heyak'].map(operatorRow)
+  if (key === 'boss') {
+    const ids = group === 'enemy' ? enemyIds : catalog.targetGroups[group]?.targets ?? []
     return ['trainingDummy', ...ids].map(id => {
       const target = bosses[id]
       return { id, name: target.label, description: `防御 ${target.defense} · 法抗 ${target.resistance}` }
     })
   }
-  if (pickerKey === 'strategy') {
+  if (key === 'strategy') {
     return [{ id: 'none', name: '未选择' }, ...Object.entries(strategies).map(([id, item]) =>
       ({ id, name: item.name, description: item.description, tag: id === modeledStrategy ? '可计算' : '待建模' }))]
   }
-  if (pickerKey === 'reference') {
-    switch (pickerGroup.value) {
+  if (key === 'reference') {
+    switch (group) {
       case 'bonds': return Object.entries(bonds).map(([id, item]) => ({
         id, name: item.name, description: `激活人数 ${item.count}\n${item.description}`,
+        tag: modeledBonds.has(id) ? '可计算' : '待建模',
       }))
       case 'equipment': return Object.entries(equipment).filter(([id]) => id !== 'none').map(([id, item]) =>
         ({ id, name: item.label, description: item.description }))
@@ -336,48 +376,66 @@ function pickerRows(): PickerRow[] {
   }))
 }
 
-function renderPicker() {
+function renderPicker({ key, search, group, list }: Picker) {
   const query = search.value.trim().toLowerCase()
-  const filtered = pickerRows().filter(row => `${row.name} ${row.keyword ?? ''}`.toLowerCase().includes(query))
-  element('operator-list').innerHTML = filtered.map(row => {
-    const name = escape(row.name)
-    const info = row.description ? `<small>${escape(row.description)}</small>` : ''
-    return pickerKey === 'reference'
-      ? `<div class="operator-option reference-item"><span><strong>${name}</strong>${info}</span></div>`
-      : `<button type="button" class="operator-option" data-action="pick" data-id="${escape(row.id)}"><span><strong>${name}</strong>${info}</span><span>${row.tag ?? ''}</span></button>`
-  }).join('') || '<p class="empty">没有匹配的记录。</p>'
+  const scenario = current()
+  const selection = key === 'operator' ? scenario.operator : key === 'boss' ? scenario.boss
+    : key === 'strategy' ? scenario.strategy || 'none' : key.startsWith('gear-') ? scenario.gear[Number(key.slice(5))] ?? 'none' : ''
+  const reference = key === 'reference'
+  const rows = pickerRows(key, group.value).filter(row => `${row.name} ${row.keyword ?? ''}`.toLowerCase().includes(query))
+  list.innerHTML = rows.map(row => {
+    const description = escape(row.description ?? '')
+    const summary = `<span class="picker-row-label"><strong>${escape(row.name)}</strong>${description ? `<small>${description}</small>` : ''}</span>`
+    const tag = row.tag ? `<span class="picker-tag">${escape(row.tag)}</span>` : ''
+    if (reference) return `<details class="reference-item"><summary class="picker-row">${summary}${tag}<i class="chevron" aria-hidden="true"></i></summary><p>${description}</p></details>`
+    return `<button type="button" class="picker-row" data-action="pick" data-id="${escape(row.id)}"${row.id === selection ? ' aria-current="true"' : ''}${description ? ` title="${description}"` : ''}>${summary}${tag}</button>`
+  }).join('') || `<p class="empty" role="status">${key === 'operator' ? '没有匹配的干员' : '没有匹配的记录'}</p>`
+  list.scrollTop = 0
 }
 
-function openPicker(key: string) {
-  pickerKey = key
-  const title = { examples: '载入示例', operator: '选择干员', boss: '选择目标', strategy: '选择策略', reference: '赛季资料' }
-  element('picker-title').textContent = title[key as keyof typeof title] ?? '选择装备'
-  search.value = ''
-  const filter = element('picker-filter')
-  filter.hidden = key !== 'boss' && key !== 'reference'
-  if (!filter.hidden) {
-    const choices: Choice[] = key === 'reference'
-      ? [['bonds', '盟约'], ['equipment', '装备与法术'], ['strategy', '策略'], ['commands', '策略指令']]
+function closePicker(restoreFocus = false) {
+  if (!activePicker) return
+  const { button, panel, search } = activePicker
+  activePicker = undefined
+  button.setAttribute('aria-expanded', 'false')
+  panel.hidden = search.hidden = true
+  if (restoreFocus) button.focus({ preventScroll: true })
+}
+
+function togglePicker(button: HTMLButtonElement) {
+  if (activePicker?.button === button) {
+    closePicker(true)
+    return
+  }
+  closePicker()
+  const root = button.closest<HTMLElement>('.inline-picker')!
+  if (root.closest('.header-actions')) {
+    setHeaderPanel('rules', false)
+    setHeaderPanel('share', false)
+  }
+  const key = button.dataset.key!
+  const search = root.querySelector<HTMLInputElement>('[data-picker-search]')!
+  const panel = root.querySelector<HTMLElement>('[data-picker-panel]')!
+  const list = root.querySelector<HTMLElement>('[data-picker-list]')!
+  const group = root.querySelector<HTMLSelectElement>('[data-picker-group]')!
+  if (key === 'boss' || key === 'reference') {
+    const filter = group.closest('label')!
+    filter.hidden = false
+    filter.querySelector('span')!.textContent = key === 'boss' ? '难度或目标类型' : '资料分类'
+    const choices: Choice[] = key === 'reference' ? referenceGroups
       : [...Object.entries(catalog.targetGroups).map(([id, group]): Choice => [id, group.name]), ['enemy', '普通与精英敌人']]
-    const target = bosses[current().boss]
-    const currentGroup = key === 'reference' ? 'bonds' : target.kind === 'enemy' ? 'enemy'
-      : current().boss.split(':')[0] === 'trainingDummy' ? 'mode_multi_abyss' : current().boss.split(':')[0]
-    element('picker-filter-label').textContent = key === 'boss' ? '难度或目标类型' : '资料分类'
-    pickerGroup.innerHTML = choices.map(([id, name]) => `<option value="${escape(id)}"${id === currentGroup ? ' selected' : ''}>${escape(name)}</option>`).join('')
+    const boss = current().boss
+    const selected = key === 'reference' ? 'bonds' : bosses[boss].kind === 'enemy' ? 'enemy'
+      : boss === 'trainingDummy' ? 'mode_multi_abyss' : boss.split(':')[0]
+    group.replaceChildren(...choices.map(([id, name]) => new Option(name, id, false, id === selected)))
   }
-  renderPicker()
-  operatorDialog.showModal()
-  search.focus()
+  activePicker = { key, root, button, panel, search, group, list }
+  button.setAttribute('aria-expanded', 'true')
+  panel.hidden = search.hidden = false
+  search.value = ''
+  renderPicker(activePicker)
+  search.focus({ preventScroll: true })
 }
-
-search.addEventListener('input', renderPicker)
-pickerGroup.addEventListener('change', renderPicker)
-search.addEventListener('keydown', event => {
-  if (event.key === 'Enter') {
-    event.preventDefault()
-    element('operator-list').querySelector<HTMLButtonElement>('button')?.click()
-  }
-})
 
 function showNotice(value: string) {
   const area = element('notice')
@@ -387,16 +445,39 @@ function showNotice(value: string) {
   noticeTimer = setTimeout(() => { area.hidden = true }, 2000)
 }
 
+function setHeaderPanel(key: 'rules' | 'share', open: boolean, restoreFocus = false) {
+  const button = element(`${key}-toggle`)
+  button.setAttribute('aria-expanded', String(open))
+  element(`${key}-panel`).hidden = !open
+  if (restoreFocus) button.focus({ preventScroll: true })
+}
+
+const headerActions = app.querySelector('.header-actions')!
+
+function dismissHeaderDropdowns(event: Event) {
+  if (!(event.target instanceof Node) || headerActions.contains(event.target)) return
+  if (activePicker && headerActions.contains(activePicker.root)) closePicker()
+  if (!element('rules-panel').hidden) setHeaderPanel('rules', false)
+  if (!element('share-panel').hidden) setHeaderPanel('share', false)
+}
+
+document.addEventListener('pointerdown', dismissHeaderDropdowns)
+document.addEventListener('focusin', dismissHeaderDropdowns)
+
 async function share() {
   const url = new URL(location.href)
   url.hash = new URLSearchParams({ s: btoa(JSON.stringify({ v: 1, ...state })) }).toString()
   try {
     await navigator.clipboard.writeText(url.href)
+    setHeaderPanel('share', false)
     showNotice('配置链接已复制')
   } catch {
+    if (activePicker?.root.closest('.header-actions')) closePicker()
+    setHeaderPanel('rules', false)
     const field = element<HTMLTextAreaElement>('share-value')
     field.value = url.href
-    element<HTMLDialogElement>('share-dialog').showModal()
+    setHeaderPanel('share', true)
+    field.focus({ preventScroll: true })
     field.select()
   }
 }
@@ -406,29 +487,25 @@ app.addEventListener('click', event => {
   const button = event.target.closest<HTMLButtonElement>('button[data-action]')
   if (!button) return
   const action = button.dataset.action
-  if (action === 'close') {
-    button.closest('dialog')?.close()
-    return
-  }
-  if (action === 'more') {
-    element<HTMLDialogElement>('more-dialog').showModal()
-    return
-  }
-  if (button.closest('#more-dialog')) element<HTMLDialogElement>('more-dialog').close()
   if (action === 'share') {
     void share()
     return
   }
   if (action === 'rules') {
-    element<HTMLDialogElement>('rules-dialog').showModal()
+    const open = element('rules-panel').hidden
+    if (open) {
+      if (activePicker?.root.closest('.header-actions')) closePicker()
+      setHeaderPanel('share', false)
+    }
+    setHeaderPanel('rules', open)
     return
   }
   if (action === 'result') {
     element('result-title').scrollIntoView({ block: 'start' })
     return
   }
-  if (action === 'examples' || action === 'reference' || action === 'choose') {
-    openPicker(action === 'choose' ? button.dataset.key! : action)
+  if (action === 'choose') {
+    togglePicker(button)
     return
   }
   const scenario = current()
@@ -439,25 +516,37 @@ app.addEventListener('click', event => {
       break
     case 'scenario-a': state.editing = 'a'; break
     case 'scenario-b': state.editing = 'b'; break
+    case 'bond-info':
+      showBondInfo(explainedBond === button.dataset.id ? '' : button.dataset.id!)
+      if (explainedBond) element('bond-info').scrollIntoView({ block: 'nearest' })
+      return
+    case 'close-bond-info':
+      app.querySelector<HTMLButtonElement>(`[data-action="bond-info"][data-id="${explainedBond}"]`)?.focus()
+      showBondInfo('')
+      return
     case 'normal':
     case 'elite':
       scenario.elite = action === 'elite'
       updateProfile(scenario, scenario.elite)
       break
     case 'pick': {
+      if (!activePicker || !activePicker.list.contains(button)) return
+      const { key } = activePicker
       const id = button.dataset.id!
-      if (pickerKey === 'examples') {
+      if (key === 'operator' && id === scenario.operator) {
+        closePicker(true)
+        return
+      }
+      if (key === 'examples') {
         if (state.editing === 'b') state.b = example(id)
         else state.a = example(id)
         showNotice('已载入示例')
-      } else if (pickerKey === 'operator') selectOperator(scenario, id)
-      else if (pickerKey === 'boss') scenario.boss = id
-      else if (pickerKey === 'strategy') scenario.strategy = id === 'none' ? '' : id
-      else scenario.gear[Number(pickerKey.slice(5))] = id
-      operatorDialog.close()
+      } else if (key === 'operator') selectOperator(scenario, id)
+      else if (key === 'boss') scenario.boss = id
+      else if (key === 'strategy') scenario.strategy = id === 'none' ? '' : id
+      else scenario.gear[Number(key.slice(5))] = id
       refresh()
-      const focus = pickerKey === 'examples' ? '[data-action="more"]' : `[data-key="${pickerKey}"]`
-      app.querySelector<HTMLButtonElement>(focus)?.focus({ preventScroll: true })
+      app.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus({ preventScroll: true })
       return
     }
     default: return
@@ -468,19 +557,52 @@ app.addEventListener('click', event => {
   }
 })
 
+function updateBondInput(input: HTMLInputElement, commit = false) {
+  const id = input.dataset.bond
+  const key = input.dataset.bondField as keyof BondSetting
+  if (!id || !key) return false
+  const setting = current().bondSettings[id]
+  const [min, max] = bondNumberFields[key]
+  if (Number.isFinite(input.valueAsNumber)) setting[key] = Math.round(clamp(input.valueAsNumber, min, max))
+  if (commit) input.value = String(setting[key])
+  renderResult()
+  return true
+}
+
 app.addEventListener('input', event => {
   const input = event.target
-  if (!(input instanceof HTMLInputElement) || !input.dataset.number || !Number.isFinite(input.valueAsNumber)) return
+  if (activePicker && input === activePicker.search) {
+    renderPicker(activePicker)
+    return
+  }
+  if (!(input instanceof HTMLInputElement) || updateBondInput(input) || !input.dataset.number || !Number.isFinite(input.valueAsNumber)) return
   const key = input.dataset.number as NumericKey
   const [min, max] = numberFields[key]
   const value = clamp(input.valueAsNumber, min, max)
-  current()[key] = key === 'distance' || key === 'hp' ? value : Math.round(value)
+  current()[key] = key === 'hp' ? value : Math.round(value)
   renderResult()
 })
 
 app.addEventListener('change', event => {
   const input = event.target
+  if (activePicker && input === activePicker.group) {
+    renderPicker(activePicker)
+    return
+  }
   const scenario = current()
+  if (input instanceof HTMLInputElement && input.dataset.bondToggle) {
+    const id = input.dataset.bondToggle
+    if (input.checked) {
+      const setting = defaultBond(id)
+      for (const field of input.closest('.bond-tile')!.querySelectorAll<HTMLInputElement>('[data-bond-field]')) {
+        if (Number.isFinite(field.valueAsNumber)) setting[field.dataset.bondField as keyof BondSetting] = field.valueAsNumber
+      }
+      scenario.bondSettings[id] = setting
+    } else delete scenario.bondSettings[id]
+    renderResult()
+    return
+  }
+  if (input instanceof HTMLInputElement && updateBondInput(input, true)) return
   if (input instanceof HTMLSelectElement && input.dataset.select) {
     const key = input.dataset.select
     if (key === 'tier') scenario.tier = Number(input.value)
@@ -497,10 +619,39 @@ app.addEventListener('change', event => {
   }
   if (input instanceof HTMLInputElement && input.dataset.number) {
     const key = input.dataset.number as NumericKey
-    if (key !== 'distance' && key !== 'hp') scenario[key] = Math.round(scenario[key])
+    if (key !== 'hp') scenario[key] = Math.round(scenario[key])
     input.value = String(scenario[key])
     renderResult()
   }
+})
+
+app.addEventListener('keydown', event => {
+  const target = event.target
+  if (!(target instanceof HTMLElement) || event.isComposing) return
+  const picker = activePicker?.root.contains(target) ? activePicker : undefined
+  if (event.key === 'Escape') {
+    if (picker) closePicker(true)
+    else if (!element('rules-panel').hidden && target.closest('#rules-panel, #rules-toggle')) setHeaderPanel('rules', false, true)
+    else if (!element('share-panel').hidden && target.closest('#share-panel, #share-toggle')) setHeaderPanel('share', false, true)
+    else return
+    event.preventDefault()
+    return
+  }
+  if (!picker) return
+  const { search, list } = picker
+  if (target === search && event.key === 'Enter') {
+    event.preventDefault()
+    list.querySelector<HTMLElement>('button, .reference-item > summary')?.click()
+    return
+  }
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+  const rows = Array.from(list.querySelectorAll<HTMLElement>('button, .reference-item > summary'))
+  const index = rows.indexOf(target)
+  if (target !== search && index < 0) return
+  event.preventDefault()
+  const next = index + (event.key === 'ArrowDown' ? 1 : -1)
+  if (next < 0) search.focus({ preventScroll: true })
+  else rows[next]?.focus()
 })
 
 window.addEventListener('hashchange', () => {
