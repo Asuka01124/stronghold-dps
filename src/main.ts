@@ -27,10 +27,7 @@ function restoreState(): State {
 }
 
 let state = restoreState()
-let gearOpen = false
-let advancedOpen = false
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
-let pickerMode: 'switch' | 'example' = 'switch'
 const current = () => state.editing === 'b' && state.b ? state.b : state.a
 const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 })
@@ -40,11 +37,7 @@ const signed = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, signDi
 const paths = {
   mark: '<path d="M10 10H6a4 4 0 1 1 4-4v4Zm4 0V6a4 4 0 1 1 4 4h-4ZM10 14v4a4 4 0 1 1-4-4h4Zm4 0h4a4 4 0 1 1-4 4v-4Z"/>',
   more: '<circle cx="4" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="20" cy="12" r="1" />',
-  user: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20v-2a7 6 0 0 1 14 0v2"/>',
-  target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',
-  layers: '<path d="m3 8 9-5 9 5-9 5-9-5Zm0 5 9 5 9-5m-18 4 9 5 9-5"/>',
-  gear: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8 10h8m-8 4h5"/>',
-  sliders: '<path d="M3 7h6m4 0h8M3 17h11m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="16" cy="17" r="2"/>',
+  folder: '<path d="M3 6h6l2 2h10v12H3z"/><path d="M3 10h18"/>',
 }
 function icon(name: keyof typeof paths) {
   return `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`
@@ -53,18 +46,17 @@ function icon(name: keyof typeof paths) {
 const app = document.querySelector<HTMLDivElement>('#app')!
 app.innerHTML = `
   <header class="site-header">
-    <a class="brand" href="./">${icon('mark')}卫戍伤害实验室</a>
+    <div class="heading"><a class="brand" href="./">${icon('mark')}卫戍伤害实验室</a><h1>伤害计算</h1></div>
     <button class="round-button" data-action="more" aria-label="更多操作" aria-haspopup="dialog">${icon('more')}</button>
   </header>
   <main id="workbench" class="page">
-    <header class="page-heading"><h1>伤害计算</h1></header>
     <div class="toolbar"><div id="scenario-tabs"></div><button id="compare-button" data-action="compare"></button></div>
     <div class="workbench">
       <section class="configuration" aria-label="作战配置">
         <div id="form-controls"></div>
       </section>
       <section class="output" aria-labelledby="result-title">
-        <h2 id="result-title"><span class="dot"></span>理论 DPS</h2>
+        <h2 id="result-title">${icon('folder')}理论输出</h2>
         <div class="summary" id="summary" aria-live="polite"></div>
         <section class="result-section trend" aria-labelledby="trend-title">
           <div class="subheading"><h3 id="trend-title">累计伤害</h3><div id="legend"></div></div>
@@ -89,7 +81,7 @@ app.innerHTML = `
   </dialog>
   <dialog class="dialog" id="operator-dialog" aria-labelledby="picker-title">
     <div class="dialog-body">
-      <div class="dialog-header"><h2 id="picker-title">选择干员</h2><button class="close-button" type="button" data-action="close" aria-label="关闭">×</button></div>
+      <div class="dialog-header"><h2 id="picker-title">载入示例</h2><button class="close-button" type="button" data-action="close" aria-label="关闭">×</button></div>
       <label class="field picker-search"><span>搜索干员</span><input id="operator-search" type="search" placeholder="名称或简称，例如大丑" autocomplete="off" /></label>
       <div id="operator-list" class="operator-list"></div>
     </div>
@@ -119,10 +111,20 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
 }
 
 const renderChart = mountChart(element<HTMLCanvasElement>('damage-chart'), element('chart-tooltip'))
-const select = (key: string, value: string, entries: [string, string][], label: string) => `
-  <span class="select-wrap"><select data-select="${key}" aria-label="${label}">
-    ${entries.map(([id, text]) => `<option value="${id}"${id === value ? ' selected' : ''}>${text}</option>`).join('')}
-  </select></span>`
+type Choice = [string, string]
+
+function choiceGroup(key: string, label: string, value: string, choices: Choice[]) {
+  const selected = choices.find(([id]) => id === value)?.[1] ?? ''
+  return `<details class="choices" id="group-${key}">
+    <summary id="label-${key}">${icon('folder')}${label}<span>${selected}</span><i class="chevron"></i></summary>
+    <div class="choice-list" role="radiogroup" aria-label="${label}">
+      ${choices.map(([id, name]) => `<label class="choice">
+        <input type="radio" name="${key}" data-choice="${key}" value="${id}"${id === value ? ' checked' : ''}>
+        <span>${name}</span>
+      </label>`).join('')}
+    </div>
+  </details>`
+}
 
 function numberInput(key: NumericKey, value: number, label: string, suffix = '', step = 1) {
   const [min, max] = numberFields[key]
@@ -138,6 +140,10 @@ function renderControls() {
   const op = operators[scenario.operator]
   const boss = bosses[scenario.boss]
   const slots = slotCount(scenario)
+  const controls = element('form-controls')
+  const openGroups = controls.childElementCount
+    ? Array.from(controls.querySelectorAll('details[open]'), group => group.id)
+    : ['group-boss']
   element('scenario-tabs').innerHTML = state.b
     ? `<div class="segments small" aria-label="正在编辑的方案">
         <button type="button" data-action="scenario-a" aria-pressed="${state.editing === 'a'}">方案 A</button>
@@ -145,39 +151,36 @@ function renderControls() {
       </div>` : '<span class="current-plan">方案 A</span>'
   element('compare-button').innerHTML = state.b ? '结束对比' : '<span aria-hidden="true">＋</span> 对比方案'
   const gearOptions = Object.entries(equipment).map(([id, item]): [string, string] => [id, item.name])
-  element('form-controls').innerHTML = `
+  controls.innerHTML = `
     <section class="form-group">
-      <div class="subheading"><h3>${icon('user')}干员</h3></div>
-      <div class="two-up">
-        <div class="field"><button class="field-button" type="button" data-action="operator" aria-label="选择干员，当前 ${op.name}">${op.name}<i class="chevron" aria-hidden="true"></i></button></div>
-        <div class="field"><div class="field-static"><strong>${op.code}</strong> ${op.skill}</div></div>
-      </div>
+      ${choiceGroup('operator', '干员', scenario.operator, Object.entries(operators).map(([id, op]) => [id, op.name]))}
       <div class="state-row">
         <div class="segments" aria-label="干员状态">
           <button type="button" data-action="normal" aria-pressed="${!scenario.elite}">初始</button>
           <button type="button" data-action="elite" aria-pressed="${scenario.elite}">精锐</button>
         </div>
-        <span>精二 Lv.${scenario.elite ? '60' : '1'} <i></i> 技能 ${scenario.elite ? '7' : '4'} 级</span>
+        <span>${op.code} · ${op.skill}</span>
+      </div>
+      <div class="training">精二 Lv.${scenario.elite ? '60' : '1'} · 技能 ${scenario.elite ? '7' : '4'} 级
       </div>
     </section>
     <section class="form-group">
-      <div class="subheading"><h3>${icon('target')}目标</h3></div>
-      ${select('boss', scenario.boss, Object.entries(bosses).map(([id, b]) => [id, b.name + (id === 'armorCore' ? ' · 隐秘核心' : '')]), '选择 Boss')}
+      ${choiceGroup('boss', '目标', scenario.boss, Object.entries(bosses).map(([id, b]) => [id, b.name + (id === 'armorCore' ? ' · 隐秘核心' : '')]))}
       <div class="target-meta"><span>防御 <b>${integer.format(boss.defense)}</b></span><span>法抗 <b>${boss.resistance}</b></span><span>最大生命 <b>${boss.hp > 0 ? integer.format(boss.hp) : '—'}</b></span></div>
     </section>
     <section class="form-group covenant-group">
-      <div class="subheading"><h3>${icon('layers')}盟约</h3></div>
+      <div class="subheading"><h3>${icon('folder')}盟约</h3></div>
       <div class="covenant"><div><strong>灵巧</strong><span id="agile-status"></span></div>${numberInput('agile', scenario.agile, '灵巧层数', '层')}${switchField('agileOn', scenario.agileOn, '灵巧覆盖')}</div>
       <div class="covenant"><div><strong>奥术</strong><span id="arcane-status"></span></div>${numberInput('arcane', scenario.arcane, '奥术层数', '层')}${switchField('arcaneOn', scenario.arcaneOn, '奥术已激活')}</div>
     </section>
-    <details class="gear-group" id="gear"${gearOpen ? ' open' : ''}>
-      <summary>${icon('gear')}装备<span>${Array.from({ length: slots }, (_, i) => scenario.gear[i]).filter(id => id && id !== 'none').length} / ${slots} 件</span><i class="chevron"></i></summary>
+    <details class="gear-group" id="gear">
+      <summary>${icon('folder')}装备<span>${Array.from({ length: slots }, (_, i) => scenario.gear[i]).filter(id => id && id !== 'none').length} / ${slots} 件</span><i class="chevron"></i></summary>
       <div class="gear-grid">
-        ${Array.from({ length: slots }, (_, i) => select(`gear-${i}`, scenario.gear[i] ?? 'none', gearOptions, `装备栏 ${i + 1}`)).join('')}
+        ${Array.from({ length: slots }, (_, i) => choiceGroup(`gear-${i}`, `装备栏 ${i + 1}`, scenario.gear[i] ?? 'none', gearOptions)).join('')}
       </div>
     </details>
-    <details id="advanced" class="advanced"${advancedOpen ? ' open' : ''}>
-      <summary>${icon('sliders')}进阶参数<i class="chevron" aria-hidden="true"></i></summary>
+    <details id="advanced" class="advanced">
+      <summary>${icon('folder')}进阶参数<i class="chevron" aria-hidden="true"></i></summary>
       <div class="advanced-body">
         <div class="advanced-grid">
           <div class="field"><span>Boss 起始血量</span>${numberInput('hp', scenario.hp, 'Boss 起始血量', '%', 0.1)}</div>
@@ -194,10 +197,10 @@ function renderControls() {
       </div>
     </details>
   `
-  const gear = element<HTMLDetailsElement>('gear')
-  gear.addEventListener('toggle', () => { gearOpen = gear.open })
-  const advanced = element<HTMLDetailsElement>('advanced')
-  advanced.addEventListener('toggle', () => { advancedOpen = advanced.open })
+  for (const id of openGroups) {
+    const group = document.getElementById(id)
+    if (group instanceof HTMLDetailsElement) group.open = true
+  }
 }
 
 function metric(label: string, value: string, unit = '') {
@@ -225,7 +228,7 @@ function renderResult() {
     : hasArcane(scenario) ? '盟约未激活' : '需奥术归属'
   element('mobile-dps').textContent = dps.format(result.dps)
   element('summary').innerHTML = `
-    <p class="dps-value" id="dps-value">${dps.format(result.dps)}</p>
+    <p class="dps-value" id="dps-value">${dps.format(result.dps)} <small>DPS</small></p>
     <p class="result-context">${op.name} · ${op.skill} <span>→</span> ${boss.name}${scenario.boss === 'armorCore' ? ' · 隐秘核心' : ''}</p>
     <div class="metrics">
       ${metric('技能总伤', integer.format(result.total))}
@@ -262,13 +265,11 @@ function renderPicker() {
   })
   element('operator-list').innerHTML = filtered.map(id => {
     const op = operators[id]
-    return `<button type="button" class="operator-option" data-action="pick-operator" data-id="${id}"><span><strong>${op.name}</strong><small>${op.code} · ${op.skill}</small></span><span>${pickerMode === 'example' ? '载入' : current().operator === id ? '当前' : '选择'}</span></button>`
+    return `<button type="button" class="operator-option" data-action="pick-operator" data-id="${id}"><span><strong>${op.name}</strong><small>${op.code} · ${op.skill}</small></span><span>载入</span></button>`
   }).join('') || '<p class="empty">没有匹配的干员。</p>'
 }
 
-function openPicker(mode: typeof pickerMode) {
-  pickerMode = mode
-  element('picker-title').textContent = mode === 'example' ? '载入示例' : '选择干员'
+function openExamples() {
   search.value = ''
   renderPicker()
   operatorDialog.showModal()
@@ -331,8 +332,8 @@ app.addEventListener('click', event => {
     element('result-title').scrollIntoView({ block: 'start' })
     return
   }
-  if (action === 'operator' || action === 'examples') {
-    openPicker(action === 'examples' ? 'example' : 'switch')
+  if (action === 'examples') {
+    openExamples()
     return
   }
   const scenario = current()
@@ -348,18 +349,12 @@ app.addEventListener('click', event => {
     case 'pick-operator': {
       const id = button.dataset.id as OperatorId
       if (!Object.hasOwn(operators, id)) return
-      if (pickerMode === 'example') {
-        if (state.editing === 'b') state.b = example(id)
-        else state.a = example(id)
-        showNotice('已载入示例')
-      } else if (scenario.operator !== id) {
-        scenario.operator = id
-        scenario.arcaneMember = false
-        scenario.module = id === 'wisdel'
-      }
+      if (state.editing === 'b') state.b = example(id)
+      else state.a = example(id)
+      showNotice('已载入示例')
       operatorDialog.close()
       refresh()
-      element('form-controls').querySelector<HTMLButtonElement>('[data-action="operator"]')?.focus()
+      app.querySelector<HTMLButtonElement>('[data-action="more"]')?.focus()
       return
     }
     default: return
@@ -383,12 +378,17 @@ app.addEventListener('input', event => {
 app.addEventListener('change', event => {
   const input = event.target
   const scenario = current()
-  if (input instanceof HTMLSelectElement && input.dataset.select) {
-    if (input.dataset.select === 'boss') scenario.boss = input.value as BossId
-    else scenario.gear[Number(input.dataset.select.split('-')[1])] = input.value as EquipmentId
-    const key = input.dataset.select
+  if (input instanceof HTMLInputElement && input.dataset.choice) {
+    const key = input.dataset.choice
+    if (key === 'boss') scenario.boss = input.value as BossId
+    else if (key === 'operator') {
+      scenario.operator = input.value as OperatorId
+      scenario.arcaneMember = false
+      scenario.module = scenario.operator === 'wisdel'
+    } else scenario.gear[Number(key.slice(5))] = input.value as EquipmentId
     refresh()
-    app.querySelector<HTMLSelectElement>(`[data-select="${key}"]`)?.focus()
+    const group = element<HTMLDetailsElement>(`group-${key}`)
+    group.querySelector<HTMLInputElement>('input:checked')?.focus({ preventScroll: true })
   }
   if (input instanceof HTMLInputElement && input.dataset.toggle) {
     const key = input.dataset.toggle as BooleanKey

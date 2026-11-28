@@ -49,7 +49,7 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement) {
     const y = (v: number) => bottom - (bottom - top) * v / ceiling
 
     ctx.font = '12px system-ui, sans-serif'
-    ctx.fillStyle = '#646b74'
+    ctx.fillStyle = '#737373'
     ctx.textBaseline = 'middle'
     ctx.textAlign = 'right'
     for (let n = 0; n <= 3; n += 1) {
@@ -62,7 +62,7 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement) {
       if (n === 0) ctx.stroke()
       ctx.fillText(compact(value), left - 9, py)
     }
-    ctx.fillStyle = '#646b74'
+    ctx.fillStyle = '#737373'
     for (let t = 0; t <= maxTime; t += 5) {
       ctx.textAlign = t === 0 ? 'left' : t === maxTime ? 'right' : 'center'
       ctx.fillText(`${t}s`, x(t), bottom + 15)
@@ -79,20 +79,9 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement) {
     }
 
     results.forEach((result, index) => {
-      if (index === 0) {
-        const fill = ctx.createLinearGradient(0, top, 0, bottom)
-        fill.addColorStop(0, 'rgba(56, 129, 197, .09)')
-        fill.addColorStop(1, 'rgba(36, 112, 229, .015)')
-        ctx.beginPath()
-        drawLine(result.points)
-        ctx.lineTo(x(result.window), y(0))
-        ctx.closePath()
-        ctx.fillStyle = fill
-        ctx.fill()
-      }
       ctx.beginPath()
       drawLine(result.points)
-      ctx.strokeStyle = index === 0 ? '#3881c5' : '#292b30'
+      ctx.strokeStyle = index === 0 ? '#494949' : '#949494'
       ctx.lineWidth = index === 0 ? 2 : 1.6
       ctx.setLineDash(index === 0 ? [] : [4, 3])
       ctx.stroke()
@@ -104,7 +93,7 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement) {
       ctx.beginPath()
       ctx.moveTo(px, top)
       ctx.lineTo(px, bottom)
-      ctx.strokeStyle = '#a4b8d6'
+      ctx.strokeStyle = '#aaa'
       ctx.lineWidth = 1
       ctx.stroke()
     }
