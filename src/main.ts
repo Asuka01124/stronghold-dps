@@ -1,6 +1,6 @@
 import './style.css'
 import {
-  bondEffect, bondNumberFields, bossFps, calculate, clamp, defaultBond, example, numberFields,
+  bondNumberFields, bossFps, calculate, clamp, defaultBond, example, numberFields,
   profile, readScenario, selectedSkill, selectOperator, slotCount, sourceLinks, unavailable, updateProfile,
   type BondSetting, type Result, type Scenario,
 } from './calculator'
@@ -151,8 +151,10 @@ function isPlainPicker(key: string) {
 function inlinePicker(key: string, label: string, content: string, className = 'picker-trigger') {
   const headerAction = className === 'header-action'
   const plain = isPlainPicker(key)
-  const searchInPanel = headerAction || key.startsWith('gear-')
-  const searchInput = `<input type="search" data-picker-search aria-label="搜索${label}" placeholder="${key === 'operator' ? '搜索名称或简称' : '搜索'}" aria-controls="picker-${key}" autocomplete="off" hidden />`
+  const gear = key.startsWith('gear-')
+  const searchInPanel = headerAction || gear
+  const placeholder = key === 'operator' ? '搜索名称或简称' : gear ? '搜索装备' : '搜索'
+  const searchInput = `<input type="search" data-picker-search aria-label="搜索${label}" placeholder="${placeholder}" aria-controls="picker-${key}" autocomplete="off" hidden />`
   const search = plain ? `<label class="picker-search">${icon('search')}${searchInput}</label>` : searchInput
   const list = `<div class="picker-list" data-picker-list role="group" aria-label="${label}列表"></div>`
   return `<div class="inline-picker${plain ? ' inline-picker--plain' : ''}">
@@ -160,11 +162,11 @@ function inlinePicker(key: string, label: string, content: string, className = '
       <button class="${className}" type="button" data-action="choose" data-key="${key}" aria-expanded="false" aria-controls="picker-${key}">${content}${headerAction ? '' : '<i class="chevron" aria-hidden="true"></i>'}</button>
       ${searchInPanel ? '' : search}
     </div>
-    <div id="picker-${key}" class="picker-panel" data-picker-panel hidden>
+    <div id="picker-${key}" class="picker-panel${gear ? ' gear-popover' : ''}" data-picker-panel hidden>
       ${searchInPanel ? search : ''}
       ${key === 'reference' ? '<label class="picker-filter"><span>资料分类</span><select data-picker-group></select></label>' : ''}
       ${key === 'boss' ? '<div class="target-list-heading"><span>目标列表</span><div data-target-filter></div></div>' : ''}
-      ${plain ? `<div class="picker-list-frame">${list}
+      ${plain && !gear ? `<div class="picker-list-frame">${list}
         <button class="picker-scroll-next" type="button" data-action="picker-scroll-next" aria-label="查看更多${label}" hidden><i class="chevron" aria-hidden="true"></i></button>
       </div>` : list}
     </div>
@@ -172,7 +174,8 @@ function inlinePicker(key: string, label: string, content: string, className = '
 }
 
 function pickerField(key: string, label: string, value: string) {
-  return inlinePicker(key, label, `${icon('folder')}${label}<span>${escape(value)}</span>`)
+  const title = key.startsWith('gear-') ? `<span class="gear-slot-name">${label}</span>` : `${icon('folder')}${label}`
+  return inlinePicker(key, label, `${title}<span>${escape(value)}</span>`)
 }
 
 function numberInput(key: NumericKey, value: number, label: string, suffix = '', step = 1) {
@@ -191,31 +194,25 @@ function bondInput(id: string, key: keyof BondSetting, value: number) {
 }
 
 const bondIds = [...modeledBonds.keys(), ...Object.keys(bonds).filter(id => !modeledBonds.has(id))]
-const visibleBondRows = 5
 
-function expandedBondRows(scenario: Scenario) {
-  const settings = scenario.bondSettings
-  return bondIds.slice(0, visibleBondRows * 2).filter((id, index) =>
-    settings[id] && (index % 2 === 0 || !settings[bondIds[index - 1]])).length
+function bondTag(id: string, selected: boolean) {
+  const name = escape(bonds[id].name)
+  if (!modeledBonds.has(id)) {
+    return `<button class="bond-tag bond-tag--pending" type="button" data-action="bond-info" data-id="${id}"
+      data-tooltip="待建模 · 查看说明" aria-expanded="false" aria-controls="bond-info">${name}</button>`
+  }
+  return `<button class="bond-tag" type="button" data-action="bond-toggle" data-id="${id}"
+    aria-pressed="${selected}" aria-controls="bond-parameter-${id}"><span class="bond-tag-mark" aria-hidden="true"></span>${name}</button>`
 }
 
-function bondTile(id: string, setting?: BondSetting) {
-  const name = escape(bonds[id].name)
-  const model = modeledBonds.get(id)
-  const values = model ? setting ?? defaultBond(id) : undefined
-  return `<div class="bond-tile${model ? '' : ' bond-tile--unmodeled'}">
-    <div class="bond-tile-heading">
-      <button class="bond-name" type="button" data-action="bond-info" data-id="${id}" aria-expanded="false" aria-controls="bond-info">
-        <strong>${name}</strong>
-      </button>
-      ${model ? `<label class="switch"><input type="checkbox" role="switch" data-bond-toggle="${id}" aria-label="启用${name}"${setting ? ' checked' : ''} /><span aria-hidden="true"></span></label>`
-    : '<span class="bond-pending">待建模</span>'}
+function bondParameters(id: string, setting?: BondSetting) {
+  const values = setting ?? defaultBond(id)
+  return `<div class="bond-parameter" id="bond-parameter-${id}"${setting ? '' : ' hidden'}>
+    <button class="bond-name" type="button" data-action="bond-info" data-id="${id}" aria-expanded="false" aria-controls="bond-info">${escape(bonds[id].name)}</button>
+    <div class="bond-values">
+      ${modeledBonds.get(id)?.stacks !== undefined ? bondInput(id, 'stacks', values.stacks) : ''}
+      ${bondInput(id, 'count', values.count)}
     </div>
-    ${values ? `<small class="bond-status" id="bond-status-${id}"${setting ? '' : ' hidden'}></small>
-      <div class="bond-values"${setting ? '' : ' hidden'}>
-        ${model?.stacks !== undefined ? bondInput(id, 'stacks', values.stacks) : ''}
-        ${bondInput(id, 'count', values.count)}
-      </div>` : ''}
   </div>`
 }
 
@@ -244,7 +241,6 @@ function renderControls() {
   const controls = element('form-controls')
   const bondsOpen = controls.querySelector<HTMLDetailsElement>('#bond-group')?.open ?? true
   const openGroups = Array.from(controls.querySelectorAll('details[open]'), group => group.id)
-  const bondScroll = document.getElementById('bond-grid')?.scrollTop ?? 0
   element('scenario-tabs').innerHTML = state.b
     ? `<div class="segments small" aria-label="正在编辑的方案">
         <button type="button" data-action="scenario-a" aria-pressed="${state.editing === 'a'}">方案 A</button>
@@ -283,10 +279,15 @@ function renderControls() {
     </section>
     <details class="form-group" id="bond-group"${bondsOpen ? ' open' : ''}>
       <summary>${icon('folder')}盟约<i class="chevron" aria-hidden="true"></i></summary>
-      <div class="bond-grid" id="bond-grid" role="group" aria-label="盟约列表" tabindex="0"
-        style="--bond-visible-rows:${visibleBondRows};--bond-expanded-rows:${expandedBondRows(scenario)}">
-        ${bondIds.map(id => bondTile(id, scenario.bondSettings[id])).join('')}
+      <div class="bond-tags" role="group" aria-label="盟约列表">
+        ${bondIds.map(id => bondTag(id, Boolean(scenario.bondSettings[id]))).join('')}
       </div>
+      <section class="bond-parameters" id="bond-parameters" aria-labelledby="bond-parameters-title">
+        <h4 id="bond-parameters-title">生效参数</h4>
+        <div class="bond-parameter-list">
+          ${Array.from(modeledBonds.keys(), id => bondParameters(id, scenario.bondSettings[id])).join('')}
+        </div>
+      </section>
       <div class="bond-info" id="bond-info" role="region" aria-labelledby="bond-info-title" hidden>
         <div class="subheading"><strong id="bond-info-title"></strong><button type="button" data-action="close-bond-info" aria-label="收起盟约说明">×</button></div>
         <p id="bond-info-text"></p>
@@ -315,7 +316,6 @@ function renderControls() {
       </div>
     </details>
   `
-  element('bond-grid').scrollTop = bondScroll
   if (explainedBond) showBondInfo(explainedBond)
   for (const id of openGroups) {
     const group = document.getElementById(id)
@@ -345,14 +345,9 @@ function updateResult() {
   const skill = selectedSkill(scenario)
   const boss = bosses[scenario.boss]
   for (const id of modeledBonds.keys()) {
-    const setting = scenario.bondSettings[id]
-    const status = element(`bond-status-${id}`)
-    const message = setting ? bondEffect(scenario, id, setting).status : '未启用'
-    if (status.textContent !== message) status.textContent = status.dataset.tooltip = message
-    status.hidden = !setting
-    status.closest('.bond-tile')!.querySelector<HTMLElement>('.bond-values')!.hidden = !setting
+    element(`bond-parameter-${id}`).hidden = !scenario.bondSettings[id]
   }
-  element('bond-grid').style.setProperty('--bond-expanded-rows', String(expandedBondRows(scenario)))
+  element('bond-parameters').hidden = Object.keys(scenario.bondSettings).length === 0
   element('mobile-dps').textContent = result ? dps.format(result.dps) : '—'
   const trend = element('trend-title').closest<HTMLElement>('section')!
   const breakdown = element('damage-caption').closest('details')!
@@ -548,6 +543,7 @@ function togglePicker(button: HTMLButtonElement, pointerOpened: boolean) {
   search.value = ''
   search.toggleAttribute('data-pointer-focus', pointerOpened)
   renderPicker(activePicker)
+  if (panelIsGear(activePicker)) placeGearPicker(activePicker)
   search.focus({ preventScroll: true })
 }
 
@@ -583,17 +579,34 @@ function closeFieldSelect(trigger = openedFieldSelect()) {
   menu.inert = menu.hidden = true
 }
 
-function placeFieldMenu(trigger: HTMLButtonElement) {
-  const menu = fieldMenu(trigger)
+function popupSpace(trigger: HTMLElement) {
   const bounds = trigger.getBoundingClientRect()
   const footer = app.querySelector<HTMLElement>('.mobile-result')!
   const bottom = footer.offsetHeight ? footer.getBoundingClientRect().top : document.documentElement.clientHeight
-  const above = bounds.top - 12
-  const below = bottom - bounds.bottom - 12
+  return { above: bounds.top - 12, below: bottom - bounds.bottom - 12 }
+}
+
+function placeFieldMenu(trigger: HTMLButtonElement) {
+  const menu = fieldMenu(trigger)
+  const { above, below } = popupSpace(trigger)
   const heightLimit = trigger.dataset.selectField === 'target-group' ? 204 : 260
   const opensUp = below < Math.min(heightLimit, menu.scrollHeight) && above > below
   menu.toggleAttribute('data-opens-up', opensUp)
   menu.style.maxHeight = `${Math.max(0, Math.min(heightLimit, opensUp ? above : below))}px`
+}
+
+function panelIsGear(picker: Picker) {
+  return picker.panel.classList.contains('gear-popover')
+}
+
+function placeGearPicker({ button, panel, list }: Picker) {
+  const { above, below } = popupSpace(button)
+  list.style.removeProperty('--gear-list-limit')
+  const panelHeight = panel.offsetHeight
+  const opensUp = below < panelHeight && above > below
+  const searchHeight = panelHeight - list.offsetHeight
+  panel.toggleAttribute('data-opens-up', opensUp)
+  list.style.setProperty('--gear-list-limit', `${Math.max(0, (opensUp ? above : below) - searchHeight)}px`)
 }
 
 function highlightFieldOption(trigger: HTMLButtonElement, option: HTMLElement) {
@@ -681,6 +694,7 @@ function dismissOutsideDropdowns(event: Event) {
   if (!(event.target instanceof Node)) return
   const field = openedFieldSelect()
   if (field && !field.closest('.field-select')!.contains(event.target)) closeFieldSelect(field)
+  if (activePicker && panelIsGear(activePicker) && !activePicker.root.contains(event.target)) closePicker()
   if (headerActions.contains(event.target)) return
   if (activePicker && headerActions.contains(activePicker.root)) closePicker()
   if (!element('rules-panel').hidden) setHeaderPanel('rules', false)
@@ -695,7 +709,10 @@ app.addEventListener('scroll', event => {
 window.addEventListener('resize', () => {
   const field = openedFieldSelect()
   if (field) placeFieldMenu(field)
-  if (activePicker) updatePickerScrollHint(activePicker)
+  if (activePicker) {
+    if (panelIsGear(activePicker)) placeGearPicker(activePicker)
+    updatePickerScrollHint(activePicker)
+  }
 })
 
 app.addEventListener('pointermove', event => {
@@ -774,6 +791,31 @@ app.addEventListener('click', event => {
       break
     case 'scenario-a': state.editing = 'a'; break
     case 'scenario-b': state.editing = 'b'; break
+    case 'bond-toggle': {
+      const id = button.dataset.id!
+      const selected = !scenario.bondSettings[id]
+      const parameter = element(`bond-parameter-${id}`)
+      for (const animation of parameter.getAnimations()) animation.cancel()
+      if (selected) {
+        const setting = defaultBond(id)
+        for (const field of parameter.querySelectorAll<HTMLInputElement>('[data-bond-field]')) {
+          if (Number.isFinite(field.valueAsNumber)) setting[field.dataset.bondField as keyof BondSetting] = field.valueAsNumber
+        }
+        scenario.bondSettings[id] = setting
+      } else {
+        delete scenario.bondSettings[id]
+        if (explainedBond === id) showBondInfo('')
+      }
+      button.setAttribute('aria-pressed', String(selected))
+      renderResult()
+      if (selected && allowMotion.matches) {
+        parameter.animate([
+          { opacity: 0, transform: 'translateY(6px)' },
+          { opacity: 1, transform: 'translateY(0)' },
+        ], { duration: 200, easing: 'cubic-bezier(.22,.8,.32,1)' })
+      }
+      return
+    }
     case 'bond-info':
       showBondInfo(explainedBond === button.dataset.id ? '' : button.dataset.id!)
       if (explainedBond) element('bond-info').scrollIntoView({ block: 'nearest' })
@@ -842,9 +884,10 @@ app.addEventListener('input', event => {
 })
 
 app.addEventListener('pointerdown', event => {
+  if (event.button !== 0 || !(event.target instanceof Element)) return
+  event.target.closest('.bond-values .number-input')?.querySelector('input')?.setAttribute('data-pointer-focus', '')
   const search = activePicker?.search
-  if (event.button !== 0 || !search || !(event.target instanceof Element)) return
-  if (event.target === search || search.closest('label')?.contains(event.target)) {
+  if (search && (event.target === search || search.closest('label')?.contains(event.target))) {
     search.setAttribute('data-pointer-focus', '')
   }
 })
@@ -861,18 +904,6 @@ app.addEventListener('change', event => {
     return
   }
   const scenario = current()
-  if (input instanceof HTMLInputElement && input.dataset.bondToggle) {
-    const id = input.dataset.bondToggle
-    if (input.checked) {
-      const setting = defaultBond(id)
-      for (const field of input.closest('.bond-tile')!.querySelectorAll<HTMLInputElement>('[data-bond-field]')) {
-        if (Number.isFinite(field.valueAsNumber)) setting[field.dataset.bondField as keyof BondSetting] = field.valueAsNumber
-      }
-      scenario.bondSettings[id] = setting
-    } else delete scenario.bondSettings[id]
-    renderResult()
-    return
-  }
   if (input instanceof HTMLInputElement && updateBondInput(input, true)) return
   if (input instanceof HTMLInputElement && input.dataset.toggle) {
     const key = input.dataset.toggle as BooleanKey

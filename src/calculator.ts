@@ -172,23 +172,22 @@ function framesAt(interval: number, speed: number) {
 }
 
 type BondEffect = {
-  status: string; attack?: number; speed?: number; damage?: number; pierce?: boolean
+  attack?: number; speed?: number; damage?: number; pierce?: boolean
   arcaneScale?: number; resistanceLoss?: { step: number; cap: number }
 }
 
-export function bondEffect(scenario: Scenario, id: string, { count, stacks }: BondSetting): BondEffect {
+function bondEffect(scenario: Scenario, id: string, { count, stacks }: BondSetting): BondEffect {
   const bond = bonds[id]
   const data = bond.values!
-  if (count < bond.count) return { status: `至少需要 ${bond.count} 人` }
+  if (count < bond.count) return {}
 
   switch (id) {
     case 'skillfulShip':
-      return { status: '按灵巧覆盖计算', speed: data.base_attack_speed + stacks * data.attack_speed_per_stack }
+      return { speed: data.base_attack_speed + stacks * data.attack_speed_per_stack }
     case 'arcaneShip': {
       const member = hasArcane(scenario)
       const powered = count >= data.power_bond_char_cnt
       return {
-        status: member ? powered ? '法术附伤、逐次减法抗' : '法术附伤' : powered ? '逐次减法抗' : '附伤需要奥术归属',
         arcaneScale: member ? data.atk_base + stacks * data.atk_per_stack : 0,
         resistanceLoss: powered ? {
           step: -data.magic_res_add,
@@ -199,29 +198,28 @@ export function bondEffect(scenario: Scenario, id: string, { count, stacks }: Bo
     case 'preciShip': {
       const pierce = count >= data.power_bond_char_cnt
       const ranged = ['RANGED', 'ALL'].includes(profile(scenario).position)
-      if (!hasBond(scenario, id) && !(pierce && ranged)) return { status: '需要精准归属或三精准覆盖远程位' }
-      return { status: pierce ? '加攻、无视 30% 防御与法抗' : '攻击力加成', attack: data.base_atk + stacks * data.atk_per_stack, pierce }
+      if (!hasBond(scenario, id) && !(pierce && ranged)) return {}
+      return { attack: data.base_atk + stacks * data.atk_per_stack, pierce }
     }
     case 'steadShip':
       return count >= data.power_bond_char_cnt
-        ? { status: '按 Boss 全程 40% 脆弱计算', damage: data.damage_scale }
-        : { status: '3 人触发 Boss 脆弱' }
+        ? { damage: data.damage_scale }
+        : {}
     case 'raidShip': {
       const speed = stacks >= data.power_bond_stack_cnt ? data.power_attack_speed : 0
       const attack = hasBond(scenario, id) ? data.base_atk + stacks * data.atk_per_stack : 0
-      const status = speed ? attack ? '全队 +50 攻速、突袭加攻' : '全队 +50 攻速' : attack ? '按突袭完成后加攻计算' : '50 层触发全队攻速'
-      return { status, speed, attack }
+      return { speed, attack }
     }
     case 'emptyShip':
-      if (!hasBond(scenario, id)) return { status: '增伤需要协防干员归属' }
-      return { status: scenario.elite ? '精锐协防伤害 ×1.4' : '协防伤害 ×1.2', damage: scenario.elite ? data.damage_scale_extra : data.damage_scale_normal }
+      if (!hasBond(scenario, id)) return {}
+      return { damage: scenario.elite ? data.damage_scale_extra : data.damage_scale_normal }
     case 'suntShip':
-      return scenario.elite ? { status: '精锐干员攻击力 +30%', attack: data.power_atk } : { status: '加攻需要精锐状态' }
+      return scenario.elite ? { attack: data.power_atk } : {}
     case 'lethaniaShip':
       return hasBond(scenario, id)
-        ? { status: '本体攻击力加成', attack: data.atk_base + stacks * data.atk_per_stack }
-        : { status: '加攻需要莱塔尼亚归属' }
-    default: return { status: '待建模' }
+        ? { attack: data.atk_base + stacks * data.atk_per_stack }
+        : {}
+    default: return {}
   }
 }
 
