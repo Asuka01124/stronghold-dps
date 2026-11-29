@@ -10,6 +10,7 @@ export type Profile = {
   attack: number; defense: number; hp: number; resistance: number; interval: number; speed: number
   attackMultiplier: number; trait: string; talents: { name: string; description: string }[]; skillOptions: Skill[]; defaultSkill: string
   moduleLevel: number; defaultModule: string; moduleIds: string[]
+  volcano?: { talentAttack: number; bonds: string[]; stacksPerBonus: number; attackPerBonus: number }
 }
 export type Operator = {
   name: string; alias: string; source: string; defaultTier: number; tiers: Record<number, [Profile, Profile]>
@@ -20,7 +21,7 @@ export type Target = {
 }
 export type Gear = {
   name: string; label: string; description: string; kind: string; modeled: boolean
-  model?: 'hammer' | 'arcane' | 'scope' | 'morph'; bond?: string
+  model?: 'stats' | 'hammer' | 'arcane' | 'scope' | 'morph'; bond?: string
   attack?: number; speed?: number; radius?: number; multiplier?: number
 }
 type Module = { name: string; type: string; phases: Record<number, { stats: Record<string, number>; effects: string[] }> }
@@ -52,7 +53,7 @@ export const strategies = Object.fromEntries(
   [...catalog.strategies, ...catalog.commands].map(strategy => [strategy.effectId, strategy]),
 )
 
-export const modeledSkills = new Set(['skchr_acrbot_1', 'skchr_wisdel_2', 'skchr_heyak_2'])
+export const modeledSkills = new Set(['skchr_acrbot_1', 'skchr_wisdel_2', 'skchr_heyak_2', 'skchr_amgoat_3'])
 export const modeledBonds = new Map<string, { stacks?: number; count?: number }>([
   ['skillfulShip', { stacks: 270 }],
   ['arcaneShip', { stacks: 200 }],
@@ -61,5 +62,6 @@ export const modeledBonds = new Map<string, { stacks?: number; count?: number }>
   ['raidShip', { stacks: bonds.raidShip.values!.power_bond_stack_cnt }],
   ['emptyShip', {}],
   ['suntShip', {}],
+  ['lethaniaShip', { stacks: 0 }],
 ])
 export const modeledStrategy = 'aceffect_band_17'

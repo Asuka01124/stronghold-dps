@@ -55,12 +55,16 @@ function profile(actorId, status, mode) {
   const garrisonMultiplier = traitsInMode.find(x => x.battleRuneKey === 'char_attribute_mul')
   const unlocked = condition => !condition || (Number(condition.phase.at(-1)) <= phase
     && (condition.phase !== status.evolvePhase || condition.level <= status.charLevel))
-  const talents = (actor.talents ?? []).flatMap(group => {
+  const activeTalents = (actor.talents ?? []).flatMap(group => {
     const talent = (group.candidates ?? []).filter(row =>
       !row.isHideTalent && row.requiredPotentialRank === 0 && unlocked(row.unlockCondition),
     ).at(-1)
-    return talent?.description ? [{ name: talent.name, description: clean(talent.description) }] : []
+    return talent?.description ? [talent] : []
   })
+  const talents = activeTalents.map(talent => ({ name: talent.name, description: clean(talent.description) }))
+  const volcanoTrait = actorId === 'char_180_amgoat'
+    ? traitsInMode.find(trait => /^garrison_09_[ab]$/.test(params(trait.blackboard).garrison_key)) : undefined
+  const volcano = volcanoTrait ? params(volcanoTrait.blackboard) : undefined
   const moduleIds = mode.moduleIds ?? Object.keys(modules).filter(id =>
     modules[id].type === 'ADVANCED' && modules[id].typeName2 !== 'A' && modules[id].typeName2 !== 'B'
     && (modules[id].tmplId ?? modules[id].charId) === actorId)
@@ -80,6 +84,10 @@ function profile(actorId, status, mode) {
     attack: Math.round(atLevel('atk')), defense: Math.round(atLevel('def')), hp: Math.round(atLevel('maxHp')),
     resistance: atLevel('magicResistance'), interval: atLevel('baseAttackTime'), speed: atLevel('attackSpeed'),
     attackMultiplier: garrisonMultiplier ? params(garrisonMultiplier.blackboard).atk ?? 1 : 1,
+    ...(volcano ? { volcano: {
+      talentAttack: params(activeTalents.find(talent => talent.prefabKey === '1')?.blackboard).atk,
+      bonds: volcano.bond_id.split(','), stacksPerBonus: volcano.divide_num, attackPerBonus: volcano.atk,
+    } } : {}),
     trait: traitsInMode.map(t => clean(t.garrisonDesc)).join('\n'), talents, skillOptions,
     defaultSkill: mode.defaultSkill ?? skillOptions[0]?.id ?? '',
     moduleLevel: status.equipLevel, defaultModule: mode.defaultModule ?? '',
@@ -92,6 +100,7 @@ const preferredIds = {
   char_618_acrbot: ['acrbot', '大丑'],
   char_1035_wisdel: ['wisdel', '维神 EW'],
   char_4027_heyak: ['heyak', '雅雅 海雅'],
+  char_180_amgoat: ['chess_char_4_02_a', '小羊'],
 }
 for (const slot of Object.values(shop).filter(row => row.charId)) {
   const formId = slot.tmplId ?? slot.charId
@@ -170,7 +179,7 @@ for (const row of Object.values(equipment.cards)) {
   if (!effect) continue
   const values = Object.assign({}, ...(buffs[row.effectId] ?? []).map(buff => params(buff.blackboard)))
   const number = row.effectId.match(/(\d{3})$/)?.[1]
-  const model = { '044': 'hammer', '048': 'arcane', '063': 'scope', '073': 'morph' }[number]
+  const model = { '041': 'stats', '044': 'hammer', '046': 'stats', '047': 'stats', '048': 'arcane', '063': 'scope', '073': 'morph' }[number]
   const label = effect.effectName + (row.isGolden ? ' · 进阶' : '')
   gear[row.chessId] = {
     name: effect.effectName, label,
@@ -179,14 +188,18 @@ for (const row of Object.values(equipment.cards)) {
       : clean(effect.effectDesc),
     kind: row.itemType,
     modeled: Boolean(model), model, bond: row.giveBondId || undefined,
-    ...(model === 'hammer' ? { speed: values.attack_speed, attack: values.atk } : {}),
+    ...(model === 'hammer' || model === 'stats' ? { speed: values.attack_speed, attack: values.atk } : {}),
     ...(model === 'scope' ? { radius: values.radius, multiplier: values.damage_scale } : {}),
   }
 }
 
 const seasonModules = Object.fromEntries(Object.entries(moduleData).filter(([id]) => modules[id]).map(([id, value]) => {
+  const flatResPenetration = id === 'uniequip_002_amgoat'
+    ? value.phases[0].parts.flatMap(part => part.overrideTraitDataBundle?.candidates ?? [])
+      .map(candidate => params(candidate.blackboard).magic_resist_penetrate_fixed).find(Number.isFinite)
+    : undefined
   const phases = Object.fromEntries(value.phases.map(phase => [phase.equipLevel, {
-    stats: params(phase.attributeBlackboard),
+    stats: { ...params(phase.attributeBlackboard), ...(flatResPenetration === undefined ? {} : { magic_resist_penetrate_fixed: flatResPenetration }) },
     effects: [...new Set(phase.parts.flatMap(part => [
       ...(part.overrideTraitDataBundle?.candidates ?? []).map(x => clean(x.overrideDescripton)),
       ...(part.addOrOverrideTalentDataBundle?.candidates ?? []).map(x => clean(x.upgradeDescription)),

@@ -1,4 +1,4 @@
-import type { Point, Result } from './calculator'
+import { bossFps, type Point, type Result } from './calculator'
 
 type Layout = { width: number; height: number; left: number; top: number; right: number; bottom: number }
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
@@ -108,7 +108,7 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement) {
       clear()
       return
     }
-    hover = Math.round(ratio * duration() * 20) / 20
+    hover = Math.round(ratio * duration() * bossFps) / bossFps
     tooltip.textContent = [`${hover.toFixed(2)}s`, ...results.map((result, i) =>
       `${results.length > 1 ? (i === 0 ? 'A ' : 'B ') : ''}${number.format(atTime(result.points, hover ?? 0))}`,
     )].join(' · ')

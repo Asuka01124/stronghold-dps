@@ -7,7 +7,7 @@ export type Scenario = {
   boss: string; gear: string[]; strategy: string
   bondSettings: Record<string, BondSetting>; arcaneMember: boolean
   owned: boolean; eliteCount: number; extraSpeed: number; hp: number
-  overloadHits: number; trackHp: boolean
+  overloadHits: number; heyakHitGapFrames: number; trackHp: boolean
 }
 
 export const sourceLinks = [
@@ -17,6 +17,7 @@ export const sourceLinks = [
 ] as const
 
 export const defaultBoss = 'mode_multi_abyss:boss_1'
+export const bossFps = 20
 const initialGear = ['chess_item_6_03_e_a', 'chess_item_3_07_e_a', 'chess_item_3_09_e_a']
 const gearAlias: Record<string, string> = {
   morph: 'chess_item_6_03_e_a', arcane: 'chess_item_3_07_e_b',
@@ -56,7 +57,7 @@ export function example(operator = 'acrbot'): Scenario {
     boss: defaultBoss, gear: operator === 'acrbot' ? [...initialGear] : [], strategy: '',
     bondSettings: { skillfulShip: defaultBond('skillfulShip'), arcaneShip: defaultBond('arcaneShip') }, arcaneMember: false,
     owned: false, eliteCount: 4, extraSpeed: 0, hp: 100,
-    overloadHits: 4, trackHp: false,
+    overloadHits: 4, heyakHitGapFrames: 0, trackHp: false,
   }
   updateProfile(scenario, true)
   return scenario
@@ -86,6 +87,7 @@ export function hasArcane(scenario: Scenario) {
 
 export const numberFields = {
   hp: [0, 100], eliteCount: [0, 8], extraSpeed: [-80, 600], overloadHits: [0, 4],
+  heyakHitGapFrames: [0, 16 * bossFps],
 } as const
 
 export const bondNumberFields = { count: [0, 8], stacks: [0, 10000] } as const
@@ -157,14 +159,13 @@ export function readScenario(input: unknown): Scenario | null {
 }
 
 export type DamageRow = { label: string; type: '物理' | '法术'; hits: number; total: number }
+type DamageHit = Pick<DamageRow, 'label' | 'type'> & { raw: number }
 export type Point = { time: number; total: number }
 export type Result = {
   dps: number; total: number; window: number; shots: number; frames: number; speed: number
   attack: number; phaseReduction: boolean; arcaneActive: boolean; nextSpeed: number | null
   rows: DamageRow[]; points: Point[]
 }
-
-export const bossFps = 20
 
 function framesAt(interval: number, speed: number) {
   return Math.max(1, Math.round(interval * bossFps * 100 / clamp(speed, 20, 600)))
@@ -216,6 +217,10 @@ export function bondEffect(scenario: Scenario, id: string, { count, stacks }: Bo
       return { status: scenario.elite ? '精锐协防伤害 ×1.4' : '协防伤害 ×1.2', damage: scenario.elite ? data.damage_scale_extra : data.damage_scale_normal }
     case 'suntShip':
       return scenario.elite ? { status: '精锐干员攻击力 +30%', attack: data.power_atk } : { status: '加攻需要精锐状态' }
+    case 'lethaniaShip':
+      return hasBond(scenario, id)
+        ? { status: '本体攻击力加成', attack: data.atk_base + stacks * data.atk_per_stack }
+        : { status: '加攻需要莱塔尼亚归属' }
     default: return { status: '待建模' }
   }
 }
@@ -237,6 +242,7 @@ export function calculate(scenario: Scenario): Result | null {
   const gear = worn(scenario)
   const wisdel = skill.id === 'skchr_wisdel_2'
   const heyak = skill.id === 'skchr_heyak_2'
+  const volcano = skill.id === 'skchr_amgoat_3'
   const moduleStats = modules[scenario.moduleId]?.phases[op.moduleLevel]?.stats ?? {}
   const moduleWisdel = wisdel && scenario.moduleId === 'uniequip_002_wisdel'
   const precise = bonds.preciShip.values!
@@ -246,11 +252,19 @@ export function calculate(scenario: Scenario): Result | null {
   const arcaneActive = arcaneScale > 0
   const pierce = effects.some(effect => effect.pierce)
   const baseResistance = boss.resistance - (heyak && scenario.moduleId === 'uniequip_002_heyak' ? 10 : 0)
+  const fixedResPenetration = moduleStats.magic_resist_penetrate_fixed ?? 0
   const defense = boss.defense * (pierce ? 1 - precise.power_def_penetrate : 1)
+  const volcanoBonuses = volcano ? op.volcano : undefined
+  const volcanoStacks = volcanoBonuses?.bonds.reduce((total, id) => {
+    const setting = scenario.bondSettings[id]
+    return total + (setting && setting.count >= bonds[id].count ? setting.stacks : 0)
+  }, 0) ?? 0
+  const volcanoTraitAttack = volcanoBonuses ? Math.floor(volcanoStacks / volcanoBonuses.stacksPerBonus) * volcanoBonuses.attackPerBonus : 0
   const bonusAttack = gear.reduce((sum, item) => sum + (item.attack ?? 0), 0)
     + (scenario.owned ? 0.1 : 0)
     + (scenario.elite && scenario.strategy === modeledStrategy ? scenario.eliteCount * catalog.commandAttack : 0)
     + effects.reduce((sum, effect) => sum + (effect.attack ?? 0), 0)
+    + (volcanoBonuses?.talentAttack ?? 0) + volcanoTraitAttack
   const attack = (op.attack + (moduleStats.atk ?? 0)) * op.attackMultiplier * (1 + (skill.params.atk ?? 0) + bonusAttack)
   const speed = clamp(op.speed + scenario.extraSpeed + (moduleStats.attack_speed ?? 0)
     + effects.reduce((sum, effect) => sum + (effect.speed ?? 0), 0)
@@ -279,7 +293,8 @@ export function calculate(scenario: Scenario): Result | null {
   let phaseReduction = false
   const add = (label: string, type: DamageRow['type'], raw: number): boolean => {
     if (raw <= 0 || (trackHp && remaining <= 0)) return false
-    const resistance = baseResistance - resistanceLoss
+    const rawResistance = baseResistance - resistanceLoss
+    const resistance = rawResistance > 0 ? Math.max(0, rawResistance - fixedResPenetration) : rawResistance
     const effective = pierce && resistance > 0 ? resistance * (1 - precise.power_magic_resist_penetrate) : resistance
     const basic = type === '物理' ? Math.max(raw * 0.05, raw - defense)
       : raw * Math.max(0.05, 1 - effective / 100)
@@ -302,21 +317,47 @@ export function calculate(scenario: Scenario): Result | null {
     add('奥术附伤', '法术', attack * arcaneScale)
   }
 
-  for (let frame = frames; frame <= skill.duration * bossFps; frame += frames) {
-    if (trackHp && remaining <= 0) break
-    shots += 1
+  const lastFrame = Math.floor(skill.duration * bossFps)
+  const scheduledHits = new Map<number, DamageHit[]>()
+  const scheduleHit = (frame: number, label: string, type: DamageRow['type'], raw: number) => {
+    if (frame > lastFrame) return
+    const hit: DamageHit = { label, type, raw }
+    const hits = scheduledHits.get(frame)
+    if (hits) hits.push(hit)
+    else scheduledHits.set(frame, [hit])
+  }
+
+  const scheduleAttack = (frame: number) => {
     const overload = wisdel && frame > skill.duration * bossFps / 2
-    const burst = heyak ? 9 : overload ? scenario.overloadHits : 1
+    const segmentCount = heyak ? 9 : overload ? scenario.overloadHits : 1
+    const hitGap = heyak ? scenario.heyakHitGapFrames : 0
     const scale = heyak ? skill.params['attack@atk_scale'] : overload ? skill.params['attack@atk_scale_ol'] : 1
     const raw = attack * scale * (wisdel ? moduleWisdel && op.moduleLevel > 1 ? 1.2 : 1.15 : 1)
-    for (let index = 0; index < burst; index += 1) {
-      damageSegment(heyak ? '群星逶迤 · 弹体' : overload ? '过载弹体' : '主攻击', heyak ? '法术' : '物理', raw)
+    const label = heyak ? '群星逶迤 · 弹体' : volcano ? '火山 · 熔岩' : overload ? '过载弹体' : '主攻击'
+    const type = heyak || volcano ? '法术' : '物理'
+    for (let index = 0; index < segmentCount; index += 1) {
+      const hitFrame = frame + index * hitGap
+      scheduleHit(hitFrame, label, type, raw)
       if (!wisdel) continue
       for (let aftershock = 0; aftershock < (moduleWisdel ? 2 : 1); aftershock += 1) {
-        damageSegment('余震', '物理', raw * 0.5)
+        scheduleHit(hitFrame, '余震', '物理', raw * 0.5)
       }
     }
-    points.push({ time: frame / bossFps, total })
+  }
+
+  for (let frame = frames; frame <= lastFrame; frame += 1) {
+    if (trackHp && remaining <= 0) break
+    const startsAttack = frame % frames === 0
+    if (startsAttack) {
+      shots += 1
+      scheduleAttack(frame)
+    }
+    const hits = scheduledHits.get(frame)
+    if (hits) {
+      for (const { label, type, raw } of hits) damageSegment(label, type, raw)
+      scheduledHits.delete(frame)
+    }
+    if (startsAttack || hits) points.push({ time: frame / bossFps, total })
   }
   if (points.at(-1)?.time !== skill.duration) points.push({ time: skill.duration, total })
   return {

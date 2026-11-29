@@ -58,9 +58,9 @@ app.innerHTML = `
       <label id="share-panel" class="field header-detail" hidden><span>配置链接</span><textarea id="share-value" readonly rows="3"></textarea></label>
       <button id="rules-toggle" class="header-action" type="button" data-action="rules" aria-expanded="false" aria-controls="rules-panel">计算说明与来源</button>
       <dl id="rules-panel" class="rules header-detail" hidden>
-        <dt>伤害窗口</dt><dd>本页按 20 帧/秒的固定节奏估算出手间隔。霍尔海雅一轮计九发，维什戴尔过载命中数可设定。弹体在各轮出手时统一结算。</dd>
+        <dt>伤害窗口</dt><dd>本页按 ${bossFps} 逻辑帧/秒估算出手和命中，只计技能结束帧及之前的伤害。火山每轮对单个目标计一发，霍尔海雅二技能每轮九发，默认同帧结算，可在进阶参数设定弹间隔。维什戴尔过载命中数可设定，主弹与余震按同帧估算。</dd>
         <dt>目标血量</dt><dd>默认固定目标血量。开启「随伤害推进血量」后逐段扣血，胄会按血量应用减伤。DPS 用完整技能窗口作分母。其他领袖采用面板防抗。</dd>
-        <dt>计算范围</dt><dd>已接入大丑一技能、维什戴尔二技能和霍尔海雅二技能。已建模的装备、盟约与策略会参与结算，选择待建模项时可查看资料。伤害按干员当前面板、已选模组和单目标命中假设计入。已装备的精准狙击镜按全部触发计算。</dd>
+        <dt>计算范围</dt><dd>已接入大丑一技能、维什戴尔二技能、霍尔海雅二技能和艾雅法拉三技能。伤害按当前面板、已选模组与单目标命中结算。精准狙击镜按全部触发计算。莱塔尼亚只计本体加攻，乐部提供的攻速可填入额外攻速。</dd>
         <dt>参考资料 · ${catalog.version.clientVersion}</dt><dd class="source-list">${sourceLinks.map(([label, href]) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('')}</dd>
       </dl>
     </div>
@@ -305,6 +305,7 @@ function renderControls() {
           <div class="field"><span>Boss 起始血量</span>${numberInput('hp', scenario.hp, 'Boss 起始血量', '%', 0.1)}</div>
           <div class="field"><span>额外攻速</span>${numberInput('extraSpeed', scenario.extraSpeed, '额外攻速')}</div>
           ${skill?.id === 'skchr_wisdel_2' ? `<div class="field"><span>过载每轮命中</span>${numberInput('overloadHits', scenario.overloadHits, '过载每轮命中', '发')}</div>` : ''}
+          ${skill?.id === 'skchr_heyak_2' ? `<div class="field"><span>连发命中间隔</span>${numberInput('heyakHitGapFrames', scenario.heyakHitGapFrames, '连发命中间隔', '帧')}</div>` : ''}
         </div>
         <div class="setting-line"><span>随伤害推进血量</span>${switchField('trackHp', scenario.trackHp, '随伤害推进血量')}</div>
         <div class="setting-line"><span>本局已有奥术归属</span>${switchField('arcaneMember', scenario.arcaneMember, '本局已有奥术归属')}</div>
@@ -435,7 +436,7 @@ function operatorRow(id: string) {
 
 function pickerRows(key: string, group: string): PickerRow[] {
   if (key === 'operator') return operatorIds.map(operatorRow)
-  if (key === 'examples') return ['acrbot', 'wisdel', 'heyak'].map(operatorRow)
+  if (key === 'examples') return ['acrbot', 'wisdel', 'heyak', 'chess_char_4_02_a'].map(operatorRow)
   if (key === 'boss') {
     const ids = group === 'enemy' ? enemyIds : catalog.targetGroups[group]?.targets ?? []
     return ['trainingDummy', ...ids].map(id => {
