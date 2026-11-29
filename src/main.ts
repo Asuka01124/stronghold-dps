@@ -6,6 +6,7 @@ import {
 } from './calculator'
 import { bonds, bosses, catalog, equipment, modeledBonds, modeledSkills, modeledStrategy, modules, operators, strategies } from './catalog'
 import { mountChart } from './chart'
+import { mountHoverTooltips } from './tooltip'
 
 type NumericKey = keyof typeof numberFields
 type BooleanKey = 'arcaneMember' | 'owned' | 'trackHp'
@@ -40,6 +41,7 @@ const paths = {
   mark: '<path d="M10 10H6a4 4 0 1 1 4-4v4Zm4 0V6a4 4 0 1 1 4 4h-4ZM10 14v4a4 4 0 1 1-4-4h4Zm4 0h4a4 4 0 1 1-4 4v-4Z"/>',
   folder: '<path d="M3 6h6l2 2h10v12H3z"/><path d="M3 10h18"/>',
   search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>',
 }
 function icon(name: keyof typeof paths) {
   return `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`
@@ -77,7 +79,7 @@ app.innerHTML = `
             <div class="subheading"><h3 id="trend-title">累计伤害</h3><div id="legend"></div></div>
             <div class="chart">
               <canvas id="damage-chart" role="img" aria-label="技能窗口内的累计伤害趋势"></canvas>
-              <span class="chart-tooltip" id="chart-tooltip" aria-hidden="true" hidden></span>
+              <span class="tooltip chart-tooltip" id="chart-tooltip" aria-hidden="true" hidden></span>
             </div>
           </section>
           <details class="result-section breakdown">
@@ -91,6 +93,7 @@ app.innerHTML = `
   </main>
   <div class="mobile-result"><span><i class="dot"></i><strong id="mobile-dps"></strong> DPS</span><button data-action="result">查看结果 ↓</button></div>
   <div class="notice" id="notice" role="status" hidden></div>
+  <div class="tooltip hover-tooltip" id="hover-tooltip" role="tooltip" hidden></div>
 `
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -98,6 +101,7 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
 }
 
 const renderChart = mountChart(element<HTMLCanvasElement>('damage-chart'), element('chart-tooltip'))
+mountHoverTooltips(app, element('hover-tooltip'))
 const resultContent = element('result-content')
 const allowMotion = matchMedia('(prefers-reduced-motion: no-preference)')
 let resultAnimation: Animation | undefined
@@ -141,7 +145,7 @@ function selectField(key: 'tier' | 'skill' | 'module' | 'target-group', label: s
 }
 
 function isPlainPicker(key: string) {
-  return key === 'operator' || key === 'boss'
+  return key === 'operator' || key === 'boss' || key.startsWith('gear-')
 }
 
 function inlinePicker(key: string, label: string, content: string, className = 'picker-trigger') {
@@ -269,7 +273,11 @@ function renderControls() {
     </section>
     <section class="form-group">
       ${pickerField('boss', '目标', boss.label)}
-      <div class="target-meta"><span>防御 <b>${integer.format(boss.defense)}</b></span><span>法抗 <b>${boss.resistance}</b></span><span>最大生命 <b>${boss.hp > 0 ? integer.format(boss.hp) : '—'}</b></span></div>
+      <div class="target-meta">
+        <span>防御 <b>${integer.format(boss.defense)}</b></span>
+        <span class="target-stat-tip" tabindex="0" data-tooltip="降低受到的法术伤害。">法抗 <b>${boss.resistance}</b>${icon('info')}</span>
+        <span>最大生命 <b>${boss.hp > 0 ? integer.format(boss.hp) : '—'}</b></span>
+      </div>
     </section>
     <details class="form-group" id="bond-group"${bondsOpen ? ' open' : ''}>
       <summary>${icon('folder')}盟约<i class="chevron" aria-hidden="true"></i></summary>
@@ -337,7 +345,7 @@ function updateResult() {
     const setting = scenario.bondSettings[id]
     const status = element(`bond-status-${id}`)
     const message = setting ? bondEffect(scenario, id, setting).status : '未启用'
-    if (status.textContent !== message) status.textContent = status.title = message
+    if (status.textContent !== message) status.textContent = status.dataset.tooltip = message
     status.hidden = !setting
     status.closest('.bond-tile')!.querySelector<HTMLElement>('.bond-values')!.hidden = !setting
   }
@@ -481,7 +489,7 @@ function renderPicker(picker: Picker) {
     const tag = row.tag ? `<span class="picker-tag">${escape(row.tag)}</span>` : ''
     if (reference) return `<details class="reference-item"><summary class="picker-row">${summary}${tag}<i class="chevron" aria-hidden="true"></i></summary><p>${description}</p></details>`
     const check = plain && selected ? '<span class="picker-check" aria-hidden="true">✓</span>' : ''
-    return `<button type="button" class="picker-row" data-action="pick" data-id="${escape(row.id)}"${selected ? ' aria-current="true"' : ''}${description ? ` title="${description}"` : ''}>${summary}${tag}${check}</button>`
+    return `<button type="button" class="picker-row" data-action="pick" data-id="${escape(row.id)}"${selected ? ' aria-current="true"' : ''}${description ? ` data-tooltip="${description}"` : ''}>${summary}${tag}${check}</button>`
   }).join('') || `<p class="empty" role="status">${key === 'operator' ? '没有匹配的干员' : '没有匹配的记录'}</p>`
   list.scrollTop = 0
   updatePickerScrollHint(picker)
