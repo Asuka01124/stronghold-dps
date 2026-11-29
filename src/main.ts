@@ -151,15 +151,17 @@ function isPlainPicker(key: string) {
 function inlinePicker(key: string, label: string, content: string, className = 'picker-trigger') {
   const headerAction = className === 'header-action'
   const plain = isPlainPicker(key)
-  const search = `<input type="search" data-picker-search aria-label="搜索${label}" placeholder="${key === 'operator' ? '搜索名称或简称' : '搜索'}" aria-controls="picker-${key}" autocomplete="off" hidden />`
+  const searchInPanel = headerAction || key.startsWith('gear-')
+  const searchInput = `<input type="search" data-picker-search aria-label="搜索${label}" placeholder="${key === 'operator' ? '搜索名称或简称' : '搜索'}" aria-controls="picker-${key}" autocomplete="off" hidden />`
+  const search = plain ? `<label class="picker-search">${icon('search')}${searchInput}</label>` : searchInput
   const list = `<div class="picker-list" data-picker-list role="group" aria-label="${label}列表"></div>`
   return `<div class="inline-picker${plain ? ' inline-picker--plain' : ''}">
     <div class="picker-heading">
       <button class="${className}" type="button" data-action="choose" data-key="${key}" aria-expanded="false" aria-controls="picker-${key}">${content}${headerAction ? '' : '<i class="chevron" aria-hidden="true"></i>'}</button>
-      ${headerAction ? '' : plain ? `<label class="picker-search">${icon('search')}${search}</label>` : search}
+      ${searchInPanel ? '' : search}
     </div>
     <div id="picker-${key}" class="picker-panel" data-picker-panel hidden>
-      ${headerAction ? search : ''}
+      ${searchInPanel ? search : ''}
       ${key === 'reference' ? '<label class="picker-filter"><span>资料分类</span><select data-picker-group></select></label>' : ''}
       ${key === 'boss' ? '<div class="target-list-heading"><span>目标列表</span><div data-target-filter></div></div>' : ''}
       ${plain ? `<div class="picker-list-frame">${list}

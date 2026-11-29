@@ -204,6 +204,11 @@ details[open] > summary .chevron, button[aria-expanded="true"] .chevron { transf
 .switch input:checked + span::after { transform: translateX(10px); background: #575757; }
 .gear-grid, .advanced-body { padding: 3px 0 14px 26px; }
 .gear-grid .picker-trigger svg, .advanced-body .picker-trigger svg { display: none; }
+.gear-grid .picker-trigger { width: 100%; }
+.gear-grid .picker-trigger::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: #999; }
+.gear-grid .picker-trigger > span { margin-inline-start: auto; text-align: end; }
+.gear-grid .picker-panel { margin-inline-start: 16px; }
+.gear-grid .picker-search { width: min(100% - 8px,220px); margin: 0 8px 2px auto; }
 .advanced-body .picker-panel { margin-inline-start: 0; }
 .advanced-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
 .field { display: flex; flex-direction: column; }
