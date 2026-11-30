@@ -525,7 +525,7 @@ function renderTargetFilter(picker: Picker) {
   picker.panel.querySelector('[data-target-filter]')!.innerHTML = selectField('target-group', '模拟难度', picker.group, targetGroups)
 }
 
-function togglePicker(button: HTMLButtonElement, pointerOpened: boolean) {
+function togglePicker(button: HTMLButtonElement) {
   if (activePicker?.button === button) {
     closePicker(true)
     return
@@ -557,7 +557,6 @@ function togglePicker(button: HTMLButtonElement, pointerOpened: boolean) {
   panel.inert = false
   panel.hidden = search.hidden = false
   search.value = ''
-  search.toggleAttribute('data-pointer-focus', pointerOpened)
   renderPicker(activePicker)
   if (panelIsGear(activePicker)) placeGearPicker(activePicker)
   search.focus({ preventScroll: true })
@@ -789,7 +788,7 @@ app.addEventListener('click', event => {
     return
   }
   if (action === 'choose') {
-    togglePicker(button, event.detail > 0)
+    togglePicker(button)
     return
   }
   if (action === 'picker-scroll-next') {
@@ -888,18 +887,6 @@ app.addEventListener('input', event => {
   const value = clamp(input.valueAsNumber, min, max)
   current()[key] = key === 'hp' ? value : Math.round(value)
   renderResult()
-})
-
-app.addEventListener('pointerdown', event => {
-  if (event.button !== 0 || !(event.target instanceof Element)) return
-  const search = activePicker?.search
-  if (search && (event.target === search || search.closest('label')?.contains(event.target))) {
-    search.setAttribute('data-pointer-focus', '')
-  }
-})
-
-app.addEventListener('focusout', event => {
-  if (event.target instanceof HTMLInputElement) event.target.removeAttribute('data-pointer-focus')
 })
 
 app.addEventListener('change', event => {
