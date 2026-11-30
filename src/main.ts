@@ -9,7 +9,7 @@ import { mountChart } from './chart'
 import { mountHoverTooltips } from './tooltip'
 
 type NumericKey = keyof typeof numberFields
-type BooleanKey = 'arcaneMember' | 'owned' | 'trackHp'
+type BooleanKey = 'arcaneMember' | 'owned' | 'trackHp' | 'talulahTrail' | 'surtrBlocked'
 type State = { a: Scenario; b: Scenario | null; editing: 'a' | 'b' }
 
 const initialState = (): State => ({ a: example(), b: null, editing: 'a' })
@@ -30,7 +30,6 @@ function restoreState(): State {
 
 let state = restoreState()
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
-let explainedBond = ''
 const current = () => state.editing === 'b' && state.b ? state.b : state.a
 const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 })
@@ -60,8 +59,10 @@ app.innerHTML = `
       <dl id="rules-panel" class="rules header-detail" hidden>
         <dt>伤害窗口</dt><dd>本页按 ${bossFps} 逻辑帧/秒估算出手和命中。火山每轮对单个目标计一发，霍尔海雅二技能每轮九发，默认同帧结算，可在进阶参数设定弹间隔。</dd>
         <dt>维什戴尔</dt><dd>一技能统计 30 秒内的普攻和技力充满后的强化攻击，二技能统计 25 秒内命中的伤害，三技能打完六发并计入末发余震。首轮按一个理论出手间隔起算。一、三技能的主弹按出手即命中，二技能主弹在发射后 0.10 秒命中。结果统计本体伤害，概率触发的残影爆炸按期望结算。</dd>
+        <dt>塔露拉 · 日冕重烈</dt><dd>开场和过载开始时各立即生成一波簇火，随后按固定节奏生成。同波首发按完整倍率，后续每发按 15% 倍率。默认每波一发命中、飞行 0 帧，从零怒火和零灼燃损伤起算。可在进阶参数指定命中数、飞行时间和目标是否停留在足迹上。</dd>
+        <dt>判决、归于宁静与黄昏</dt><dd>艾丽妮和锏的斩击、轰击时间按固定动画和段间隔估算。判决按目标的浮空状态和重量结算防御穿透。黄昏从满血启动算至余烬结束，生命变化按技能自身流失结算。Y 模组的法术脆弱取决于进阶参数中的阻挡状态。</dd>
         <dt>目标血量</dt><dd>默认固定目标血量。开启「随伤害推进血量」后逐段扣血，胄会按血量应用减伤。DPS 用完整计算窗口作分母。其他领袖采用面板防抗。</dd>
-        <dt>计算范围</dt><dd>已接入大丑一技能、维什戴尔三个技能、霍尔海雅二技能和艾雅法拉三技能。伤害按当前面板、已选模组和盟约结算。精准狙击镜按全部触发计算。莱塔尼亚只计本体加攻，乐部提供的攻速可填入额外攻速。</dd>
+        <dt>计算范围</dt><dd>已接入大丑一技能、维什戴尔三个技能、霍尔海雅二技能，以及艾雅法拉、塔露拉、艾丽妮、史尔特尔和锏的三技能。伤害按当前面板、已选模组和盟约结算。精准狙击镜按全部触发计算。莱塔尼亚只计本体加攻，乐部提供的攻速可填入额外攻速。</dd>
         <dt>参考资料 · ${catalog.version.clientVersion}</dt><dd class="source-list">${sourceLinks.map(([label, href]) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('')}</dd>
       </dl>
     </div>
@@ -204,7 +205,7 @@ function switchField(key: BooleanKey, checked: boolean, label: string) {
 function bondInput(id: string, key: keyof BondSetting, value: number) {
   const [min, max] = bondNumberFields[key]
   const label = `${bonds[id].name}${key === 'count' ? '在场人数' : '层数'}`
-  return `<label class="number-input"><input type="number" data-bond="${id}" data-bond-field="${key}" min="${min}" max="${max}" step="1" value="${value}" aria-label="${escape(label)}" /><span>${key === 'count' ? '人' : '层'}</span></label>`
+  return `<label class="number-input bond-value bond-value--${key}"><input type="number" data-bond="${id}" data-bond-field="${key}" min="${min}" max="${max}" step="1" value="${value}" aria-label="${escape(label)}" /><span>${key === 'count' ? '人' : '层'}</span></label>`
 }
 
 const bondIds = [...modeledBonds.keys(), ...Object.keys(bonds).filter(id => !modeledBonds.has(id))]
@@ -212,8 +213,7 @@ const bondIds = [...modeledBonds.keys(), ...Object.keys(bonds).filter(id => !mod
 function bondTag(id: string, selected: boolean) {
   const name = escape(bonds[id].name)
   if (!modeledBonds.has(id)) {
-    return `<button class="bond-tag bond-tag--pending" type="button" data-action="bond-info" data-id="${id}"
-      data-tooltip="待建模 · 查看说明" aria-expanded="false" aria-controls="bond-info">${name}</button>`
+    return `<span class="bond-tag bond-tag--pending" title="待建模">${name}</span>`
   }
   return `<button class="bond-tag" type="button" data-action="bond-toggle" data-id="${id}"
     aria-pressed="${selected}" aria-controls="bond-parameter-${id}"><span class="bond-tag-mark" aria-hidden="true"></span>${name}</button>`
@@ -222,26 +222,10 @@ function bondTag(id: string, selected: boolean) {
 function bondParameters(id: string, setting?: BondSetting) {
   const values = setting ?? defaultBond(id)
   return `<div class="bond-parameter" id="bond-parameter-${id}"${setting ? '' : ' hidden'}>
-    <button class="bond-name" type="button" data-action="bond-info" data-id="${id}" aria-expanded="false" aria-controls="bond-info">${escape(bonds[id].name)}</button>
-    <div class="bond-values">
-      ${modeledBonds.get(id)?.stacks !== undefined ? bondInput(id, 'stacks', values.stacks) : ''}
-      ${bondInput(id, 'count', values.count)}
-    </div>
+    <span class="bond-name">${escape(bonds[id].name)}</span>
+    ${modeledBonds.get(id)?.stacks !== undefined ? bondInput(id, 'stacks', values.stacks) : ''}
+    ${bondInput(id, 'count', values.count)}
   </div>`
-}
-
-function showBondInfo(id: string) {
-  const previous = app.querySelector<HTMLButtonElement>(`[data-action="bond-info"][data-id="${explainedBond}"]`)
-  previous?.setAttribute('aria-expanded', 'false')
-  explainedBond = id
-  const panel = element('bond-info')
-  panel.inert = panel.hidden = !id
-  if (!id) return
-  const button = app.querySelector<HTMLButtonElement>(`[data-action="bond-info"][data-id="${id}"]`)
-  button?.setAttribute('aria-expanded', 'true')
-  const bond = bonds[id]
-  element('bond-info-title').textContent = bond.name
-  element('bond-info-text').textContent = bond.description
 }
 
 function renderControls() {
@@ -302,10 +286,6 @@ function renderControls() {
           ${Array.from(modeledBonds.keys(), id => bondParameters(id, scenario.bondSettings[id])).join('')}
         </div>
       </section>
-      <div class="bond-info" id="bond-info" role="region" aria-labelledby="bond-info-title" hidden>
-        <div class="subheading"><strong id="bond-info-title"></strong><button type="button" data-action="close-bond-info" aria-label="收起盟约说明">×</button></div>
-        <p id="bond-info-text"></p>
-      </div>
     </details>
     <details class="gear-group" id="gear">
       <summary>${icon('folder')}装备<span>${Array.from({ length: slots }, (_, i) => scenario.gear[i]).filter(id => id && id !== 'none').length} / ${slots} 件</span><i class="chevron"></i></summary>
@@ -321,7 +301,13 @@ function renderControls() {
           <div class="field"><span>额外攻速</span>${numberInput('extraSpeed', scenario.extraSpeed, '额外攻速')}</div>
           ${skill?.id === 'skchr_wisdel_2' ? `<div class="field"><span>过载每轮命中</span>${numberInput('overloadHits', scenario.overloadHits, '过载每轮命中', '发')}</div>` : ''}
           ${skill?.id === 'skchr_heyak_2' ? `<div class="field"><span>连发命中间隔</span>${numberInput('heyakHitGapFrames', scenario.heyakHitGapFrames, '连发命中间隔', '帧')}</div>` : ''}
+          ${skill?.id === 'skchr_oxi_3' ? `
+            <div class="field"><span>簇火每波命中</span>${numberInput('talulahWaveHits', scenario.talulahWaveHits, '簇火每波命中', '发')}</div>
+            <div class="field"><span>簇火飞行时间</span>${numberInput('talulahFlightFrames', scenario.talulahFlightFrames, '簇火飞行时间', '帧')}</div>
+          ` : ''}
         </div>
+        ${skill?.id === 'skchr_oxi_3' ? `<div class="setting-line"><span>目标停留在足迹上</span>${switchField('talulahTrail', scenario.talulahTrail, '目标停留在足迹上')}</div>` : ''}
+        ${skill?.id === 'skchr_surtr_3' && scenario.moduleId === 'uniequip_003_surtr' ? `<div class="setting-line"><span>史尔特尔阻挡当前目标</span>${switchField('surtrBlocked', scenario.surtrBlocked, '史尔特尔阻挡当前目标')}</div>` : ''}
         <div class="setting-line"><span>随伤害推进血量</span>${switchField('trackHp', scenario.trackHp, '随伤害推进血量')}</div>
         <div class="setting-line"><span>本局已有奥术归属</span>${switchField('arcaneMember', scenario.arcaneMember, '本局已有奥术归属')}</div>
         <div class="setting-line"><span>自持有加攻 10%</span>${switchField('owned', scenario.owned, '自持有加攻 10%')}</div>
@@ -330,7 +316,6 @@ function renderControls() {
       </div>
     </details>
   `
-  if (explainedBond) showBondInfo(explainedBond)
   for (const id of openGroups) {
     const group = document.getElementById(id)
     if (group instanceof HTMLDetailsElement) group.open = true
@@ -387,8 +372,10 @@ function updateResult() {
     <p class="result-context">${context}</p>
     <div class="metrics">
       ${metric(skill?.id === 'skchr_wisdel_1' ? '30 秒总伤' : '技能总伤', integer.format(result.total))}
-      ${metric('出手次数', integer.format(result.shots), '次')}
-      ${metric('出手间隔', `${result.frames} 帧`, `${(result.frames / bossFps).toFixed(2)}s`)}
+      ${result.waveIntervals ? metric('簇火波次', integer.format(result.shots), '波') : metric('出手次数', integer.format(result.shots), '次')}
+      ${result.waveIntervals ? metric('常态 / 过载间隔', result.waveIntervals.map(time => number.format(time)).join(' / '), '秒')
+        : result.fixedTiming ? metric('技能时长', number.format(result.window), '秒')
+        : metric('出手间隔', `${result.frames} 帧`, `${(result.frames / bossFps).toFixed(2)}s`)}
     </div>
     ${comparing ? comparison(a, b) : ''}
   `
@@ -404,7 +391,9 @@ function updateResult() {
     <thead><tr><th scope="col">来源</th><th scope="col">类型</th><th scope="col">命中段数</th><th scope="col">伤害合计</th></tr></thead>
     <tbody>${result.rows.map(row => `<tr><th scope="row">${row.label}</th><td>${row.type}</td><td>${number.format(row.hits)}</td><td>${number.format(row.total)}</td></tr>`).join('')}</tbody>
   </table>` : '<p class="empty">这个窗口没有计入伤害。</p>'
-  const next = result.nextSpeed === null ? '当前已达模型最快档' : `下个出手档还差 ${number.format(result.nextSpeed - result.speed)} 攻速`
+  const next = result.waveIntervals ? '簇火生成间隔固定'
+    : result.fixedTiming ? '技能命中节奏固定'
+    : result.nextSpeed === null ? '当前已达模型最快档' : `下个出手档还差 ${number.format(result.nextSpeed - result.speed)} 攻速`
   element('result-note').textContent = `局内攻速 ${number.format(result.speed)} · ${next}${result.phaseReduction ? ' · 已计入低血量减伤' : ''}`
 }
 
@@ -453,7 +442,8 @@ function operatorRow(id: string) {
 
 function pickerRows(key: string, group: string): PickerRow[] {
   if (key === 'operator') return operatorIds.map(operatorRow)
-  if (key === 'examples') return ['acrbot', 'wisdel', 'heyak', 'chess_char_4_02_a'].map(operatorRow)
+  if (key === 'examples') return ['acrbot', 'wisdel', 'heyak', 'chess_char_4_02_a', 'chess_char_6_16_a',
+    'chess_char_5_03_a', 'chess_char_6_13_a', 'chess_char_6_14_a'].map(operatorRow)
   if (key === 'boss') {
     const ids = group === 'enemy' ? enemyIds : catalog.targetGroups[group]?.targets ?? []
     return ['trainingDummy', ...ids].map(id => {
@@ -826,7 +816,6 @@ app.addEventListener('click', event => {
         scenario.bondSettings[id] = setting
       } else {
         delete scenario.bondSettings[id]
-        if (explainedBond === id) showBondInfo('')
       }
       button.setAttribute('aria-pressed', String(selected))
       renderResult()
@@ -838,14 +827,6 @@ app.addEventListener('click', event => {
       }
       return
     }
-    case 'bond-info':
-      showBondInfo(explainedBond === button.dataset.id ? '' : button.dataset.id!)
-      if (explainedBond) element('bond-info').scrollIntoView({ block: 'nearest' })
-      return
-    case 'close-bond-info':
-      app.querySelector<HTMLButtonElement>(`[data-action="bond-info"][data-id="${explainedBond}"]`)?.focus()
-      showBondInfo('')
-      return
     case 'normal':
     case 'elite':
       scenario.elite = action === 'elite'
@@ -907,7 +888,6 @@ app.addEventListener('input', event => {
 
 app.addEventListener('pointerdown', event => {
   if (event.button !== 0 || !(event.target instanceof Element)) return
-  event.target.closest('.bond-values .number-input')?.querySelector('input')?.setAttribute('data-pointer-focus', '')
   const search = activePicker?.search
   if (search && (event.target === search || search.closest('label')?.contains(event.target))) {
     search.setAttribute('data-pointer-focus', '')

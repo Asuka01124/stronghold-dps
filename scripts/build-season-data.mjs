@@ -72,6 +72,8 @@ function profile(actorId, status, mode) {
   })
   const talents = activeTalents.map(talent => ({ name: talent.name, description: clean(talent.description) }))
   const goodGift = actorId === 'char_1035_wisdel' ? activeTalents.find(talent => talent.prefabKey === '1') : undefined
+  const talulah = actorId === 'char_4247_oxi'
+    ? Object.assign({}, ...activeTalents.map(talent => params(talent.blackboard))) : undefined
   const volcanoTrait = actorId === 'char_180_amgoat'
     ? traitsInMode.find(trait => /^garrison_09_[ab]$/.test(params(trait.blackboard).garrison_key)) : undefined
   const volcano = volcanoTrait ? params(volcanoTrait.blackboard) : undefined
@@ -95,6 +97,11 @@ function profile(actorId, status, mode) {
     resistance: atLevel('magicResistance'), interval: atLevel('baseAttackTime'), speed: atLevel('attackSpeed'),
     attackMultiplier: garrisonMultiplier ? params(garrisonMultiplier.blackboard).atk ?? 1 : 1,
     ...(goodGift ? { wisdelTalent: wisdelTalent(goodGift) } : {}),
+    ...(talulah ? { talulah: {
+      burnRatio: talulah.ep_damage_ratio, idleDelay: talulah.arcane_idle_delay, rageInterval: talulah.arcane_step_interval,
+      rageStep: talulah.arcane_step, maxRage: talulah.arcane_max, trailInterval: talulah.field_interval,
+      trailDuration: talulah.field_duration, trailScale: talulah.field_atk_scale,
+    } } : {}),
     ...(volcano ? { volcano: {
       talentAttack: params(activeTalents.find(talent => talent.prefabKey === '1')?.blackboard).atk,
       bonds: volcano.bond_id.split(','), stacksPerBonus: volcano.divide_num, attackPerBonus: volcano.atk,
@@ -150,10 +157,25 @@ const targetGroups = {}
 function attribute(data, key) {
   return data[key]?.m_defined ? data[key].m_value : null
 }
+function targetCombatData(entry, base, override = {}) {
+  const enemyAttribute = key => attribute(override.attributes ?? {}, key)
+    ?? attribute(entry.attributes, key) ?? attribute(base.attributes, key)
+  const motion = attribute(override, 'motion') ?? attribute(entry, 'motion') ?? attribute(base, 'motion')
+  const tags = attribute(override, 'enemyTags') ?? attribute(entry, 'enemyTags') ?? attribute(base, 'enemyTags')
+  const weight = enemyAttribute('massLevel')
+  return {
+    ...(motion === 'FLY' ? { airborne: true } : {}),
+    ...(enemyAttribute('levitateImmune') ? { levitateImmune: true } : {}),
+    ...(enemyAttribute('disarmedCombatImmune') ? { trembleImmune: true } : {}),
+    ...(weight === null ? {} : { weight }),
+    ...(tags?.includes('seamonster') ? { seaMonster: true } : {}),
+  }
+}
 for (const row of encounters.encounters) {
   if (row.hp == null || row.isSpPrepare) continue
   const [ref] = encounters.bossRefsByLevel[row.levelPath]
-  const entry = enemies.database[ref.id].find(item => item.level === ref.level)
+  const entries = enemies.database[ref.id]
+  const entry = entries.find(item => item.level === ref.level)
   const stats = { ...entry.enemyData.attributes }
   for (const [key, value] of Object.entries(ref.overwrittenData?.attributes ?? {})) {
     if (value.m_defined) stats[key] = value
@@ -165,6 +187,7 @@ for (const row of encounters.encounters) {
     name, kind: 'boss', label: name + (hidden ? ' · 隐秘核心' : ''),
     mode: encounters.modes[row.modeId].name, hp: row.hp, defense: attribute(stats, 'def'),
     resistance: attribute(stats, 'magicResistance'), lowHp: ref.id.startsWith('enemy_9013_acstmk'),
+    ...targetCombatData(entry.enemyData, entries[0].enemyData, ref.overwrittenData ?? undefined),
   }
   assert(Number.isFinite(target.defense) && Number.isFinite(target.resistance), ref.id)
   targetGroups[row.modeId] ??= { name: target.mode, targets: [] }
@@ -180,7 +203,10 @@ for (const [key, entries] of Object.entries(enemies.database)) {
     const resistance = attribute(stats, 'magicResistance')
     if (![hp, defense, resistance].every(Number.isFinite)) continue
     const label = info.name + (entry.level ? ` · 等级 ${entry.level}` : '')
-    targets[`${key}:${entry.level}`] = { name: info.name, label, kind: 'enemy', hp, defense, resistance, lowHp: false }
+    targets[`${key}:${entry.level}`] = {
+      name: info.name, label, kind: 'enemy', hp, defense, resistance, lowHp: false,
+      ...targetCombatData(entry.enemyData, entries[0].enemyData),
+    }
   }
 }
 

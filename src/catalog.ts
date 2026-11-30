@@ -13,6 +13,10 @@ export type Profile = {
   moduleLevel: number; defaultModule: string; moduleIds: string[]
   wisdelTalent?: WisdelTalent
   volcano?: { talentAttack: number; bonds: string[]; stacksPerBonus: number; attackPerBonus: number }
+  talulah?: {
+    burnRatio: number; idleDelay: number; rageInterval: number; rageStep: number; maxRage: number
+    trailInterval: number; trailDuration: number; trailScale: number
+  }
 }
 export type Operator = {
   name: string; alias: string; source: string; defaultTier: number; tiers: Record<number, [Profile, Profile]>
@@ -20,6 +24,7 @@ export type Operator = {
 export type Target = {
   name: string; label: string; kind: 'boss' | 'enemy' | 'dummy'; mode?: string
   hp: number; defense: number; resistance: number; lowHp: boolean
+  airborne?: boolean; levitateImmune?: boolean; trembleImmune?: boolean; weight?: number; seaMonster?: boolean
 }
 export type Gear = {
   name: string; label: string; description: string; kind: string; modeled: boolean
@@ -59,7 +64,8 @@ export const strategies = Object.fromEntries(
 )
 
 export const modeledSkills = new Set([
-  'skchr_acrbot_1', 'skchr_wisdel_1', 'skchr_wisdel_2', 'skchr_wisdel_3', 'skchr_heyak_2', 'skchr_amgoat_3',
+  'skchr_acrbot_1', 'skchr_wisdel_1', 'skchr_wisdel_2', 'skchr_wisdel_3', 'skchr_heyak_2', 'skchr_amgoat_3', 'skchr_oxi_3',
+  'skchr_irene_3', 'skchr_surtr_3', 'skchr_blkkgt_3',
 ])
 export const modeledBonds = new Map<string, { stacks?: number; count?: number }>([
   ['skillfulShip', { stacks: 270 }],

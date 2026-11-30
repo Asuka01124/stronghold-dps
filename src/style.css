@@ -170,43 +170,44 @@ details[open] > summary .chevron, button[aria-expanded="true"] .chevron { transf
 .bond-tag[aria-pressed="true"] .bond-tag-mark::before { content: '✓'; }
 .bond-tag.bond-tag--pending { color: #767676; }
 @media (hover: hover) {
-  .bond-tag:not([aria-pressed="true"]):hover, .bond-name:hover { background: #f5f5f5; }
+  button.bond-tag[aria-pressed="false"]:hover { background: #f5f5f5; }
 }
-.bond-parameters { margin-block-start: 18px; }
-.bond-parameters h4 { margin: 0 0 7px; font-size: 13px; font-weight: 400; color: var(--muted); }
-.bond-parameter-list {
-  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px 10px;
+.bond-parameters { margin-block-start: 18px; padding-inline: 9px; }
+.bond-parameters h4 { margin: 0 0 6px; font-size: 14px; font-weight: 400; color: var(--muted); }
+.bond-parameter-list { display: grid; row-gap: 4px; }
+.bond-parameter {
+  display: grid; grid-template-columns: minmax(5.5em,34%) minmax(5.8em,23%) minmax(max-content,1fr);
+  align-items: baseline; column-gap: clamp(6px,1.2vw,12px); min-width: 0;
 }
-.bond-parameter { min-width: 0; padding-inline: 9px; }
-.bond-name { display: block; min-height: 30px; margin-inline-start: -5px; padding-inline: 5px; border-radius: 6px; font-size: 15px; }
-.bond-tag[aria-expanded="true"], .bond-name[aria-expanded="true"] { text-decoration: underline; text-underline-offset: 3px; }
-.bond-values { display: flex; align-items: center; gap: clamp(6px,1.5vw,18px); }
-.bond-tag:focus-visible, .bond-name:focus-visible, .bond-values input:focus-visible { outline-offset: -2px; }
-.bond-values .number-input { flex: none; align-items: baseline; gap: 3px; }
-.bond-values .number-input input {
-  inline-size: calc(var(--bond-value-width, 1ch) + 8px);
-  height: 34px;
-  padding-inline: 4px;
-  border-radius: 6px;
-  font-size: clamp(17px,2vw,22px);
+.bond-name { justify-self: start; font-size: clamp(16px,1.7vw,20px); }
+.bond-tag:focus-visible { outline-offset: -2px; }
+.bond-value.number-input {
+  position: relative; justify-self: start; align-items: baseline; gap: 4px;
+  grid-column: 3; inline-size: max-content; max-inline-size: 100%;
+}
+.bond-value--stacks.number-input { grid-column: 2; }
+.bond-value.number-input input {
+  inline-size: var(--bond-value-width, 1ch); min-inline-size: 1ch; max-inline-size: 5ch;
+  height: 40px; padding: 0; border-radius: 0;
+  font-size: clamp(21px,2.35vw,28px);
   font-variant-numeric: tabular-nums;
   caret-color: #595959;
   appearance: textfield;
 }
-.bond-values input[data-bond-field="stacks"] { --bond-value-width: 5ch; }
-.bond-values .number-input span { flex: none; }
-@media (hover: hover) {
-  .bond-values input:hover { background: #f4f4f4; }
+.bond-value--stacks { --bond-value-width: 5ch; }
+.bond-value.number-input span { flex: none; font-size: 15px; }
+@supports (field-sizing: content) {
+  .bond-value.number-input input { field-sizing: content; inline-size: auto; }
 }
-.bond-values input:focus { background: #ebebeb; }
-@media (forced-colors: none) {
-  .bond-values input[data-pointer-focus]:focus { outline-color: transparent; }
+.bond-value:focus-within::after {
+  content: ''; position: absolute; inset-inline: 0; inset-block-end: 3px;
+  border-block-end: 1.5px solid #767676; pointer-events: none;
 }
-.bond-values input::-webkit-inner-spin-button { appearance: none; }
-.bond-info { margin-block-start: 8px; padding-inline: 9px; }
-.bond-info strong { font-size: 14px; font-weight: 500; }
-.bond-info button { width: 44px; height: 44px; text-align: center; color: var(--muted); }
-.bond-info p { color: var(--muted); font-size: 13px; white-space: pre-line; }
+.bond-value input:focus { outline: none; }
+@media (forced-colors: active) {
+  .bond-value:focus-within::after { border-block-end-color: Highlight; }
+}
+.bond-value input::-webkit-inner-spin-button { appearance: none; }
 .number-input { display: flex; align-items: center; gap: 5px; }
 .number-input input { width: 100%; min-width: 0; height: 44px; padding: 0; }
 .number-input span { font-size: 13px; color: var(--muted); }
@@ -382,8 +383,8 @@ thead th, tbody td:nth-child(2) { color: var(--muted); }
   .inline-picker--plain .picker-trigger, .inline-picker--plain .picker-search [data-picker-search] { min-height: 44px; }
   .gear-grid .picker-trigger { min-height: 44px; }
   .inline-picker--plain .picker-list { --picker-row-height: 44px; }
-  .bond-tag, .bond-name { min-height: 44px; }
-  .bond-values .number-input input { height: 44px; }
+  .bond-tag { min-height: 44px; }
+  .bond-value.number-input input { height: 44px; }
   .mobile-result { display: flex; align-items: center; justify-content: space-between; gap: 10px; position: fixed; z-index: 2; bottom: 0; left: 0; right: 0; padding: 8px max(20px,calc((100% - 560px)/2)) calc(8px + env(safe-area-inset-bottom)); background: white; font-size: 12px; color: var(--muted); }
   .field-select-option { min-height: 44px; }
   .field-select--borderless .field-select-trigger { min-height: 44px; }
@@ -432,7 +433,7 @@ thead th, tbody td:nth-child(2) { color: var(--muted); }
       #workbench details[open]::details-content { block-size: auto; opacity: 1; }
       #gear[open]:has(.gear-popover:not([hidden]))::details-content { overflow: visible; }
 
-      .configuration :is(.picker-panel:not(.gear-popover), .bond-info, .bond-parameters) {
+      .configuration :is(.picker-panel:not(.gear-popover), .bond-parameters) {
         interpolate-size: allow-keywords; block-size: auto; overflow: clip;
         transition: block-size var(--panel-duration) var(--disclosure-easing),
           margin-block var(--panel-duration) var(--disclosure-easing),
@@ -440,11 +441,11 @@ thead th, tbody td:nth-child(2) { color: var(--muted); }
           opacity var(--dropdown-duration) ease-out,
           display var(--panel-duration) allow-discrete;
       }
-      .configuration :is(.picker-panel:not(.gear-popover), .bond-info, .bond-parameters)[hidden] {
+      .configuration :is(.picker-panel:not(.gear-popover), .bond-parameters)[hidden] {
         block-size: 0; margin-block: 0; padding-block: 0; opacity: 0; pointer-events: none;
       }
       @starting-style {
-        .configuration :is(.picker-panel:not(.gear-popover), .bond-info, .bond-parameters):not([hidden]) {
+        .configuration :is(.picker-panel:not(.gear-popover), .bond-parameters):not([hidden]) {
           block-size: 0; margin-block: 0; padding-block: 0; opacity: 0;
         }
       }
