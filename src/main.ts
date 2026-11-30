@@ -125,14 +125,13 @@ function selectField(key: 'tier' | 'skill' | 'module' | 'target-group', label: s
   const chosen = choices.find(item => item.id === value) ?? choices[0] ?? { id: '', name: '未选择' }
   const menuId = `field-options-${key}`
   const filter = key === 'target-group'
-  const borderless = key === 'skill' || key === 'module'
   const name = filter ? `aria-label="${escape(label)}"` : `aria-labelledby="field-label-${key}"`
-  return `<div class="field field-select${borderless ? ' field-select--borderless' : ''}">
+  return `<div class="field field-select${filter ? '' : ' field-select--borderless'}">
     ${filter ? '' : `<span id="field-label-${key}">${escape(label)}</span>`}
     <div class="field-select-control">
       <button class="field-select-trigger" type="button" data-action="field-select" data-select-field="${key}" role="combobox"
         ${name} aria-controls="${menuId}" aria-expanded="false" aria-haspopup="listbox"${key === 'skill' && !value ? ' disabled' : ''}>
-        ${fieldChoiceText(chosen)}<i class="${key === 'tier' ? 'field-select-arrow' : 'chevron'}" aria-hidden="true"></i>
+        ${fieldChoiceText(chosen)}<i class="chevron" aria-hidden="true"></i>
       </button>
       <div class="field-select-options" id="${menuId}" role="listbox" ${name} hidden inert>
         ${filter ? `<div class="field-select-menu-heading" aria-hidden="true">${escape(label)}</div>` : ''}

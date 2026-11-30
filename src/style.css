@@ -260,13 +260,6 @@ details[open] > summary .chevron, button[aria-expanded="true"] .chevron { transf
 .field-select-trigger:hover:not(:disabled), .field-select-trigger[aria-expanded="true"] { border-color: #bcbcbc; }
 .field-select-trigger:focus-visible { outline: 2px solid #969696; outline-offset: 2px; }
 .field-select-trigger:disabled { color: var(--muted); background: #fafafa; cursor: default; }
-.field-select-arrow { position: relative; flex: none; width: 12px; height: 14px; color: #777; }
-.field-select-arrow::before, .field-select-arrow::after {
-  content: ''; position: absolute; left: 3px; width: 6px; height: 6px;
-  border-right: 1.5px solid; border-bottom: 1.5px solid;
-}
-.field-select-arrow::before { top: 2px; transform: rotate(225deg); }
-.field-select-arrow::after { bottom: 2px; transform: rotate(45deg); }
 .field-select-options {
   position: absolute; inset-inline: 0; inset-block-start: calc(100% + 6px); z-index: 1;
   padding: 4px; max-height: 260px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
