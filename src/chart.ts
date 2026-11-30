@@ -95,7 +95,7 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement, read
       let previous = points[0]
       ctx.moveTo(x(previous.time), y(previous.total))
       for (const point of points.slice(1)) {
-        ctx.lineTo(x(point.time), y(previous.total))
+        if (mode === 'damage') ctx.lineTo(x(point.time), y(previous.total))
         ctx.lineTo(x(point.time), y(point.total))
         previous = point
       }

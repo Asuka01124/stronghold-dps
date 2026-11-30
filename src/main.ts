@@ -140,10 +140,14 @@ function fieldChoiceText({ name, code, detail }: FieldChoice) {
   </span>`
 }
 
-function selectField(key: 'tier' | 'skill' | 'module' | 'target-group', label: string, value: string, choices: FieldChoice[]) {
+function isPickerFilter(key: string) {
+  return key === 'target-group' || key === 'strategy-group'
+}
+
+function selectField(key: 'tier' | 'skill' | 'module' | 'target-group' | 'strategy-group', label: string, value: string, choices: FieldChoice[]) {
   const chosen = choices.find(item => item.id === value) ?? choices[0] ?? { id: '', name: '未选择' }
   const menuId = `field-options-${key}`
-  const filter = key === 'target-group'
+  const filter = isPickerFilter(key)
   const name = filter ? `aria-label="${escape(label)}"` : `aria-labelledby="field-label-${key}"`
   return `<div class="field field-select${filter ? '' : ' field-select--borderless'}">
     ${filter ? '' : `<span id="field-label-${key}">${escape(label)}</span>`}
@@ -163,13 +167,14 @@ function selectField(key: 'tier' | 'skill' | 'module' | 'target-group', label: s
 }
 
 function isPlainPicker(key: string) {
-  return key === 'operator' || key === 'boss' || key.startsWith('gear-')
+  return key === 'operator' || key === 'boss' || key === 'strategy' || key.startsWith('gear-')
 }
 
 function inlinePicker(key: string, label: string, content: string, className = 'picker-trigger') {
   const headerAction = className === 'header-action'
   const plain = isPlainPicker(key)
   const gear = key.startsWith('gear-')
+  const filter = key === 'boss' || key === 'strategy'
   const searchInPanel = headerAction || gear
   const placeholder = key === 'operator' ? '搜索名称或简称' : gear ? '搜索装备' : '搜索'
   const searchInput = `<input type="search" data-picker-search aria-label="搜索${label}" placeholder="${placeholder}" aria-controls="picker-${key}" autocomplete="off" hidden />`
@@ -183,7 +188,7 @@ function inlinePicker(key: string, label: string, content: string, className = '
     <div id="picker-${key}" class="picker-panel${gear ? ' gear-popover' : ''}" data-picker-panel hidden>
       ${searchInPanel ? search : ''}
       ${key === 'reference' ? '<label class="picker-filter"><span>资料分类</span><select data-picker-group></select></label>' : ''}
-      ${key === 'boss' ? '<div class="target-list-heading"><span>目标列表</span><div data-target-filter></div></div>' : ''}
+      ${filter ? `<div class="picker-list-heading"><span>${label}列表</span><div data-picker-filter></div></div>` : ''}
       ${plain && !gear ? `<div class="picker-list-frame">${list}
         <button class="picker-scroll-next" type="button" data-action="picker-scroll-next" aria-label="查看更多${label}" hidden><i class="chevron" aria-hidden="true"></i></button>
       </div>` : list}
@@ -196,13 +201,15 @@ function pickerField(key: string, label: string, value: string) {
   return inlinePicker(key, label, `${title}<span>${escape(value)}</span>`)
 }
 
-function numberInput(key: NumericKey, value: number, label: string, suffix = '', step = 1) {
+function advancedNumber(key: NumericKey, value: number, label: string, suffix = '', step = 1) {
   const [min, max] = numberFields[key]
-  return `<label class="number-input"><input type="number" data-number="${key}" min="${min}" max="${max}" step="${step}" value="${value}" aria-label="${label}" />${suffix ? `<span>${suffix}</span>` : ''}</label>`
+  return `<label class="advanced-row"><span class="advanced-label">${label}</span>
+    <span class="number-input advanced-number"><input type="number" data-number="${key}" min="${min}" max="${max}" step="${step}" value="${value}" aria-label="${label}" /><span aria-hidden="true">${suffix}</span></span>
+  </label>`
 }
 
-function switchField(key: BooleanKey, checked: boolean, label: string) {
-  return `<label class="switch"><input type="checkbox" data-toggle="${key}" aria-label="${label}"${checked ? ' checked' : ''} /><span aria-hidden="true"></span></label>`
+function advancedTag(key: BooleanKey, selected: boolean, label: string) {
+  return `<button class="bond-tag" type="button" data-action="advanced-toggle" data-toggle="${key}" aria-pressed="${selected}"><span class="bond-tag-mark" aria-hidden="true"></span>${label}</button>`
 }
 
 function bondInput(id: string, key: keyof BondSetting, value: number) {
@@ -301,24 +308,29 @@ function renderControls() {
     <details id="advanced" class="advanced">
       <summary>${icon('folder')}进阶参数<i class="chevron" aria-hidden="true"></i></summary>
       <div class="advanced-body">
-        <div class="advanced-grid">
-          <div class="field"><span>Boss 起始血量</span>${numberInput('hp', scenario.hp, 'Boss 起始血量', '%', 0.1)}</div>
-          <div class="field"><span>额外攻速</span>${numberInput('extraSpeed', scenario.extraSpeed, '额外攻速')}</div>
-          ${skill?.id === 'skchr_wisdel_2' ? `<div class="field"><span>过载每轮命中</span>${numberInput('overloadHits', scenario.overloadHits, '过载每轮命中', '发')}</div>` : ''}
-          ${skill?.id === 'skchr_heyak_2' ? `<div class="field"><span>连发命中间隔</span>${numberInput('heyakHitGapFrames', scenario.heyakHitGapFrames, '连发命中间隔', '帧')}</div>` : ''}
+        <div class="advanced-group">
+          ${advancedNumber('hp', scenario.hp, 'Boss 起始血量', '%', 0.1)}
+          ${advancedNumber('extraSpeed', scenario.extraSpeed, '额外攻速')}
+          ${skill?.id === 'skchr_wisdel_2' ? advancedNumber('overloadHits', scenario.overloadHits, '过载每轮命中', '发') : ''}
+          ${skill?.id === 'skchr_heyak_2' ? advancedNumber('heyakHitGapFrames', scenario.heyakHitGapFrames, '连发命中间隔', '帧') : ''}
           ${skill?.id === 'skchr_oxi_3' ? `
-            <div class="field"><span>簇火每波命中</span>${numberInput('talulahWaveHits', scenario.talulahWaveHits, '簇火每波命中', '发')}</div>
-            <div class="field"><span>簇火飞行时间</span>${numberInput('talulahFlightFrames', scenario.talulahFlightFrames, '簇火飞行时间', '帧')}</div>
+            ${advancedNumber('talulahWaveHits', scenario.talulahWaveHits, '簇火每波命中', '发')}
+            ${advancedNumber('talulahFlightFrames', scenario.talulahFlightFrames, '簇火飞行时间', '帧')}
           ` : ''}
         </div>
-        ${skill?.id === 'skchr_oxi_3' ? `<div class="setting-line"><span>目标停留在足迹上</span>${switchField('talulahTrail', scenario.talulahTrail, '目标停留在足迹上')}</div>` : ''}
-        ${skill?.id === 'skchr_blkkgt_2' ? `<div class="setting-line"><span>目标已被我方阻挡</span>${switchField('degenbrecherBlocked', scenario.degenbrecherBlocked, '目标已被我方阻挡')}</div>` : ''}
-        ${(skill?.id === 'skchr_surtr_2' || skill?.id === 'skchr_surtr_3') && scenario.moduleId === 'uniequip_003_surtr' ? `<div class="setting-line"><span>史尔特尔阻挡当前目标</span>${switchField('surtrBlocked', scenario.surtrBlocked, '史尔特尔阻挡当前目标')}</div>` : ''}
-        <div class="setting-line"><span>随伤害推进血量</span>${switchField('trackHp', scenario.trackHp, '随伤害推进血量')}</div>
-        <div class="setting-line"><span>本局已有奥术归属</span>${switchField('arcaneMember', scenario.arcaneMember, '本局已有奥术归属')}</div>
-        <div class="setting-line"><span>自持有加攻 10%</span>${switchField('owned', scenario.owned, '自持有加攻 10%')}</div>
-        ${pickerField('strategy', '策略', strategies[scenario.strategy]?.name ?? '未选择')}
-        ${scenario.strategy === modeledStrategy ? `<div class="field"><span>在场精锐干员</span>${numberInput('eliteCount', scenario.eliteCount, '在场精锐干员', '人')}</div>` : ''}
+        <div class="advanced-group advanced-status bond-tags" role="group" aria-label="状态">
+          ${advancedTag('trackHp', scenario.trackHp, '随伤害推进血量')}
+          ${advancedTag('arcaneMember', scenario.arcaneMember, '本局已有奥术归属')}
+          ${advancedTag('owned', scenario.owned, '自持有加攻 10%')}
+          ${skill?.id === 'skchr_oxi_3' ? advancedTag('talulahTrail', scenario.talulahTrail, '目标停留在足迹上') : ''}
+          ${skill?.id === 'skchr_blkkgt_2' ? advancedTag('degenbrecherBlocked', scenario.degenbrecherBlocked, '目标已被我方阻挡') : ''}
+          ${(skill?.id === 'skchr_surtr_2' || skill?.id === 'skchr_surtr_3') && scenario.moduleId === 'uniequip_003_surtr'
+            ? advancedTag('surtrBlocked', scenario.surtrBlocked, '史尔特尔阻挡当前目标') : ''}
+        </div>
+        <div class="advanced-group">
+          ${pickerField('strategy', '策略', strategies[scenario.strategy]?.name ?? '未选择')}
+          ${scenario.strategy === modeledStrategy ? advancedNumber('eliteCount', scenario.eliteCount, '在场精锐干员', '人') : ''}
+        </div>
       </div>
     </details>
   `
@@ -346,9 +358,7 @@ function updateResult() {
   const a = calculate(state.a)
   const b = state.b ? calculate(state.b) : null
   const result = state.editing === 'b' ? b : a
-  const op = operators[scenario.operator]
   const skill = selectedSkill(scenario)
-  const boss = bosses[scenario.boss]
   for (const id of modeledBonds.keys()) {
     element(`bond-parameter-${id}`).hidden = !scenario.bondSettings[id]
   }
@@ -356,10 +366,9 @@ function updateResult() {
   element('mobile-dps').textContent = result ? dps.format(result.dps) : '—'
   const breakdown = element('damage-caption').closest('details')!
   element('result-charts').hidden = breakdown.hidden = result === null
-  const context = `${escape(op.name)} · ${escape(skill?.name ?? '无可用技能')} <span>→</span> ${escape(boss.label)}`
   if (!result) {
     const reasons = unavailable(scenario).join('、')
-    element('summary').innerHTML = `<p class="dps-value">— <small>DPS</small></p><p class="result-context">${context}</p>
+    element('summary').innerHTML = `<p class="dps-value">— <small>DPS</small></p>
       <p class="result-note">${escape(reasons)}的伤害机制待建模。</p>`
     element('legend').textContent = ''
     element('dps-legend').hidden = true
@@ -373,7 +382,6 @@ function updateResult() {
   const comparing = a !== null && b !== null
   element('summary').innerHTML = `
     <p class="dps-value" id="dps-value">${dps.format(result.dps)} <small>DPS</small></p>
-    <p class="result-context">${context}</p>
     <div class="metrics">
       ${metric(skill?.id === 'skchr_wisdel_1' ? '30 秒总伤' : '技能总伤', integer.format(result.total))}
       ${result.waveIntervals ? metric('簇火波次', integer.format(result.shots), '波') : metric('出手次数', integer.format(result.shots), '次')}
@@ -432,6 +440,9 @@ const targetGroups: FieldChoice[] = [
   ...Object.entries(catalog.targetGroups).map(([id, group]) => ({ id, name: group.name })),
   { id: 'enemy', name: '普通与精英敌人' },
 ]
+const strategyGroups: FieldChoice[] = [
+  { id: 'all', name: '全部策略' }, { id: 'modeled', name: '可计算' }, { id: 'pending', name: '待建模' },
+]
 type Picker = {
   key: string; root: HTMLElement; button: HTMLButtonElement; panel: HTMLElement
   search: HTMLInputElement; group: string; list: HTMLElement; scrollNext: HTMLButtonElement | null
@@ -456,8 +467,15 @@ function pickerRows(key: string, group: string): PickerRow[] {
     })
   }
   if (key === 'strategy') {
-    return [{ id: 'none', name: '未选择' }, ...Object.entries(strategies).map(([id, item]) =>
-      ({ id, name: item.name, description: item.description, tag: id === modeledStrategy ? '可计算' : '待建模' }))]
+    const available = strategies[modeledStrategy]
+    const rows: PickerRow[] = [{ id: 'none', name: '未选择' }]
+    if (group !== 'pending') rows.push({ id: modeledStrategy, name: available.name, description: available.description })
+    if (group !== 'modeled') {
+      for (const [id, item] of Object.entries(strategies)) {
+        if (id !== modeledStrategy) rows.push({ id, name: item.name, description: `待建模\n${item.description}` })
+      }
+    }
+    return rows
   }
   if (key === 'reference') {
     switch (group) {
@@ -496,7 +514,7 @@ function renderPicker(picker: Picker) {
   const reference = key === 'reference'
   const plain = isPlainPicker(key)
   const rows = pickerRows(key, group).filter(row => `${row.name} ${row.keyword ?? ''}`.toLowerCase().includes(query))
-  list.innerHTML = rows.map(row => {
+  const renderRow = (row: PickerRow) => {
     const description = escape(row.description ?? '')
     const selected = row.id === selection
     const summary = `<span class="picker-row-label"><strong>${escape(row.name)}</strong>${description && !plain ? `<small>${description}</small>` : ''}</span>`
@@ -504,7 +522,8 @@ function renderPicker(picker: Picker) {
     if (reference) return `<details class="reference-item"><summary class="picker-row">${summary}${tag}<i class="chevron" aria-hidden="true"></i></summary><p>${description}</p></details>`
     const check = plain && selected ? '<span class="picker-check" aria-hidden="true">✓</span>' : ''
     return `<button type="button" class="picker-row" data-action="pick" data-id="${escape(row.id)}"${selected ? ' aria-current="true"' : ''}${description ? ` data-tooltip="${description}"` : ''}>${summary}${tag}${check}</button>`
-  }).join('') || `<p class="empty" role="status">${key === 'operator' ? '没有匹配的干员' : '没有匹配的记录'}</p>`
+  }
+  list.innerHTML = rows.map(renderRow).join('') || `<p class="empty" role="status">${key === 'operator' ? '没有匹配的干员' : '没有匹配的记录'}</p>`
   list.scrollTop = 0
   updatePickerScrollHint(picker)
 }
@@ -521,8 +540,11 @@ function closePicker(restoreFocus = false) {
   if (restoreFocus) button.focus({ preventScroll: true })
 }
 
-function renderTargetFilter(picker: Picker) {
-  picker.panel.querySelector('[data-target-filter]')!.innerHTML = selectField('target-group', '模拟难度', picker.group, targetGroups)
+function renderPickerFilter(picker: Picker) {
+  const filter = picker.panel.querySelector('[data-picker-filter]')
+  if (!filter) return
+  filter.innerHTML = picker.key === 'boss' ? selectField('target-group', '模拟难度', picker.group, targetGroups)
+    : selectField('strategy-group', '策略状态', picker.group, strategyGroups)
 }
 
 function togglePicker(button: HTMLButtonElement) {
@@ -550,9 +572,9 @@ function togglePicker(button: HTMLButtonElement) {
     const boss = current().boss
     group = bosses[boss].kind === 'enemy' ? 'enemy'
       : boss === 'trainingDummy' ? 'mode_multi_abyss' : boss.split(':')[0]
-  }
+  } else if (key === 'strategy') group = 'all'
   activePicker = { key, root, button, panel, search, group, list, scrollNext }
-  if (key === 'boss') renderTargetFilter(activePicker)
+  renderPickerFilter(activePicker)
   button.setAttribute('aria-expanded', 'true')
   panel.inert = false
   panel.hidden = search.hidden = false
@@ -604,7 +626,7 @@ function popupSpace(trigger: HTMLElement) {
 function placeFieldMenu(trigger: HTMLButtonElement) {
   const menu = fieldMenu(trigger)
   const { above, below } = popupSpace(trigger)
-  const heightLimit = trigger.dataset.selectField === 'target-group' ? 204 : 260
+  const heightLimit = isPickerFilter(trigger.dataset.selectField!) ? 204 : 260
   const opensUp = below < Math.min(heightLimit, menu.scrollHeight) && above > below
   menu.toggleAttribute('data-opens-up', opensUp)
   menu.style.maxHeight = `${Math.max(0, Math.min(heightLimit, opensUp ? above : below))}px`
@@ -658,12 +680,12 @@ function chooseFieldOption(trigger: HTMLButtonElement, option: HTMLElement) {
   if (option.getAttribute('aria-selected') === 'true') return
   const key = trigger.dataset.selectField!
   const value = option.dataset.fieldOption!
-  if (key === 'target-group') {
-    if (!activePicker || activePicker.key !== 'boss') return
+  if (isPickerFilter(key)) {
+    if (!activePicker?.panel.contains(trigger)) return
     activePicker.group = value
-    renderTargetFilter(activePicker)
+    renderPickerFilter(activePicker)
     renderPicker(activePicker)
-    activePicker.panel.querySelector<HTMLElement>('[data-select-field="target-group"]')?.focus({ preventScroll: true })
+    activePicker.panel.querySelector<HTMLElement>(`[data-select-field="${key}"]`)?.focus({ preventScroll: true })
     return
   }
   const scenario = current()
@@ -806,6 +828,13 @@ app.addEventListener('click', event => {
       break
     case 'scenario-a': state.editing = 'a'; break
     case 'scenario-b': state.editing = 'b'; break
+    case 'advanced-toggle': {
+      const key = button.dataset.toggle as BooleanKey
+      scenario[key] = !scenario[key]
+      button.setAttribute('aria-pressed', String(scenario[key]))
+      renderResult()
+      return
+    }
     case 'bond-toggle': {
       const id = button.dataset.id!
       const selected = !scenario.bondSettings[id]
@@ -898,11 +927,6 @@ app.addEventListener('change', event => {
   }
   const scenario = current()
   if (input instanceof HTMLInputElement && updateBondInput(input, true)) return
-  if (input instanceof HTMLInputElement && input.dataset.toggle) {
-    const key = input.dataset.toggle as BooleanKey
-    scenario[key] = input.checked
-    renderResult()
-  }
   if (input instanceof HTMLInputElement && input.dataset.number) {
     const key = input.dataset.number as NumericKey
     if (key !== 'hp') scenario[key] = Math.round(scenario[key])
@@ -926,13 +950,14 @@ app.addEventListener('keydown', event => {
   }
   if (!picker) return
   const { search, list } = picker
+  if (event.key !== 'Enter' && event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+  const rows = Array.from(list.querySelectorAll<HTMLElement>('.picker-row'))
   if (target === search && event.key === 'Enter') {
     event.preventDefault()
-    list.querySelector<HTMLElement>('button, .reference-item > summary')?.click()
+    rows[0]?.click()
     return
   }
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-  const rows = Array.from(list.querySelectorAll<HTMLElement>('button, .reference-item > summary'))
   const index = rows.indexOf(target)
   if (target !== search && index < 0) return
   event.preventDefault()
