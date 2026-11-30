@@ -18,8 +18,8 @@ export const sourceLinks = [
 
 export const defaultBoss = 'mode_multi_abyss:boss_1'
 export const bossFps = 20
-// S2_Overload 攻击预制体与 projectile_chr_wisdel_s2_logic 弹体预制体的固定延迟（秒）。
-const wisdelTiming = { shotGap: 0.1, projectileDelay: 0.1, aftershockDelay: 0.15 }
+// 维什戴尔攻击与弹体预制体的固定延迟（秒）。
+const wisdelTiming = { shotGap: 0.1, s2ProjectileDelay: 0.1, aftershockDelay: 0.15, s1ExtraAftershocks: [0.5, 0.65] }
 const initialGear = ['chess_item_6_03_e_a', 'chess_item_3_07_e_a', 'chess_item_3_09_e_a']
 const gearAlias: Record<string, string> = {
   morph: 'chess_item_6_03_e_a', arcane: 'chess_item_3_07_e_b',
@@ -57,7 +57,8 @@ export function example(operator = 'acrbot'): Scenario {
   const scenario: Scenario = {
     operator, tier: operators[operator].defaultTier, elite: true, skill: '', moduleId: '',
     boss: defaultBoss, gear: operator === 'acrbot' ? [...initialGear] : [], strategy: '',
-    bondSettings: { skillfulShip: defaultBond('skillfulShip'), arcaneShip: defaultBond('arcaneShip') }, arcaneMember: false,
+    bondSettings: operator === 'wisdel' ? {} : { skillfulShip: defaultBond('skillfulShip'), arcaneShip: defaultBond('arcaneShip') },
+    arcaneMember: false,
     owned: false, eliteCount: 4, extraSpeed: 0, hp: 100,
     overloadHits: 4, heyakHitGapFrames: 0, trackHp: false,
   }
@@ -174,7 +175,7 @@ function framesAt(interval: number, speed: number) {
 }
 
 type BondEffect = {
-  attack?: number; speed?: number; damage?: number; pierce?: boolean
+  attack?: number; speed?: number; damage?: number; pierce?: boolean; spRatio?: number
   arcaneScale?: number; resistanceLoss?: { step: number; cap: number }
 }
 
@@ -216,7 +217,10 @@ function bondEffect(scenario: Scenario, id: string, { count, stacks }: BondSetti
       if (!hasBond(scenario, id)) return {}
       return { damage: scenario.elite ? data.damage_scale_extra : data.damage_scale_normal }
     case 'suntShip':
-      return scenario.elite ? { attack: data.power_atk } : {}
+      return scenario.elite ? {
+        attack: data.power_atk,
+        spRatio: count >= data.ex_char_cnt ? data.sp_ratio : undefined,
+      } : {}
     case 'lethaniaShip':
       return hasBond(scenario, id)
         ? { attack: data.atk_base + stacks * data.atk_per_stack }
@@ -240,13 +244,14 @@ export function calculate(scenario: Scenario): Result | null {
   const op = profile(scenario)
   const boss = bosses[scenario.boss]
   const gear = worn(scenario)
-  const wisdel = skill.id === 'skchr_wisdel_2'
+  const wisdel = scenario.operator === 'wisdel' ? skill.code : undefined
   const heyak = skill.id === 'skchr_heyak_2'
   const volcano = skill.id === 'skchr_amgoat_3'
   const modulePhase = modules[scenario.moduleId]?.phases[op.moduleLevel]
   const moduleStats = modulePhase?.stats ?? {}
   const wisdelModule = modulePhase?.wisdel
   const wisdelTalent = wisdelModule?.talent ?? op.wisdelTalent
+  const explosionChance = wisdel === 'S3' ? skill.params['attack@prob'] : wisdelTalent?.explosionChance ?? 0
   const precise = bonds.preciShip.values!
   const effects = Object.entries(scenario.bondSettings).map(([id, setting]) => bondEffect(scenario, id, setting))
   const arcaneScale = effects.find(effect => effect.arcaneScale !== undefined)?.arcaneScale ?? 0
@@ -273,6 +278,14 @@ export function calculate(scenario: Scenario): Result | null {
     + gear.reduce((sum, item) => sum + (item.speed ?? 0), 0), 20, 600)
   const interval = op.interval + (skill.params.base_attack_time ?? 0)
   const frames = framesAt(interval, speed)
+  const aftershockFrames = Math.round(wisdelTiming.aftershockDelay * bossFps)
+  const s1SpCost = Math.max(1, Math.ceil((skill.spCost ?? 1) * (effects.find(effect => effect.spRatio)?.spRatio ?? 1)))
+  let s1Sp = skill.initSp ?? 0
+  const lastAttackFrame = wisdel === 'S1' ? 30 * bossFps
+    : wisdel === 'S3' ? frames * skill.params['attack@trigger_time']
+    : Math.floor(skill.duration * bossFps)
+  const lastFrame = lastAttackFrame + (wisdel === 'S3' ? aftershockFrames : 0)
+  const window = lastFrame / bossFps
   let nextSpeed: number | null = null
   for (let candidate = Math.floor(speed) + 1; candidate <= 600; candidate += 1) {
     if (framesAt(interval, candidate) < frames) {
@@ -321,7 +334,6 @@ export function calculate(scenario: Scenario): Result | null {
     return true
   }
 
-  const lastFrame = Math.floor(skill.duration * bossFps)
   const scheduledHits = new Map<number, DamageHit[]>()
   const scheduleHit = (frame: number, hit: DamageHit) => {
     if (frame > lastFrame) return
@@ -332,20 +344,26 @@ export function calculate(scenario: Scenario): Result | null {
 
   const overloadStart = skill.duration * bossFps / 2
   const scheduleWisdelAttack = (frame: number) => {
-    const overload = frame >= overloadStart
+    const overload = wisdel === 'S2' && frame >= overloadStart
+    const charged = wisdel === 'S1' && s1Sp >= s1SpCost
+    if (wisdel === 'S1') s1Sp = charged ? 0 : s1Sp + 1
     const count = overload ? scenario.overloadHits : 1
-    const scale = overload ? skill.params['attack@atk_scale_ol'] : 1
+    const scale = wisdel === 'S3' ? skill.params['attack@atk_scale_3']
+      : overload ? skill.params['attack@atk_scale_ol'] : 1
     const raw = attack * scale * (wisdelTalent?.mainScale ?? 1)
     const aftershockCount = wisdelModule?.extraAftershock ? 2 : 1
+    const aftershockRaw = raw * (charged ? skill.params.append_atk_scale : wisdelModule?.aftershockScale ?? 0.5)
+    const label = charged ? '定点清算 · 主弹' : overload ? '过载主弹' : '主弹'
+    const aftershockLabel = charged ? '定点清算 · 余震' : overload ? '过载余震' : '余震'
     for (let index = 0; index < count; index += 1) {
-      const hitFrame = frame + Math.round((wisdelTiming.projectileDelay + index * wisdelTiming.shotGap) * bossFps)
-      scheduleHit(hitFrame, { label: overload ? '过载主弹' : '主弹', type: '物理', raw, wisdelEvent: 'mark' })
-      const aftershockFrame = hitFrame + Math.round(wisdelTiming.aftershockDelay * bossFps)
+      const hitFrame = frame + (wisdel === 'S2' ? Math.round((wisdelTiming.s2ProjectileDelay + index * wisdelTiming.shotGap) * bossFps) : 0)
+      scheduleHit(hitFrame, { label, type: '物理', raw, wisdelEvent: 'mark' })
+      const aftershockHit: DamageHit = { label: aftershockLabel, type: '物理', raw: aftershockRaw, wisdelEvent: 'aftershock' }
       for (let aftershock = 0; aftershock < aftershockCount; aftershock += 1) {
-        scheduleHit(aftershockFrame, {
-          label: overload ? '过载余震' : '余震', type: '物理',
-          raw: raw * (wisdelModule?.aftershockScale ?? 0.5), wisdelEvent: 'aftershock',
-        })
+        scheduleHit(hitFrame + aftershockFrames, aftershockHit)
+      }
+      if (charged) {
+        for (const delay of wisdelTiming.s1ExtraAftershocks) scheduleHit(hitFrame + Math.round(delay * bossFps), aftershockHit)
       }
     }
   }
@@ -368,7 +386,7 @@ export function calculate(scenario: Scenario): Result | null {
 
   for (let frame = frames; frame <= lastFrame; frame += 1) {
     if (trackHp && remaining <= 0) break
-    const startsAttack = frame % frames === 0
+    const startsAttack = frame <= lastAttackFrame && frame % frames === 0
     if (startsAttack) {
       shots += 1
       scheduleAttack(frame)
@@ -379,18 +397,18 @@ export function calculate(scenario: Scenario): Result | null {
         if (!damageSegment(label, type, raw) || !wisdelTalent) continue
         if (wisdelEvent === 'mark') markProbability = 1
         if (wisdelEvent === 'aftershock' && markProbability > 0) {
-          const explosionProbability = markProbability * wisdelTalent.explosionChance
+          const explosionProbability = markProbability * explosionChance
           markProbability -= explosionProbability
-          damageSegment('残影爆炸（期望）', '物理', attack * wisdelTalent.explosionScale, explosionProbability)
+          damageSegment(wisdel === 'S3' ? '残影爆炸' : '残影爆炸（期望）', '物理', attack * wisdelTalent.explosionScale, explosionProbability)
         }
       }
       scheduledHits.delete(frame)
     }
     if (startsAttack || hits) points.push({ time: frame / bossFps, total })
   }
-  if (points.at(-1)?.time !== skill.duration) points.push({ time: skill.duration, total })
+  if (points.at(-1)?.time !== window) points.push({ time: window, total })
   return {
-    dps: total / skill.duration, total, window: skill.duration, shots, frames, speed, attack, phaseReduction,
+    dps: total / window, total, window, shots, frames, speed, attack, phaseReduction,
     arcaneActive, nextSpeed, rows: Array.from(records.values()), points,
   }
 }

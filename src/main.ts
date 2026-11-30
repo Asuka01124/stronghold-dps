@@ -58,10 +58,10 @@ app.innerHTML = `
       <label id="share-panel" class="field header-detail" hidden><span>配置链接</span><textarea id="share-value" readonly rows="3"></textarea></label>
       <button id="rules-toggle" class="header-action" type="button" data-action="rules" aria-expanded="false" aria-controls="rules-panel">计算说明与来源</button>
       <dl id="rules-panel" class="rules header-detail" hidden>
-        <dt>伤害窗口</dt><dd>本页按 ${bossFps} 逻辑帧/秒估算出手和命中，只计技能结束帧及之前的伤害。火山每轮对单个目标计一发，霍尔海雅二技能每轮九发，默认同帧结算，可在进阶参数设定弹间隔。</dd>
-        <dt>饱和复仇</dt><dd>首轮按一个出手间隔起算。主弹在发射后 0.10 秒命中，过载连发间隔为 0.10 秒，余震在各弹命中后 0.15 秒结算。默认过载四发全中。残影爆炸按期望计入伤害与血量推进，模型只计维什戴尔本体输出。</dd>
-        <dt>目标血量</dt><dd>默认固定目标血量。开启「随伤害推进血量」后逐段扣血，胄会按血量应用减伤。DPS 用完整技能窗口作分母。其他领袖采用面板防抗。</dd>
-        <dt>计算范围</dt><dd>已接入大丑一技能、维什戴尔二技能、霍尔海雅二技能和艾雅法拉三技能。伤害按当前面板、已选模组与单目标命中结算。精准狙击镜按全部触发计算。莱塔尼亚只计本体加攻，乐部提供的攻速可填入额外攻速。</dd>
+        <dt>伤害窗口</dt><dd>本页按 ${bossFps} 逻辑帧/秒估算出手和命中。火山每轮对单个目标计一发，霍尔海雅二技能每轮九发，默认同帧结算，可在进阶参数设定弹间隔。</dd>
+        <dt>维什戴尔</dt><dd>一技能统计 30 秒内的普攻和技力充满后的强化攻击，二技能统计 25 秒内命中的伤害，三技能打完六发并计入末发余震。首轮按一个理论出手间隔起算。一、三技能的主弹按出手即命中，二技能主弹在发射后 0.10 秒命中。结果统计本体伤害，概率触发的残影爆炸按期望结算。</dd>
+        <dt>目标血量</dt><dd>默认固定目标血量。开启「随伤害推进血量」后逐段扣血，胄会按血量应用减伤。DPS 用完整计算窗口作分母。其他领袖采用面板防抗。</dd>
+        <dt>计算范围</dt><dd>已接入大丑一技能、维什戴尔三个技能、霍尔海雅二技能和艾雅法拉三技能。伤害按当前面板、已选模组和盟约结算。精准狙击镜按全部触发计算。莱塔尼亚只计本体加攻，乐部提供的攻速可填入额外攻速。</dd>
         <dt>参考资料 · ${catalog.version.clientVersion}</dt><dd class="source-list">${sourceLinks.map(([label, href]) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('')}</dd>
       </dl>
     </div>
@@ -77,12 +77,25 @@ app.innerHTML = `
         <div id="result-content">
           <div class="summary" id="summary" aria-live="polite"></div>
           <section class="result-section trend" aria-labelledby="trend-title">
-            <div class="subheading"><h3 id="trend-title">累计伤害</h3><div id="legend"></div></div>
+            <div class="subheading"><h3 id="trend-title">累计伤害</h3><div class="chart-legend" id="legend"></div></div>
             <div class="chart">
-              <canvas id="damage-chart" role="img" aria-label="技能窗口内的累计伤害趋势"></canvas>
+              <canvas id="damage-chart" role="img" aria-label="计算窗口内的累计伤害趋势" aria-describedby="chart-keyboard" tabindex="0"></canvas>
               <span class="tooltip chart-tooltip" id="chart-tooltip" aria-hidden="true" hidden></span>
+              <span class="chart-accessible" id="chart-reading" role="status"></span>
             </div>
           </section>
+          <section class="result-section trend" aria-labelledby="dps-trend-title">
+            <div class="subheading">
+              <h3 id="dps-trend-title">DPS 变化</h3>
+              <div class="chart-legend"><span>最近 1 秒</span><div class="chart-legend" id="dps-legend" hidden></div></div>
+            </div>
+            <div class="chart">
+              <canvas id="dps-chart" role="img" aria-label="最近一秒的 DPS 随时间变化" aria-describedby="chart-keyboard" tabindex="0"></canvas>
+              <span class="tooltip chart-tooltip" id="dps-chart-tooltip" aria-hidden="true" hidden></span>
+              <span class="chart-accessible" id="dps-chart-reading" role="status"></span>
+            </div>
+          </section>
+          <span id="chart-keyboard" hidden>用左右方向键查看各时点数值。</span>
           <details class="result-section breakdown">
             <summary>伤害明细<span id="damage-caption"></span><i class="chevron"></i></summary>
             <div id="damage-rows"></div>
@@ -101,7 +114,8 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T
 }
 
-const renderChart = mountChart(element<HTMLCanvasElement>('damage-chart'), element('chart-tooltip'))
+const renderDamageChart = mountChart(element<HTMLCanvasElement>('damage-chart'), element('chart-tooltip'), element('chart-reading'), 'damage')
+const renderDpsChart = mountChart(element<HTMLCanvasElement>('dps-chart'), element('dps-chart-tooltip'), element('dps-chart-reading'), 'dps')
 mountHoverTooltips(app, element('hover-tooltip'))
 const resultContent = element('result-content')
 const allowMotion = matchMedia('(prefers-reduced-motion: no-preference)')
@@ -350,15 +364,18 @@ function updateResult() {
   element('bond-parameters').hidden = Object.keys(scenario.bondSettings).length === 0
   element('mobile-dps').textContent = result ? dps.format(result.dps) : '—'
   const trend = element('trend-title').closest<HTMLElement>('section')!
+  const dpsTrend = element('dps-trend-title').closest<HTMLElement>('section')!
   const breakdown = element('damage-caption').closest('details')!
-  trend.hidden = breakdown.hidden = result === null
+  trend.hidden = dpsTrend.hidden = breakdown.hidden = result === null
   const context = `${escape(op.name)} · ${escape(skill?.name ?? '无可用技能')} <span>→</span> ${escape(boss.label)}`
   if (!result) {
     const reasons = unavailable(scenario).join('、')
     element('summary').innerHTML = `<p class="dps-value">— <small>DPS</small></p><p class="result-context">${context}</p>
       <p class="result-note">${escape(reasons)}的伤害机制待建模。</p>`
     element('legend').textContent = ''
-    renderChart([])
+    element('dps-legend').hidden = true
+    renderDamageChart([])
+    renderDpsChart([])
     element('damage-caption').textContent = '待建模'
     element('damage-rows').innerHTML = '<p class="empty">当前配置暂无伤害明细。</p>'
     element('result-note').textContent = ''
@@ -369,14 +386,19 @@ function updateResult() {
     <p class="dps-value" id="dps-value">${dps.format(result.dps)} <small>DPS</small></p>
     <p class="result-context">${context}</p>
     <div class="metrics">
-      ${metric('技能总伤', integer.format(result.total))}
+      ${metric(skill?.id === 'skchr_wisdel_1' ? '30 秒总伤' : '技能总伤', integer.format(result.total))}
       ${metric('出手次数', integer.format(result.shots), '次')}
       ${metric('出手间隔', `${result.frames} 帧`, `${(result.frames / bossFps).toFixed(2)}s`)}
     </div>
     ${comparing ? comparison(a, b) : ''}
   `
-  element('legend').innerHTML = comparing ? '<span class="legend-item"><i></i>方案 A</span><span class="legend-item alt"><i></i>方案 B</span>' : `<span>${result.window} 秒</span>`
-  renderChart(comparing ? [a, b] : [result])
+  const legend = comparing ? '<span class="legend-item"><i></i>方案 A</span><span class="legend-item alt"><i></i>方案 B</span>' : ''
+  element('legend').innerHTML = legend || `<span>${result.window} 秒</span>`
+  element('dps-legend').innerHTML = legend
+  element('dps-legend').hidden = !comparing
+  const results = comparing ? [a, b] : [result]
+  renderDamageChart(results)
+  renderDpsChart(results)
   element('damage-caption').textContent = `${result.window} 秒 · ${bossFps} 逻辑帧/秒`
   element('damage-rows').innerHTML = result.rows.length ? `<table aria-label="伤害明细">
     <thead><tr><th scope="col">来源</th><th scope="col">类型</th><th scope="col">命中段数</th><th scope="col">伤害合计</th></tr></thead>

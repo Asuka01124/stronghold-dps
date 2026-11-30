@@ -24,7 +24,7 @@ a { color: inherit; }
 .brand svg { width: 18px; }
 .heading { display: flex; align-items: center; min-height: 44px; font: inherit; }
 .page { padding-bottom: 60px; }
-.toolbar, .segments, .state-row, .target-meta, .subheading, .legend-item, #legend { display: flex; align-items: center; }
+.toolbar, .segments, .state-row, .target-meta, .subheading, .legend-item, .chart-legend { display: flex; align-items: center; }
 .toolbar { margin: 12px 0 32px; gap: 20px; }
 .toolbar button, .current-plan, .segments button { min-height: 40px; display: inline-flex; align-items: center; font-size: 14px; }
 .segments { gap: 16px; }
@@ -140,7 +140,7 @@ details[open] > summary .chevron, button[aria-expanded="true"] .chevron { transf
 .state-row { flex-wrap: wrap; gap: 4px 20px; }
 .state-row, .form-group > .field-select--borderless { padding-inline-start: 9px; }
 .state-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; color: var(--muted); }
-.target-meta, .field > span, .result-context, #legend, .result-note, .empty { font-size: 13px; color: var(--muted); }
+.target-meta, .field > span, .result-context, .chart-legend, .result-note, .empty { font-size: 13px; color: var(--muted); }
 .target-meta {
   position: relative; flex-wrap: wrap; gap: 3px 14px; margin: 8px 0;
   padding-inline-start: calc(var(--plain-picker-padding) + var(--plain-picker-icon-size) + var(--plain-picker-gap));
@@ -308,7 +308,8 @@ details[open] > summary .chevron, button[aria-expanded="true"] .chevron { transf
 .metrics > div > span { display: block; font-size: 13px; color: var(--muted); }
 .metrics strong { font-weight: 450; font-size: clamp(17px,1.7vw,24px); }
 .metrics small { font-size: 12px; color: var(--muted); }
-#legend, .legend-item { gap: 6px; }
+.chart-legend, .legend-item { gap: 6px; }
+.chart-legend { flex-wrap: wrap; justify-content: flex-end; }
 .legend-item i { width: 13px; border-top: 2px solid #494949; }
 .legend-item.alt i { border-top: 2px dashed #949494; }
 .chart { position: relative; margin: 10px 0 18px; }
@@ -323,6 +324,7 @@ details[open] > summary .chevron, button[aria-expanded="true"] .chevron { transf
   max-height: calc(100dvh - 16px); overflow: auto; overscroll-behavior: contain;
 }
 .chart-tooltip { position: absolute; top: 0; max-width: 100%; pointer-events: none; }
+.chart-accessible { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .notice { padding: 6px 12px; background: white; color: #333; font-size: 13px; }
 table { width: 100%; font-size: 13px; border-collapse: collapse; }
 th, td { text-align: right; font-weight: 450; padding-block: 7px; }

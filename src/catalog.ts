@@ -58,7 +58,9 @@ export const strategies = Object.fromEntries(
   [...catalog.strategies, ...catalog.commands].map(strategy => [strategy.effectId, strategy]),
 )
 
-export const modeledSkills = new Set(['skchr_acrbot_1', 'skchr_wisdel_2', 'skchr_heyak_2', 'skchr_amgoat_3'])
+export const modeledSkills = new Set([
+  'skchr_acrbot_1', 'skchr_wisdel_1', 'skchr_wisdel_2', 'skchr_wisdel_3', 'skchr_heyak_2', 'skchr_amgoat_3',
+])
 export const modeledBonds = new Map<string, { stacks?: number; count?: number }>([
   ['skillfulShip', { stacks: 270 }],
   ['arcaneShip', { stacks: 200 }],
