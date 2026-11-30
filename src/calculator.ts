@@ -18,6 +18,8 @@ export const sourceLinks = [
 
 export const defaultBoss = 'mode_multi_abyss:boss_1'
 export const bossFps = 20
+// S2_Overload 攻击预制体与 projectile_chr_wisdel_s2_logic 弹体预制体的固定延迟（秒）。
+const wisdelTiming = { shotGap: 0.1, projectileDelay: 0.1, aftershockDelay: 0.15 }
 const initialGear = ['chess_item_6_03_e_a', 'chess_item_3_07_e_a', 'chess_item_3_09_e_a']
 const gearAlias: Record<string, string> = {
   morph: 'chess_item_6_03_e_a', arcane: 'chess_item_3_07_e_b',
@@ -159,7 +161,7 @@ export function readScenario(input: unknown): Scenario | null {
 }
 
 export type DamageRow = { label: string; type: '物理' | '法术'; hits: number; total: number }
-type DamageHit = Pick<DamageRow, 'label' | 'type'> & { raw: number }
+type DamageHit = Pick<DamageRow, 'label' | 'type'> & { raw: number; wisdelEvent?: 'mark' | 'aftershock' }
 export type Point = { time: number; total: number }
 export type Result = {
   dps: number; total: number; window: number; shots: number; frames: number; speed: number
@@ -241,8 +243,10 @@ export function calculate(scenario: Scenario): Result | null {
   const wisdel = skill.id === 'skchr_wisdel_2'
   const heyak = skill.id === 'skchr_heyak_2'
   const volcano = skill.id === 'skchr_amgoat_3'
-  const moduleStats = modules[scenario.moduleId]?.phases[op.moduleLevel]?.stats ?? {}
-  const moduleWisdel = wisdel && scenario.moduleId === 'uniequip_002_wisdel'
+  const modulePhase = modules[scenario.moduleId]?.phases[op.moduleLevel]
+  const moduleStats = modulePhase?.stats ?? {}
+  const wisdelModule = modulePhase?.wisdel
+  const wisdelTalent = wisdelModule?.talent ?? op.wisdelTalent
   const precise = bonds.preciShip.values!
   const effects = Object.entries(scenario.bondSettings).map(([id, setting]) => bondEffect(scenario, id, setting))
   const arcaneScale = effects.find(effect => effect.arcaneScale !== undefined)?.arcaneScale ?? 0
@@ -289,8 +293,9 @@ export function calculate(scenario: Scenario): Result | null {
   const trackHp = scenario.trackHp && boss.hp > 0
   let remaining = initialHp
   let phaseReduction = false
-  const add = (label: string, type: DamageRow['type'], raw: number): boolean => {
-    if (raw <= 0 || (trackHp && remaining <= 0)) return false
+  let markProbability = 0
+  const add = (label: string, type: DamageRow['type'], raw: number, weight = 1): boolean => {
+    if (raw <= 0 || weight <= 0 || (trackHp && remaining <= 0)) return false
     const rawResistance = baseResistance - resistanceLoss
     const resistance = rawResistance > 0 ? Math.max(0, rawResistance - fixedResPenetration) : rawResistance
     const effective = pierce && resistance > 0 ? resistance * (1 - precise.power_magic_resist_penetrate) : resistance
@@ -299,47 +304,65 @@ export function calculate(scenario: Scenario): Result | null {
     const reduced = boss.lowHp && (trackHp ? remaining : initialHp) < boss.hp * 0.2
     phaseReduction ||= reduced
     const damage = basic * damageMultiplier * (reduced ? 0.5 : 1)
-    const applied = trackHp ? Math.min(damage, remaining) : damage
+    const applied = (trackHp ? Math.min(damage, remaining) : damage) * weight
     const row = records.get(label) ?? { label, type, hits: 0, total: 0 }
-    row.hits += 1
+    row.hits += weight
     row.total += applied
     records.set(label, row)
     total += applied
     if (trackHp) remaining -= applied
-    if (arcanePower) resistanceLoss = Math.min(arcanePower.cap, resistanceLoss + arcanePower.step)
+    if (arcanePower) resistanceLoss = Math.min(arcanePower.cap, resistanceLoss + arcanePower.step * weight)
     return true
   }
 
-  const damageSegment = (label: string, type: DamageRow['type'], raw: number) => {
-    if (!add(label, type, raw) || !arcaneActive) return
-    add('奥术附伤', '法术', attack * arcaneScale)
+  const damageSegment = (label: string, type: DamageRow['type'], raw: number, weight = 1): boolean => {
+    if (!add(label, type, raw, weight)) return false
+    if (arcaneActive) add('奥术附伤', '法术', attack * arcaneScale, weight)
+    return true
   }
 
   const lastFrame = Math.floor(skill.duration * bossFps)
   const scheduledHits = new Map<number, DamageHit[]>()
-  const scheduleHit = (frame: number, label: string, type: DamageRow['type'], raw: number) => {
+  const scheduleHit = (frame: number, hit: DamageHit) => {
     if (frame > lastFrame) return
-    const hit: DamageHit = { label, type, raw }
     const hits = scheduledHits.get(frame)
     if (hits) hits.push(hit)
     else scheduledHits.set(frame, [hit])
   }
 
+  const overloadStart = skill.duration * bossFps / 2
+  const scheduleWisdelAttack = (frame: number) => {
+    const overload = frame >= overloadStart
+    const count = overload ? scenario.overloadHits : 1
+    const scale = overload ? skill.params['attack@atk_scale_ol'] : 1
+    const raw = attack * scale * (wisdelTalent?.mainScale ?? 1)
+    const aftershockCount = wisdelModule?.extraAftershock ? 2 : 1
+    for (let index = 0; index < count; index += 1) {
+      const hitFrame = frame + Math.round((wisdelTiming.projectileDelay + index * wisdelTiming.shotGap) * bossFps)
+      scheduleHit(hitFrame, { label: overload ? '过载主弹' : '主弹', type: '物理', raw, wisdelEvent: 'mark' })
+      const aftershockFrame = hitFrame + Math.round(wisdelTiming.aftershockDelay * bossFps)
+      for (let aftershock = 0; aftershock < aftershockCount; aftershock += 1) {
+        scheduleHit(aftershockFrame, {
+          label: overload ? '过载余震' : '余震', type: '物理',
+          raw: raw * (wisdelModule?.aftershockScale ?? 0.5), wisdelEvent: 'aftershock',
+        })
+      }
+    }
+  }
+
   const scheduleAttack = (frame: number) => {
-    const overload = wisdel && frame > skill.duration * bossFps / 2
-    const segmentCount = heyak ? 9 : overload ? scenario.overloadHits : 1
+    if (wisdel) {
+      scheduleWisdelAttack(frame)
+      return
+    }
+    const segmentCount = heyak ? 9 : 1
     const hitGap = heyak ? scenario.heyakHitGapFrames : 0
-    const scale = heyak ? skill.params['attack@atk_scale'] : overload ? skill.params['attack@atk_scale_ol'] : 1
-    const raw = attack * scale * (wisdel ? moduleWisdel && op.moduleLevel > 1 ? 1.2 : 1.15 : 1)
-    const label = heyak ? '群星逶迤 · 弹体' : volcano ? '火山 · 熔岩' : overload ? '过载弹体' : '主攻击'
+    const raw = attack * (heyak ? skill.params['attack@atk_scale'] : 1)
+    const label = heyak ? '群星逶迤 · 弹体' : volcano ? '火山 · 熔岩' : '主攻击'
     const type = heyak || volcano ? '法术' : '物理'
     for (let index = 0; index < segmentCount; index += 1) {
       const hitFrame = frame + index * hitGap
-      scheduleHit(hitFrame, label, type, raw)
-      if (!wisdel) continue
-      for (let aftershock = 0; aftershock < (moduleWisdel ? 2 : 1); aftershock += 1) {
-        scheduleHit(hitFrame, '余震', '物理', raw * 0.5)
-      }
+      scheduleHit(hitFrame, { label, type, raw })
     }
   }
 
@@ -352,7 +375,15 @@ export function calculate(scenario: Scenario): Result | null {
     }
     const hits = scheduledHits.get(frame)
     if (hits) {
-      for (const { label, type, raw } of hits) damageSegment(label, type, raw)
+      for (const { label, type, raw, wisdelEvent } of hits) {
+        if (!damageSegment(label, type, raw) || !wisdelTalent) continue
+        if (wisdelEvent === 'mark') markProbability = 1
+        if (wisdelEvent === 'aftershock' && markProbability > 0) {
+          const explosionProbability = markProbability * wisdelTalent.explosionChance
+          markProbability -= explosionProbability
+          damageSegment('残影爆炸（期望）', '物理', attack * wisdelTalent.explosionScale, explosionProbability)
+        }
+      }
       scheduledHits.delete(frame)
     }
     if (startsAttack || hits) points.push({ time: frame / bossFps, total })

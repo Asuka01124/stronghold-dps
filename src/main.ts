@@ -58,7 +58,8 @@ app.innerHTML = `
       <label id="share-panel" class="field header-detail" hidden><span>配置链接</span><textarea id="share-value" readonly rows="3"></textarea></label>
       <button id="rules-toggle" class="header-action" type="button" data-action="rules" aria-expanded="false" aria-controls="rules-panel">计算说明与来源</button>
       <dl id="rules-panel" class="rules header-detail" hidden>
-        <dt>伤害窗口</dt><dd>本页按 ${bossFps} 逻辑帧/秒估算出手和命中，只计技能结束帧及之前的伤害。火山每轮对单个目标计一发，霍尔海雅二技能每轮九发，默认同帧结算，可在进阶参数设定弹间隔。维什戴尔过载命中数可设定，主弹与余震按同帧估算。</dd>
+        <dt>伤害窗口</dt><dd>本页按 ${bossFps} 逻辑帧/秒估算出手和命中，只计技能结束帧及之前的伤害。火山每轮对单个目标计一发，霍尔海雅二技能每轮九发，默认同帧结算，可在进阶参数设定弹间隔。</dd>
+        <dt>饱和复仇</dt><dd>首轮按一个出手间隔起算。主弹在发射后 0.10 秒命中，过载连发间隔为 0.10 秒，余震在各弹命中后 0.15 秒结算。默认过载四发全中。残影爆炸按期望计入伤害与血量推进，模型只计维什戴尔本体输出。</dd>
         <dt>目标血量</dt><dd>默认固定目标血量。开启「随伤害推进血量」后逐段扣血，胄会按血量应用减伤。DPS 用完整技能窗口作分母。其他领袖采用面板防抗。</dd>
         <dt>计算范围</dt><dd>已接入大丑一技能、维什戴尔二技能、霍尔海雅二技能和艾雅法拉三技能。伤害按当前面板、已选模组与单目标命中结算。精准狙击镜按全部触发计算。莱塔尼亚只计本体加攻，乐部提供的攻速可填入额外攻速。</dd>
         <dt>参考资料 · ${catalog.version.clientVersion}</dt><dd class="source-list">${sourceLinks.map(([label, href]) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('')}</dd>
@@ -379,7 +380,7 @@ function updateResult() {
   element('damage-caption').textContent = `${result.window} 秒 · ${bossFps} 逻辑帧/秒`
   element('damage-rows').innerHTML = result.rows.length ? `<table aria-label="伤害明细">
     <thead><tr><th scope="col">来源</th><th scope="col">类型</th><th scope="col">命中段数</th><th scope="col">伤害合计</th></tr></thead>
-    <tbody>${result.rows.map(row => `<tr><th scope="row">${row.label}</th><td>${row.type}</td><td>${integer.format(row.hits)}</td><td>${number.format(row.total)}</td></tr>`).join('')}</tbody>
+    <tbody>${result.rows.map(row => `<tr><th scope="row">${row.label}</th><td>${row.type}</td><td>${number.format(row.hits)}</td><td>${number.format(row.total)}</td></tr>`).join('')}</tbody>
   </table>` : '<p class="empty">这个窗口没有计入伤害。</p>'
   const next = result.nextSpeed === null ? '当前已达模型最快档' : `下个出手档还差 ${number.format(result.nextSpeed - result.speed)} 攻速`
   element('result-note').textContent = `局内攻速 ${number.format(result.speed)} · ${next}${result.phaseReduction ? ' · 已计入低血量减伤' : ''}`

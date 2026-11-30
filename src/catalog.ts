@@ -4,12 +4,14 @@ export type Skill = {
   id: string; code: string; name: string; level: number; description: string; duration: number
   spCost?: number; initSp?: number; params: Record<string, number>
 }
+type WisdelTalent = { mainScale: number; explosionChance: number; explosionScale: number }
 export type Profile = {
   phase: number; level: number; bondIds: string[]; equipmentSlots: number
   position: string
   attack: number; defense: number; hp: number; resistance: number; interval: number; speed: number
   attackMultiplier: number; trait: string; talents: { name: string; description: string }[]; skillOptions: Skill[]; defaultSkill: string
   moduleLevel: number; defaultModule: string; moduleIds: string[]
+  wisdelTalent?: WisdelTalent
   volcano?: { talentAttack: number; bonds: string[]; stacksPerBonus: number; attackPerBonus: number }
 }
 export type Operator = {
@@ -24,7 +26,10 @@ export type Gear = {
   model?: 'stats' | 'hammer' | 'arcane' | 'scope' | 'morph'; bond?: string
   attack?: number; speed?: number; radius?: number; multiplier?: number
 }
-type Module = { name: string; type: string; phases: Record<number, { stats: Record<string, number>; effects: string[] }> }
+type Module = { name: string; type: string; phases: Record<number, {
+  stats: Record<string, number>; effects: string[]
+  wisdel?: { aftershockScale: number; extraAftershock: boolean; talent?: WisdelTalent }
+}> }
 type Bond = { name: string; count: number; description: string; values?: Record<string, number> }
 type Strategy = { name: string; description: string; effectId: string }
 type Catalog = {

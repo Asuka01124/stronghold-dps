@@ -27,6 +27,15 @@ function clean(value = '') {
 
 const params = list => Object.fromEntries((list ?? []).map(item => [item.key, item.valueStr ?? item.value]))
 const fmt = (number, places) => Number(number.toFixed(places ?? 2)).toString()
+function wisdelTalent(candidate) {
+  const values = params(candidate.blackboard)
+  return {
+    mainScale: values['attack@main_atk_scale'],
+    explosionChance: values['attack@prob'],
+    explosionScale: values['attack@bomb_atk_scale'],
+  }
+}
+
 function skillDescription(level) {
   const values = params(level.blackboard)
   return clean(level.description).replace(/\{([^}:]+)(?::([^}]+))?\}/g, (match, key, format) => {
@@ -62,6 +71,7 @@ function profile(actorId, status, mode) {
     return talent?.description ? [talent] : []
   })
   const talents = activeTalents.map(talent => ({ name: talent.name, description: clean(talent.description) }))
+  const goodGift = actorId === 'char_1035_wisdel' ? activeTalents.find(talent => talent.prefabKey === '1') : undefined
   const volcanoTrait = actorId === 'char_180_amgoat'
     ? traitsInMode.find(trait => /^garrison_09_[ab]$/.test(params(trait.blackboard).garrison_key)) : undefined
   const volcano = volcanoTrait ? params(volcanoTrait.blackboard) : undefined
@@ -84,6 +94,7 @@ function profile(actorId, status, mode) {
     attack: Math.round(atLevel('atk')), defense: Math.round(atLevel('def')), hp: Math.round(atLevel('maxHp')),
     resistance: atLevel('magicResistance'), interval: atLevel('baseAttackTime'), speed: atLevel('attackSpeed'),
     attackMultiplier: garrisonMultiplier ? params(garrisonMultiplier.blackboard).atk ?? 1 : 1,
+    ...(goodGift ? { wisdelTalent: wisdelTalent(goodGift) } : {}),
     ...(volcano ? { volcano: {
       talentAttack: params(activeTalents.find(talent => talent.prefabKey === '1')?.blackboard).atk,
       bonds: volcano.bond_id.split(','), stacksPerBonus: volcano.divide_num, attackPerBonus: volcano.atk,
@@ -198,13 +209,26 @@ const seasonModules = Object.fromEntries(Object.entries(moduleData).filter(([id]
     ? value.phases[0].parts.flatMap(part => part.overrideTraitDataBundle?.candidates ?? [])
       .map(candidate => params(candidate.blackboard).magic_resist_penetrate_fixed).find(Number.isFinite)
     : undefined
-  const phases = Object.fromEntries(value.phases.map(phase => [phase.equipLevel, {
-    stats: { ...params(phase.attributeBlackboard), ...(flatResPenetration === undefined ? {} : { magic_resist_penetrate_fixed: flatResPenetration }) },
-    effects: [...new Set(phase.parts.flatMap(part => [
-      ...(part.overrideTraitDataBundle?.candidates ?? []).map(x => clean(x.overrideDescripton)),
-      ...(part.addOrOverrideTalentDataBundle?.candidates ?? []).map(x => clean(x.upgradeDescription)),
-    ]).filter(Boolean))],
-  }]))
+  const phases = Object.fromEntries(value.phases.map(phase => {
+    const wisdelParts = id === 'uniequip_002_wisdel' ? phase.parts : []
+    const wisdelTrait = wisdelParts.flatMap(part => part.overrideTraitDataBundle?.candidates ?? [])
+      .find(trait => trait.prefabKey === '-1')
+    const goodGift = wisdelParts.flatMap(part => part.addOrOverrideTalentDataBundle?.candidates ?? [])
+      .find(talent => talent.prefabKey === '1' && talent.requiredPotentialRank === 0)
+    const attackParams = params(wisdelTrait?.blackboard)
+    return [phase.equipLevel, {
+      stats: { ...params(phase.attributeBlackboard), ...(flatResPenetration === undefined ? {} : { magic_resist_penetrate_fixed: flatResPenetration }) },
+      effects: [...new Set(phase.parts.flatMap(part => [
+        ...(part.overrideTraitDataBundle?.candidates ?? []).map(trait => clean(trait.overrideDescripton)),
+        ...(part.addOrOverrideTalentDataBundle?.candidates ?? []).map(talent => clean(talent.upgradeDescription)),
+      ]).filter(Boolean))],
+      ...(wisdelTrait ? { wisdel: {
+        aftershockScale: attackParams['attack@append_atk_scale'],
+        extraAftershock: Boolean(attackParams['attack@enable_third_attack']),
+        ...(goodGift ? { talent: wisdelTalent(goodGift) } : {}),
+      } } : {}),
+    }]
+  }))
   return [id, { name: modules[id].uniEquipName, type: modules[id].typeName2, phases }]
 }))
 const seasonBonds = Object.fromEntries(Object.entries(bonds).map(([id, row]) => [id, {
