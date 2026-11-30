@@ -114,9 +114,6 @@ summary span, .picker-trigger span { color: var(--muted); font-size: var(--font-
 .picker-row:hover, .picker-row[aria-current="true"], .reference-item[open] > summary { background: #f5f5f5; }
 .picker-row:focus-visible { outline-offset: -2px; }
 .picker-list .empty { padding: 10px 8px; }
-.picker-filter { display: flex; align-items: center; gap: 8px; min-height: 38px; padding-inline: 8px; color: var(--muted); font-size: var(--font-small); }
-.picker-filter span { flex-shrink: 0; }
-.picker-filter select { min-width: 0; max-width: 100%; padding-block: 6px; }
 .inline-picker--plain .picker-heading { min-height: max(44px, var(--control-height)); gap: 10px; }
 .inline-picker--plain .picker-trigger {
   gap: var(--plain-picker-gap); min-height: calc(var(--control-height) - 10px); padding-inline: var(--plain-picker-padding);
@@ -395,16 +392,49 @@ thead th, tbody td:nth-child(2) { color: var(--muted); }
 }
 .header-actions .picker-panel { display: flex; flex-direction: column; }
 #picker-examples { inset-inline: 0 auto; width: min(272px,100%); }
+#picker-reference, #picker-reference .picker-list { scrollbar-width: none; }
 .header-detail textarea {
   width: 100%; min-width: 0; padding: 8px 10px;
   border: 1px solid #ededed; border-radius: 8px; background: #f7f7f7; font-size: var(--font-control);
 }
 .header-actions [data-picker-search] { width: 100%; flex: none; margin-bottom: 8px; }
-.header-actions .picker-filter { flex: none; min-height: 36px; padding-inline: 4px; }
+#picker-reference .picker-list-heading { flex: none; margin-block-end: 4px; }
 .header-actions .picker-list { min-height: 0; }
 .header-actions .picker-row { border-radius: 7px; }
 .header-actions .picker-row-label strong { font-size: var(--font-control); }
 .header-detail textarea { margin-top: 6px; resize: vertical; }
+.share-panel { display: grid; gap: 14px; border-color: #f1f1f1; border-radius: 14px; box-shadow: 0 7px 22px rgb(0 0 0 / 5%); }
+.share-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.share-copy-actions { justify-content: flex-end; gap: 2px; }
+#share-copy-title { margin-inline-end: auto; color: #444; font-size: var(--font-control); font-weight: 500; }
+.share-icon-button {
+  display: grid; place-items: center; inline-size: 28px; min-block-size: 28px;
+  border-radius: 6px; color: var(--muted);
+}
+.share-icon-button:hover, .share-import-submit:hover:not(:disabled) { background: #f4f4f4; color: #222; }
+.share-icon-button svg, .share-import svg { width: 15px; height: 15px; flex: none; }
+.share-import {
+  display: flex; align-items: center; gap: 6px; min-block-size: 44px; padding-inline: 8px;
+  border: 0; border-radius: 9px; background: #f5f5f5; color: var(--muted);
+}
+.share-import:focus-within { background: #ececec; }
+.share-import label { display: flex; flex: 1; align-items: center; gap: 8px; min-inline-size: 0; }
+.share-import input { width: 100%; min-inline-size: 0; min-block-size: 42px; padding: 0; color: #222; outline: none; }
+.share-import-submit {
+  display: inline-flex; flex: none; align-items: center; gap: 6px;
+  min-block-size: 36px; padding-inline: 8px; border-radius: 6px; color: #444;
+}
+.share-import-submit:disabled { color: var(--muted); cursor: default; }
+.share-button {
+  min-height: 36px; padding-inline: 10px; border-radius: 7px;
+  background: #f4f4f4; font-size: var(--font-control);
+}
+.share-button:hover { background: #ececec; }
+.share-panel textarea { overflow-wrap: anywhere; }
+.share-error { color: #a12929; font-size: var(--font-small); }
+.share-error:empty { display: none; }
+.share-preview { display: grid; gap: 8px; }
+#import-summary { overflow-wrap: anywhere; }
 .rules dd { color: var(--muted); font-size: var(--font-base); }
 .rules dt:first-child { margin-top: 4px; }
 .rules dt { margin-top: 18px; }
@@ -432,6 +462,8 @@ thead th, tbody td:nth-child(2) { color: var(--muted); }
   .site-header { grid-template-columns: minmax(0,1fr); }
   .header-actions { grid-template-columns: repeat(4,minmax(0,max-content)); }
   .header-action { min-height: 44px; padding-inline: 10px; font-size: 15px; }
+  .share-button, .share-icon-button, .share-import-submit { min-height: 44px; }
+  .share-icon-button { inline-size: 40px; }
   .inline-picker--plain .picker-trigger, .inline-picker--plain .picker-search [data-picker-search] { min-height: 44px; }
   .gear-grid .picker-trigger { min-height: 44px; }
   .inline-picker--plain .picker-list { --picker-row-height: 44px; }

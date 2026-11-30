@@ -31,11 +31,6 @@ const talulahWaveIntervals = [80 / 30, 60 / 30] as const
 const burn = { threshold: 1000, bossThreshold: 2000, damage: 7000, duration: 10, resistanceLoss: 20, trailRefresh: 5 }
 const initialGear = ['chess_item_6_03_e_a', 'chess_item_3_07_e_a', 'chess_item_3_09_e_a']
 const emptyBondExamples = new Set(['wisdel', 'chess_char_6_16_a', 'chess_char_5_03_a', 'chess_char_6_13_a', 'chess_char_6_14_a'])
-const gearAlias: Record<string, string> = {
-  morph: 'chess_item_6_03_e_a', arcane: 'chess_item_3_07_e_b',
-  hammer: 'chess_item_3_09_e_a', hammerElite: 'chess_item_3_09_e_b',
-  scope: 'chess_item_3_02_e_a', scopeElite: 'chess_item_3_02_e_b',
-}
 
 export function profile(scenario: Scenario) {
   return operators[scenario.operator].tiers[scenario.tier][Number(scenario.elite)]
@@ -126,23 +121,16 @@ export function readScenario(input: unknown): Scenario | null {
   if (typeof raw.operator !== 'string' || !Object.hasOwn(operators, raw.operator)) return null
   const result = example(raw.operator)
   if (typeof raw.tier === 'number' && Object.hasOwn(operators[result.operator].tiers, raw.tier)) result.tier = raw.tier
-  const legacyBoss: Record<string, string> = { armor: defaultBoss, armorCore: 'mode_multi_abyss:boss_8', quntus: 'mode_multi_abyss:boss_4', dummy: 'trainingDummy' }
-  if (typeof raw.boss === 'string') {
-    const id = legacyBoss[raw.boss] ?? raw.boss
-    if (Object.hasOwn(bosses, id)) result.boss = id
-  }
+  if (typeof raw.boss === 'string' && Object.hasOwn(bosses, raw.boss)) result.boss = raw.boss
   if (Array.isArray(raw.gear)) {
     result.gear = raw.gear.slice(0, 6).map((id: unknown) => {
       if (typeof id !== 'string') return 'none'
-      const current = raw.tier === undefined ? gearAlias[id] ?? id : id
-      return Object.hasOwn(equipment, current) && ['EQUIP', 'none'].includes(equipment[current].kind) ? current : 'none'
+      return Object.hasOwn(equipment, id) && ['EQUIP', 'none'].includes(equipment[id].kind) ? id : 'none'
     })
   }
   if (typeof raw.skill === 'string') result.skill = raw.skill
   if (typeof raw.moduleId === 'string') result.moduleId = raw.moduleId
-  else if (raw.module === false) result.moduleId = ''
   if (typeof raw.strategy === 'string' && Object.hasOwn(strategies, raw.strategy)) result.strategy = raw.strategy
-  else if (raw.command === true) result.strategy = modeledStrategy
   for (const key of ['elite', 'arcaneMember', 'owned', 'trackHp', 'talulahTrail', 'surtrBlocked', 'degenbrecherBlocked'] as const) {
     if (typeof raw[key] === 'boolean') result[key] = raw[key]
   }
@@ -152,14 +140,6 @@ export function readScenario(input: unknown): Scenario | null {
       if (modeledBonds.has(id) && setting && typeof setting === 'object') {
         result.bondSettings[id] = readBond(id, setting.count, setting.stacks)
       }
-    }
-  } else {
-    if (raw.agileOn === false) delete result.bondSettings.skillfulShip
-    else result.bondSettings.skillfulShip = readBond('skillfulShip', undefined, raw.agile)
-    if (raw.arcaneOn === false) delete result.bondSettings.arcaneShip
-    else result.bondSettings.arcaneShip = readBond('arcaneShip', raw.arcaneCount, raw.arcane)
-    if (typeof raw.preciseCount === 'number' && raw.preciseCount > 0) {
-      result.bondSettings.preciShip = readBond('preciShip', raw.preciseCount, raw.precise)
     }
   }
   for (const key of Object.keys(numberFields) as (keyof typeof numberFields)[]) {

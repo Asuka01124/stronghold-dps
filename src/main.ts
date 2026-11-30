@@ -1,34 +1,25 @@
 import './style.css'
 import {
   bondNumberFields, bossFps, calculate, clamp, defaultBond, example, numberFields,
-  profile, readScenario, selectedSkill, selectOperator, slotCount, sourceLinks, unavailable, updateProfile,
+  profile, selectedSkill, selectOperator, slotCount, sourceLinks, unavailable, updateProfile,
   type BondSetting, type Result, type Scenario,
 } from './calculator'
 import { bonds, bosses, catalog, equipment, modeledBonds, modeledSkills, modeledStrategy, modules, operators, strategies } from './catalog'
 import { mountChart } from './chart'
 import { mountHoverTooltips } from './tooltip'
+import { readScenarioCode, writeScenarioCode } from './scenario-share'
 
 type NumericKey = keyof typeof numberFields
 type BooleanKey = 'arcaneMember' | 'owned' | 'trackHp' | 'talulahTrail' | 'surtrBlocked' | 'degenbrecherBlocked'
 type State = { a: Scenario; b: Scenario | null; editing: 'a' | 'b' }
 
-const initialState = (): State => ({ a: example(), b: null, editing: 'a' })
-
-function restoreState(): State {
-  try {
-    const encoded = new URLSearchParams(location.hash.slice(1)).get('s')
-    if (!encoded) return initialState()
-    const parsed = JSON.parse(atob(encoded))
-    if (parsed.v !== 1) return initialState()
-    const a = readScenario(parsed.a)
-    const b = readScenario(parsed.b)
-    return a ? { a, b, editing: b && parsed.editing === 'b' ? 'b' : 'a' } : initialState()
-  } catch {
-    return initialState()
-  }
+function restoreState(): State | null {
+  const code = new URLSearchParams(location.hash.slice(1)).get('s')
+  const scenario = code ? readScenarioCode(code) : null
+  return scenario ? { a: scenario, b: null, editing: 'a' } : null
 }
 
-let state = restoreState()
+let state: State = restoreState() ?? { a: example(), b: null, editing: 'a' }
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 const current = () => state.editing === 'b' && state.b ? state.b : state.a
 const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
@@ -41,6 +32,10 @@ const paths = {
   folder: '<path d="M3 6h6l2 2h10v12H3z"/><path d="M3 10h18"/>',
   search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>',
+  link: '<path d="M10 13a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7l-1.7 1.7m.4 4.6a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7l1.7-1.7"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  clipboard: '<rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h3v15H5V5h3m1 7h6m-6 4h6"/>',
+  arrowRight: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
 }
 function icon(name: keyof typeof paths) {
   return `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`
@@ -53,8 +48,33 @@ app.innerHTML = `
     <div class="header-actions" role="group" aria-label="页眉操作">
       ${inlinePicker('examples', '示例', '载入示例', 'header-action')}
       ${inlinePicker('reference', '赛季资料', '赛季资料', 'header-action')}
-      <button id="share-toggle" class="header-action" type="button" data-action="share" aria-expanded="false" aria-controls="share-panel">复制配置链接</button>
-      <label id="share-panel" class="field header-detail" hidden><span>配置链接</span><textarea id="share-value" readonly rows="3"></textarea></label>
+      <button id="share-toggle" class="header-action" type="button" data-action="share" aria-expanded="false" aria-controls="share-panel">分享与导入</button>
+      <div id="share-panel" class="share-panel header-detail" role="region" aria-labelledby="share-toggle" hidden inert>
+        <div class="share-row share-copy-actions" role="group" aria-labelledby="share-copy-title">
+          <span id="share-copy-title">方案分享</span>
+          <button class="share-icon-button" type="button" data-action="copy-scenario-link" aria-label="复制链接" data-tooltip="复制链接">${icon('link')}</button>
+          <button class="share-icon-button" type="button" data-action="copy-scenario-code" aria-label="复制方案码" data-tooltip="复制方案码">${icon('copy')}</button>
+        </div>
+        <label id="share-fallback" class="field" hidden>
+          <span id="share-fallback-label"></span><textarea id="share-value" readonly rows="3"></textarea>
+        </label>
+        <form class="share-import" id="import-form">
+          <label>
+            ${icon('clipboard')}
+            <input id="import-code" type="text" placeholder="粘贴方案码" aria-label="导入方案码" aria-describedby="import-error"
+              autocomplete="off" spellcheck="false" autocapitalize="off">
+          </label>
+          <button class="share-import-submit" id="import-submit" type="submit" disabled>导入${icon('arrowRight')}</button>
+        </form>
+        <p class="share-error" id="import-error" role="status"></p>
+        <div class="share-preview" id="import-preview" hidden>
+          <p id="import-summary" aria-live="polite"></p>
+          <div class="share-row">
+            <button class="share-button" type="button" data-action="import-current">载入当前方案</button>
+            <button class="share-button" id="import-compare" type="button" data-action="import-compare">作为对比方案</button>
+          </div>
+        </div>
+      </div>
       <button id="rules-toggle" class="header-action" type="button" data-action="rules" aria-expanded="false" aria-controls="rules-panel">计算说明与来源</button>
       <dl id="rules-panel" class="rules header-detail" hidden>
         <dt>伤害窗口</dt><dd>本页按 ${bossFps} 逻辑帧/秒估算出手和命中。火山每轮对单个目标计一发，霍尔海雅二技能每轮九发，默认同帧结算，可在进阶参数设定弹间隔。</dd>
@@ -125,7 +145,6 @@ const resultContent = element('result-content')
 const allowMotion = matchMedia('(prefers-reduced-motion: no-preference)')
 let resultAnimation: Animation | undefined
 allowMotion.addEventListener('change', () => resultAnimation?.cancel())
-type Choice = [string, string]
 type FieldChoice = { id: string; name: string; code?: string; detail?: string }
 
 function escape(value: string) {
@@ -140,11 +159,13 @@ function fieldChoiceText({ name, code, detail }: FieldChoice) {
   </span>`
 }
 
-function isPickerFilter(key: string) {
-  return key === 'target-group' || key === 'strategy-group'
+type PickerFilter = 'target-group' | 'strategy-group' | 'reference-group'
+
+function isPickerFilter(key: string): key is PickerFilter {
+  return key === 'target-group' || key === 'strategy-group' || key === 'reference-group'
 }
 
-function selectField(key: 'tier' | 'skill' | 'module' | 'target-group' | 'strategy-group', label: string, value: string, choices: FieldChoice[]) {
+function selectField(key: 'tier' | 'skill' | 'module' | PickerFilter, label: string, value: string, choices: FieldChoice[]) {
   const chosen = choices.find(item => item.id === value) ?? choices[0] ?? { id: '', name: '未选择' }
   const menuId = `field-options-${key}`
   const filter = isPickerFilter(key)
@@ -174,7 +195,7 @@ function inlinePicker(key: string, label: string, content: string, className = '
   const headerAction = className === 'header-action'
   const plain = isPlainPicker(key)
   const gear = key.startsWith('gear-')
-  const filter = key === 'boss' || key === 'strategy'
+  const filter = key === 'boss' || key === 'strategy' || key === 'reference'
   const searchInPanel = headerAction || gear
   const placeholder = key === 'operator' ? '搜索名称或简称' : gear ? '搜索装备' : '搜索'
   const searchInput = `<input type="search" data-picker-search aria-label="搜索${label}" placeholder="${placeholder}" aria-controls="picker-${key}" autocomplete="off" hidden />`
@@ -187,8 +208,7 @@ function inlinePicker(key: string, label: string, content: string, className = '
     </div>
     <div id="picker-${key}" class="picker-panel${gear ? ' gear-popover' : ''}" data-picker-panel hidden>
       ${searchInPanel ? search : ''}
-      ${key === 'reference' ? '<label class="picker-filter"><span>资料分类</span><select data-picker-group></select></label>' : ''}
-      ${filter ? `<div class="picker-list-heading"><span>${label}列表</span><div data-picker-filter></div></div>` : ''}
+      ${filter ? `<div class="picker-list-heading"><span>${key === 'reference' ? '资料列表' : label + '列表'}</span><div data-picker-filter></div></div>` : ''}
       ${plain && !gear ? `<div class="picker-list-frame">${list}
         <button class="picker-scroll-next" type="button" data-action="picker-scroll-next" aria-label="查看更多${label}" hidden><i class="chevron" aria-hidden="true"></i></button>
       </div>` : list}
@@ -435,7 +455,10 @@ function refresh(animateResult = false) {
 const byName = new Intl.Collator('zh-CN')
 const operatorIds = Object.keys(operators).sort((a, b) => byName.compare(operators[a].name, operators[b].name))
 const enemyIds = Object.keys(bosses).filter(id => bosses[id].kind === 'enemy')
-const referenceGroups: Choice[] = [['bonds', '盟约'], ['equipment', '装备与法术'], ['strategy', '策略'], ['commands', '策略指令']]
+const referenceGroups: FieldChoice[] = [
+  { id: 'bonds', name: '盟约' }, { id: 'equipment', name: '装备与法术' },
+  { id: 'strategy', name: '策略' }, { id: 'commands', name: '策略指令' },
+]
 const targetGroups: FieldChoice[] = [
   ...Object.entries(catalog.targetGroups).map(([id, group]) => ({ id, name: group.name })),
   { id: 'enemy', name: '普通与精英敌人' },
@@ -544,6 +567,7 @@ function renderPickerFilter(picker: Picker) {
   const filter = picker.panel.querySelector('[data-picker-filter]')
   if (!filter) return
   filter.innerHTML = picker.key === 'boss' ? selectField('target-group', '模拟难度', picker.group, targetGroups)
+    : picker.key === 'reference' ? selectField('reference-group', '资料分类', picker.group, referenceGroups)
     : selectField('strategy-group', '策略状态', picker.group, strategyGroups)
 }
 
@@ -564,11 +588,8 @@ function togglePicker(button: HTMLButtonElement) {
   const list = root.querySelector<HTMLElement>('[data-picker-list]')!
   const scrollNext = root.querySelector<HTMLButtonElement>('.picker-scroll-next')
   let group = ''
-  if (key === 'reference') {
-    const select = root.querySelector<HTMLSelectElement>('[data-picker-group]')!
-    select.replaceChildren(...referenceGroups.map(([id, name]) => new Option(name, id)))
-    group = select.value
-  } else if (key === 'boss') {
+  if (key === 'reference') group = referenceGroups[0].id
+  else if (key === 'boss') {
     const boss = current().boss
     group = bosses[boss].kind === 'enemy' ? 'enemy'
       : boss === 'trainingDummy' ? 'mode_multi_abyss' : boss.split(':')[0]
@@ -759,22 +780,76 @@ app.addEventListener('pointermove', event => {
   if (field && fieldMenu(field).contains(option)) highlightFieldOption(field, option)
 })
 
-async function share() {
-  const url = new URL(location.href)
-  url.hash = new URLSearchParams({ s: btoa(JSON.stringify({ v: 1, ...state })) }).toString()
+const importCode = element<HTMLInputElement>('import-code')
+const importSubmit = element<HTMLButtonElement>('import-submit')
+
+function resetImportPreview() {
+  importSubmit.disabled = !importCode.value.trim()
+  importCode.removeAttribute('aria-invalid')
+  element('import-error').textContent = ''
+  element('import-preview').hidden = true
+}
+
+function renderImportPreview() {
+  const imported = readScenarioCode(importCode.value)
+  const invalid = !imported && importCode.value.trim() !== ''
+  element('import-error').textContent = invalid ? '无法读取方案码，请确认已完整复制。' : ''
+  importCode.setAttribute('aria-invalid', String(invalid))
+  element('import-preview').hidden = !imported
+  if (!imported) return
+
+  const operator = operators[imported.operator]
+  const skill = selectedSkill(imported)?.name ?? '无可用技能'
+  const boss = bosses[imported.boss]
+  element('import-summary').textContent = [operator.name, skill, boss.label, boss.mode].filter(Boolean).join(' · ')
+  const comparison = element('import-compare')
+  comparison.hidden = state.editing === 'b'
+  comparison.textContent = state.b ? '替换方案 B 对比' : '作为对比方案'
+}
+
+importCode.addEventListener('input', resetImportPreview)
+element('import-form').addEventListener('submit', event => {
+  event.preventDefault()
+  if (!importSubmit.disabled) renderImportPreview()
+})
+
+async function copyScenario(asCode: boolean) {
+  const code = writeScenarioCode(current())
+  const label = asCode ? '方案码' : '配置链接'
+  let value = code
+  if (!asCode) {
+    const url = new URL(location.href)
+    url.hash = new URLSearchParams({ s: code }).toString()
+    value = url.href
+  }
+
+  const fallback = element('share-fallback')
   try {
-    await navigator.clipboard.writeText(url.href)
-    setHeaderPanel('share', false)
-    showNotice('配置链接已复制')
+    await navigator.clipboard.writeText(value)
+    fallback.hidden = true
+    showNotice(`${label}已复制`)
   } catch {
-    if (activePicker?.root.closest('.header-actions')) closePicker()
-    setHeaderPanel('rules', false)
+    if (element('share-panel').hidden) return
     const field = element<HTMLTextAreaElement>('share-value')
-    field.value = url.href
-    setHeaderPanel('share', true)
+    element('share-fallback-label').textContent = `手动复制${label}`
+    field.value = value
+    fallback.hidden = false
     field.focus({ preventScroll: true })
     field.select()
   }
+}
+
+function importScenario(asComparison: boolean) {
+  const imported = readScenarioCode(importCode.value)
+  if (!imported) return
+  const slot = asComparison ? 'b' : state.editing
+  state[slot] = imported
+  state.editing = slot
+  importCode.value = ''
+  resetImportPreview()
+  setHeaderPanel('share', false, true)
+  refresh(true)
+  showNotice(`已载入方案 ${slot.toUpperCase()}`)
 }
 
 app.addEventListener('click', event => {
@@ -793,7 +868,22 @@ app.addEventListener('click', event => {
     return
   }
   if (action === 'share') {
-    void share()
+    const open = element('share-panel').hidden
+    if (open) {
+      if (activePicker) closePicker()
+      setHeaderPanel('rules', false)
+      element('share-fallback').hidden = true
+      resetImportPreview()
+    }
+    setHeaderPanel('share', open)
+    return
+  }
+  if (action === 'copy-scenario-link' || action === 'copy-scenario-code') {
+    void copyScenario(action === 'copy-scenario-code')
+    return
+  }
+  if (action === 'import-current' || action === 'import-compare') {
+    importScenario(action === 'import-compare')
     return
   }
   if (action === 'rules') {
@@ -920,11 +1010,6 @@ app.addEventListener('input', event => {
 
 app.addEventListener('change', event => {
   const input = event.target
-  if (activePicker?.key === 'reference' && input instanceof HTMLSelectElement && input.matches('[data-picker-group]')) {
-    activePicker.group = input.value
-    renderPicker(activePicker)
-    return
-  }
   const scenario = current()
   if (input instanceof HTMLInputElement && updateBondInput(input, true)) return
   if (input instanceof HTMLInputElement && input.dataset.number) {
@@ -967,10 +1052,10 @@ app.addEventListener('keydown', event => {
 })
 
 window.addEventListener('hashchange', () => {
-  if (new URLSearchParams(location.hash.slice(1)).has('s')) {
-    state = restoreState()
-    refresh()
-  }
+  const shared = restoreState()
+  if (!shared) return
+  state = shared
+  refresh()
 })
 
 refresh()
