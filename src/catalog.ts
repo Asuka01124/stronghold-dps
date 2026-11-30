@@ -65,7 +65,7 @@ export const strategies = Object.fromEntries(
 
 export const modeledSkills = new Set([
   'skchr_acrbot_1', 'skchr_wisdel_1', 'skchr_wisdel_2', 'skchr_wisdel_3', 'skchr_heyak_2', 'skchr_amgoat_3', 'skchr_oxi_3',
-  'skchr_irene_3', 'skchr_surtr_3', 'skchr_blkkgt_3',
+  'skchr_irene_2', 'skchr_irene_3', 'skchr_surtr_2', 'skchr_surtr_3', 'skchr_blkkgt_2', 'skchr_blkkgt_3',
 ])
 export const modeledBonds = new Map<string, { stacks?: number; count?: number }>([
   ['skillfulShip', { stacks: 270 }],

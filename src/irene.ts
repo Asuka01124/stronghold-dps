@@ -8,6 +8,13 @@ export function ireneTimeline({ skill, profile, target, moduleId, fps }: {
   const yModule = moduleId === 'uniequip_002_irene'
   const defenseIgnore = xModule && profile.moduleLevel >= 3 ? 0.55 : 0.5
   const effects = { defenseIgnore, fixedDefenseIgnore: yModule ? 70 : 0, damageMultiplier: xModule ? 1.1 : 1 }
+  if (skill.code === 'S2') {
+    const frame = Math.round(8 / 30 * fps)
+    const hits: TimelineHit[] = target.airborne ? [] : [{
+      frame, label: '裂潮斩击', type: '物理', scale: skill.params.atk_scale, defenseIgnoreChance: 0.5, ...effects,
+    }]
+    return { lastFrame: fps, attackFrames: hits.map(hit => hit.frame), hits, fixedTiming: true }
+  }
   // 开场动画第 4 个原始帧斩击。轰击从 8 帧的开场动画后按固定间隔估算。
   const opener = 4 / 30
   const firstBomb = 8 / 30

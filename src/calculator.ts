@@ -13,7 +13,7 @@ export type Scenario = {
   owned: boolean; eliteCount: number; extraSpeed: number; hp: number
   overloadHits: number; heyakHitGapFrames: number; trackHp: boolean
   talulahWaveHits: number; talulahFlightFrames: number; talulahTrail: boolean
-  surtrBlocked: boolean
+  surtrBlocked: boolean; degenbrecherBlocked: boolean
 }
 
 export const sourceLinks = [
@@ -71,7 +71,7 @@ export function example(operator = 'acrbot'): Scenario {
     arcaneMember: false,
     owned: false, eliteCount: 4, extraSpeed: 0, hp: 100,
     overloadHits: 4, heyakHitGapFrames: 0, trackHp: false,
-    talulahWaveHits: 1, talulahFlightFrames: 0, talulahTrail: false, surtrBlocked: false,
+    talulahWaveHits: 1, talulahFlightFrames: 0, talulahTrail: false, surtrBlocked: false, degenbrecherBlocked: false,
   }
   updateProfile(scenario, true)
   return scenario
@@ -143,7 +143,7 @@ export function readScenario(input: unknown): Scenario | null {
   else if (raw.module === false) result.moduleId = ''
   if (typeof raw.strategy === 'string' && Object.hasOwn(strategies, raw.strategy)) result.strategy = raw.strategy
   else if (raw.command === true) result.strategy = modeledStrategy
-  for (const key of ['elite', 'arcaneMember', 'owned', 'trackHp', 'talulahTrail', 'surtrBlocked'] as const) {
+  for (const key of ['elite', 'arcaneMember', 'owned', 'trackHp', 'talulahTrail', 'surtrBlocked', 'degenbrecherBlocked'] as const) {
     if (typeof raw[key] === 'boolean') result[key] = raw[key]
   }
   if (raw.bondSettings && typeof raw.bondSettings === 'object' && !Array.isArray(raw.bondSettings)) {
@@ -274,9 +274,9 @@ export function calculate(scenario: Scenario): Result | null {
   const heyak = skill.id === 'skchr_heyak_2'
   const volcano = skill.id === 'skchr_amgoat_3'
   const talulah = skill.id === 'skchr_oxi_3' ? op.talulah : undefined
-  const irene = skill.id === 'skchr_irene_3'
-  const surtr = skill.id === 'skchr_surtr_3'
-  const degenbrecher = skill.id === 'skchr_blkkgt_3'
+  const irene = skill.id === 'skchr_irene_2' || skill.id === 'skchr_irene_3'
+  const surtr = skill.id === 'skchr_surtr_2' || skill.id === 'skchr_surtr_3'
+  const degenbrecher = skill.id === 'skchr_blkkgt_2' || skill.id === 'skchr_blkkgt_3'
   const modulePhase = modules[scenario.moduleId]?.phases[op.moduleLevel]
   const moduleStats = modulePhase?.stats ?? {}
   const moduleId = modulePhase ? scenario.moduleId : ''
@@ -313,7 +313,8 @@ export function calculate(scenario: Scenario): Result | null {
   const interval = op.interval + (skill.params.base_attack_time ?? 0)
   const frames = talulah ? Math.round(talulahWaveIntervals[0] * bossFps) : framesAt(interval, speed)
   const timelineInput = { skill, profile: op, target: boss, moduleId, fps: bossFps }
-  const timeline = irene ? ireneTimeline(timelineInput) : degenbrecher ? degenbrecherTimeline(timelineInput)
+  const timeline = irene ? ireneTimeline(timelineInput)
+    : degenbrecher ? degenbrecherTimeline({ ...timelineInput, blocked: scenario.degenbrecherBlocked })
     : surtr ? surtrTimeline({ ...timelineInput, frames, speed, blocked: scenario.surtrBlocked }) : undefined
   const fixedResPenetration = (moduleStats.magic_resist_penetrate_fixed ?? 0) + (timeline?.resistanceIgnore ?? 0)
   const aftershockFrames = Math.round(wisdelTiming.aftershockDelay * bossFps)

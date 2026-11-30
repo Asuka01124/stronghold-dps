@@ -54,10 +54,12 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement, read
     canvas.width = Math.round(width * dpi)
     canvas.height = Math.round(height * dpi)
     ctx.scale(dpi, dpi)
-    ctx.font = '12px system-ui, sans-serif'
+    const { fontSize, fontFamily } = getComputedStyle(canvas)
+    const labelSize = parseFloat(fontSize)
+    ctx.font = `${fontSize} ${fontFamily}`
     const labels = Array.from({ length: 4 }, (_, index) => compact(ceiling * index / 3))
     const left = Math.ceil(Math.max(56, ...labels.map(label => ctx.measureText(label).width + 16)))
-    const top = 9, right = width - 12, bottom = height - 27
+    const top = Math.ceil(labelSize / 2) + 4, right = width - 12, bottom = height - labelSize - 15
     if (right <= left) return
     layout = { left, right, bottom }
     const x = (t: number) => left + (right - left) * t / duration
@@ -77,16 +79,17 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement, read
     })
     const endLabel = `${number.format(duration)}s`
     const endLabelWidth = ctx.measureText(endLabel).width
-    const minStep = duration / Math.max(1, Math.floor((right - left) / 42))
+    const labelY = bottom + labelSize + 3
+    const minStep = duration / Math.max(1, Math.floor((right - left) / (labelSize * 3.5)))
     const tick = [1, 2, 5, 10, 15, 20, 30].find(step => step >= minStep) ?? Math.ceil(minStep)
     ctx.textAlign = 'left'
-    ctx.fillText('0s', left, bottom + 15)
+    ctx.fillText('0s', left, labelY)
     ctx.textAlign = 'center'
     for (let time = tick; time < duration; time += tick) {
-      if (right - x(time) >= endLabelWidth + 12) ctx.fillText(`${time}s`, x(time), bottom + 15)
+      if (right - x(time) >= endLabelWidth + labelSize) ctx.fillText(`${time}s`, x(time), labelY)
     }
     ctx.textAlign = 'right'
-    ctx.fillText(endLabel, right, bottom + 15)
+    ctx.fillText(endLabel, right, labelY)
 
     const drawLine = (points: Point[]) => {
       let previous = points[0]

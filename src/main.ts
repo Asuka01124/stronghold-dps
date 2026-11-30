@@ -9,7 +9,7 @@ import { mountChart } from './chart'
 import { mountHoverTooltips } from './tooltip'
 
 type NumericKey = keyof typeof numberFields
-type BooleanKey = 'arcaneMember' | 'owned' | 'trackHp' | 'talulahTrail' | 'surtrBlocked'
+type BooleanKey = 'arcaneMember' | 'owned' | 'trackHp' | 'talulahTrail' | 'surtrBlocked' | 'degenbrecherBlocked'
 type State = { a: Scenario; b: Scenario | null; editing: 'a' | 'b' }
 
 const initialState = (): State => ({ a: example(), b: null, editing: 'a' })
@@ -61,8 +61,9 @@ app.innerHTML = `
         <dt>维什戴尔</dt><dd>一技能统计 30 秒内的普攻和技力充满后的强化攻击，二技能统计 25 秒内命中的伤害，三技能打完六发并计入末发余震。首轮按一个理论出手间隔起算。一、三技能的主弹按出手即命中，二技能主弹在发射后 0.10 秒命中。结果统计本体伤害，概率触发的残影爆炸按期望结算。</dd>
         <dt>塔露拉 · 日冕重烈</dt><dd>开场和过载开始时各立即生成一波簇火，随后按固定节奏生成。同波首发按完整倍率，后续每发按 15% 倍率。默认每波一发命中、飞行 0 帧，从零怒火和零灼燃损伤起算。可在进阶参数指定命中数、飞行时间和目标是否停留在足迹上。</dd>
         <dt>判决、归于宁静与黄昏</dt><dd>艾丽妮和锏的斩击、轰击时间按固定动画和段间隔估算。判决按目标的浮空状态和重量结算防御穿透。黄昏从满血启动算至余烬结束，生命变化按技能自身流失结算。Y 模组的法术脆弱取决于进阶参数中的阻挡状态。</dd>
+        <dt>裂潮、无声的嘲笑与熔核巨影</dt><dd>裂潮和无声的嘲笑按单次释放的动画窗口估算。无声的嘲笑对被阻挡的目标斩击三段，其他情况两段。熔核巨影按全程攻击当前一个目标计算。</dd>
         <dt>目标血量</dt><dd>默认固定目标血量。开启「随伤害推进血量」后逐段扣血，胄会按血量应用减伤。DPS 用完整计算窗口作分母。其他领袖采用面板防抗。</dd>
-        <dt>计算范围</dt><dd>已接入大丑一技能、维什戴尔三个技能、霍尔海雅二技能，以及艾雅法拉、塔露拉、艾丽妮、史尔特尔和锏的三技能。伤害按当前面板、已选模组和盟约结算。精准狙击镜按全部触发计算。莱塔尼亚只计本体加攻，乐部提供的攻速可填入额外攻速。</dd>
+        <dt>计算范围</dt><dd>已接入大丑一技能、维什戴尔三个技能、霍尔海雅二技能、艾雅法拉和塔露拉三技能，以及艾丽妮、史尔特尔和锏的二、三技能。伤害按当前面板、已选模组和盟约结算。精准狙击镜按全部触发计算。莱塔尼亚只计本体加攻，乐部提供的攻速可填入额外攻速。</dd>
         <dt>参考资料 · ${catalog.version.clientVersion}</dt><dd class="source-list">${sourceLinks.map(([label, href]) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('')}</dd>
       </dl>
     </div>
@@ -77,25 +78,27 @@ app.innerHTML = `
         <h2 id="result-title">${icon('folder')}理论输出</h2>
         <div id="result-content">
           <div class="summary" id="summary" aria-live="polite"></div>
-          <section class="result-section trend" aria-labelledby="trend-title">
-            <div class="subheading"><h3 id="trend-title">累计伤害</h3><div class="chart-legend" id="legend"></div></div>
-            <div class="chart">
-              <canvas id="damage-chart" role="img" aria-label="计算窗口内的累计伤害趋势" aria-describedby="chart-keyboard" tabindex="0"></canvas>
-              <span class="tooltip chart-tooltip" id="chart-tooltip" aria-hidden="true" hidden></span>
-              <span class="chart-accessible" id="chart-reading" role="status"></span>
-            </div>
-          </section>
-          <section class="result-section trend" aria-labelledby="dps-trend-title">
-            <div class="subheading">
-              <h3 id="dps-trend-title">DPS 变化</h3>
-              <div class="chart-legend"><span>最近 1 秒</span><div class="chart-legend" id="dps-legend" hidden></div></div>
-            </div>
-            <div class="chart">
-              <canvas id="dps-chart" role="img" aria-label="最近一秒的 DPS 随时间变化" aria-describedby="chart-keyboard" tabindex="0"></canvas>
-              <span class="tooltip chart-tooltip" id="dps-chart-tooltip" aria-hidden="true" hidden></span>
-              <span class="chart-accessible" id="dps-chart-reading" role="status"></span>
-            </div>
-          </section>
+          <div class="result-charts" id="result-charts">
+            <section class="result-section" aria-labelledby="trend-title">
+              <div class="subheading"><h3 id="trend-title">累计伤害</h3><div class="chart-legend" id="legend"></div></div>
+              <div class="chart">
+                <canvas id="damage-chart" role="img" aria-label="计算窗口内的累计伤害趋势" aria-describedby="chart-keyboard" tabindex="0"></canvas>
+                <span class="tooltip chart-tooltip" id="chart-tooltip" aria-hidden="true" hidden></span>
+                <span class="chart-accessible" id="chart-reading" role="status"></span>
+              </div>
+            </section>
+            <section class="result-section" aria-labelledby="dps-trend-title">
+              <div class="subheading">
+                <h3 id="dps-trend-title">DPS 变化</h3>
+                <div class="chart-legend"><span>最近 1 秒</span><div class="chart-legend" id="dps-legend" hidden></div></div>
+              </div>
+              <div class="chart">
+                <canvas id="dps-chart" role="img" aria-label="最近一秒的 DPS 随时间变化" aria-describedby="chart-keyboard" tabindex="0"></canvas>
+                <span class="tooltip chart-tooltip" id="dps-chart-tooltip" aria-hidden="true" hidden></span>
+                <span class="chart-accessible" id="dps-chart-reading" role="status"></span>
+              </div>
+            </section>
+          </div>
           <span id="chart-keyboard" hidden>用左右方向键查看各时点数值。</span>
           <details class="result-section breakdown">
             <summary>伤害明细<span id="damage-caption"></span><i class="chevron"></i></summary>
@@ -211,12 +214,12 @@ function bondInput(id: string, key: keyof BondSetting, value: number) {
 const bondIds = [...modeledBonds.keys(), ...Object.keys(bonds).filter(id => !modeledBonds.has(id))]
 
 function bondTag(id: string, selected: boolean) {
-  const name = escape(bonds[id].name)
+  const { name, description } = bonds[id]
   if (!modeledBonds.has(id)) {
-    return `<span class="bond-tag bond-tag--pending" title="待建模">${name}</span>`
+    return `<span class="bond-tag bond-tag--pending" tabindex="0" data-tooltip="${escape(`待建模\n${description}`)}">${escape(name)}</span>`
   }
   return `<button class="bond-tag" type="button" data-action="bond-toggle" data-id="${id}"
-    aria-pressed="${selected}" aria-controls="bond-parameter-${id}"><span class="bond-tag-mark" aria-hidden="true"></span>${name}</button>`
+    aria-pressed="${selected}" aria-controls="bond-parameter-${id}" data-tooltip="${escape(description)}"><span class="bond-tag-mark" aria-hidden="true"></span>${escape(name)}</button>`
 }
 
 function bondParameters(id: string, setting?: BondSetting) {
@@ -275,17 +278,19 @@ function renderControls() {
         <span>最大生命 <b>${boss.hp > 0 ? integer.format(boss.hp) : '—'}</b></span>
       </div>
     </section>
-    <details class="form-group" id="bond-group"${bondsOpen ? ' open' : ''}>
+    <details id="bond-group"${bondsOpen ? ' open' : ''}>
       <summary>${icon('folder')}盟约<i class="chevron" aria-hidden="true"></i></summary>
-      <div class="bond-tags" role="group" aria-label="盟约列表">
-        ${bondIds.map(id => bondTag(id, Boolean(scenario.bondSettings[id]))).join('')}
-      </div>
-      <section class="bond-parameters" id="bond-parameters" aria-labelledby="bond-parameters-title">
-        <h4 id="bond-parameters-title">生效参数</h4>
-        <div class="bond-parameter-list">
-          ${Array.from(modeledBonds.keys(), id => bondParameters(id, scenario.bondSettings[id])).join('')}
+      <div class="bond-body">
+        <div class="bond-tags" role="group" aria-label="盟约列表">
+          ${bondIds.map(id => bondTag(id, Boolean(scenario.bondSettings[id]))).join('')}
         </div>
-      </section>
+        <section class="bond-parameters" id="bond-parameters" aria-labelledby="bond-parameters-title">
+          <h4 id="bond-parameters-title">生效参数</h4>
+          <div class="bond-parameter-list">
+            ${Array.from(modeledBonds.keys(), id => bondParameters(id, scenario.bondSettings[id])).join('')}
+          </div>
+        </section>
+      </div>
     </details>
     <details class="gear-group" id="gear">
       <summary>${icon('folder')}装备<span>${Array.from({ length: slots }, (_, i) => scenario.gear[i]).filter(id => id && id !== 'none').length} / ${slots} 件</span><i class="chevron"></i></summary>
@@ -307,7 +312,8 @@ function renderControls() {
           ` : ''}
         </div>
         ${skill?.id === 'skchr_oxi_3' ? `<div class="setting-line"><span>目标停留在足迹上</span>${switchField('talulahTrail', scenario.talulahTrail, '目标停留在足迹上')}</div>` : ''}
-        ${skill?.id === 'skchr_surtr_3' && scenario.moduleId === 'uniequip_003_surtr' ? `<div class="setting-line"><span>史尔特尔阻挡当前目标</span>${switchField('surtrBlocked', scenario.surtrBlocked, '史尔特尔阻挡当前目标')}</div>` : ''}
+        ${skill?.id === 'skchr_blkkgt_2' ? `<div class="setting-line"><span>目标已被我方阻挡</span>${switchField('degenbrecherBlocked', scenario.degenbrecherBlocked, '目标已被我方阻挡')}</div>` : ''}
+        ${(skill?.id === 'skchr_surtr_2' || skill?.id === 'skchr_surtr_3') && scenario.moduleId === 'uniequip_003_surtr' ? `<div class="setting-line"><span>史尔特尔阻挡当前目标</span>${switchField('surtrBlocked', scenario.surtrBlocked, '史尔特尔阻挡当前目标')}</div>` : ''}
         <div class="setting-line"><span>随伤害推进血量</span>${switchField('trackHp', scenario.trackHp, '随伤害推进血量')}</div>
         <div class="setting-line"><span>本局已有奥术归属</span>${switchField('arcaneMember', scenario.arcaneMember, '本局已有奥术归属')}</div>
         <div class="setting-line"><span>自持有加攻 10%</span>${switchField('owned', scenario.owned, '自持有加攻 10%')}</div>
@@ -348,10 +354,8 @@ function updateResult() {
   }
   element('bond-parameters').hidden = Object.keys(scenario.bondSettings).length === 0
   element('mobile-dps').textContent = result ? dps.format(result.dps) : '—'
-  const trend = element('trend-title').closest<HTMLElement>('section')!
-  const dpsTrend = element('dps-trend-title').closest<HTMLElement>('section')!
   const breakdown = element('damage-caption').closest('details')!
-  trend.hidden = dpsTrend.hidden = breakdown.hidden = result === null
+  element('result-charts').hidden = breakdown.hidden = result === null
   const context = `${escape(op.name)} · ${escape(skill?.name ?? '无可用技能')} <span>→</span> ${escape(boss.label)}`
   if (!result) {
     const reasons = unavailable(scenario).join('、')
