@@ -8,6 +8,7 @@ const defaults: Partial<Scenario> = {
   arcaneMember: false, owned: false, eliteCount: 4, extraSpeed: 0, hp: 100,
   overloadHits: 4, heyakHitGapFrames: 0, trackHp: false,
   talulahWaveHits: 1, talulahFlightFrames: 0, talulahTrail: false, surtrBlocked: false, degenbrecherBlocked: false,
+  support: '', supportAttack: null,
 }
 const fields = Object.keys(defaults) as (keyof Scenario)[]
 const bondIds = ['skillfulShip', 'arcaneShip', 'preciShip', 'steadShip', 'raidShip', 'emptyShip', 'suntShip', 'lethaniaShip']
@@ -105,7 +106,7 @@ function unpackCompactValue(field: keyof Scenario, value: string, operator: stri
     if (!value || !Number.isFinite(hp)) throw new Error('血量无效')
     return hp
   }
-  if (typeof defaults[field] === 'number') return integer36(value)
+  if (field === 'supportAttack' || typeof defaults[field] === 'number') return integer36(value)
   if (typeof defaults[field] === 'boolean') {
     if (value !== '0' && value !== '1') throw new Error('方案开关无效')
     return value === '1'

@@ -3,6 +3,7 @@ import { degenbrecherAttackBonus, degenbrecherTimeline } from './degenbrecher'
 import { ireneTimeline } from './irene'
 import { surtrTimeline } from './surtr'
 import type { TimelineHit } from './skill-timeline'
+import { defaultSupportAttack, isSupportId, supportAttackRange, supports, type SupportId } from './support'
 
 export type BondSetting = { count: number; stacks: number }
 
@@ -14,6 +15,7 @@ export type Scenario = {
   overloadHits: number; heyakHitGapFrames: number; trackHp: boolean
   talulahWaveHits: number; talulahFlightFrames: number; talulahTrail: boolean
   surtrBlocked: boolean; degenbrecherBlocked: boolean
+  support: SupportId | ''; supportAttack: number | null
 }
 
 export const sourceLinks = [
@@ -67,6 +69,7 @@ export function example(operator = 'acrbot'): Scenario {
     owned: false, eliteCount: 4, extraSpeed: 0, hp: 100,
     overloadHits: 4, heyakHitGapFrames: 0, trackHp: false,
     talulahWaveHits: 1, talulahFlightFrames: 0, talulahTrail: false, surtrBlocked: false, degenbrecherBlocked: false,
+    support: '', supportAttack: null,
   }
   updateProfile(scenario, true)
   return scenario
@@ -131,6 +134,10 @@ export function readScenario(input: unknown): Scenario | null {
   if (typeof raw.skill === 'string') result.skill = raw.skill
   if (typeof raw.moduleId === 'string') result.moduleId = raw.moduleId
   if (typeof raw.strategy === 'string' && Object.hasOwn(strategies, raw.strategy)) result.strategy = raw.strategy
+  if (isSupportId(raw.support)) result.support = raw.support
+  if (result.support === 'civilight' && typeof raw.supportAttack === 'number' && Number.isFinite(raw.supportAttack)) {
+    result.supportAttack = Math.round(clamp(raw.supportAttack, ...supportAttackRange))
+  }
   for (const key of ['elite', 'arcaneMember', 'owned', 'trackHp', 'talulahTrail', 'surtrBlocked', 'degenbrecherBlocked'] as const) {
     if (typeof raw[key] === 'boolean') result[key] = raw[key]
   }
@@ -181,7 +188,7 @@ function physicalDamage(raw: number, defense: number, preciseIgnore: number, hit
 }
 
 type BondEffect = {
-  attack?: number; speed?: number; damage?: number; pierce?: boolean; spRatio?: number
+  attack?: number; speed?: number; damage?: number; fragility?: number; pierce?: boolean; spRatio?: number
   arcaneScale?: number; resistanceLoss?: { step: number; cap: number }
 }
 
@@ -212,7 +219,7 @@ function bondEffect(scenario: Scenario, id: string, { count, stacks }: BondSetti
     }
     case 'steadShip':
       return count >= data.power_bond_char_cnt
-        ? { damage: data.damage_scale }
+        ? { fragility: data.damage_scale - 1 }
         : {}
     case 'raidShip': {
       const speed = stacks >= data.power_bond_stack_cnt ? data.power_attack_speed : 0
@@ -285,6 +292,13 @@ export function calculate(scenario: Scenario): Result | null {
     + (degenbrecher ? degenbrecherAttackBonus(op, moduleId) : 0)
     + (irene && moduleId === 'uniequip_002_irene' && op.moduleLevel >= 2 ? (op.moduleLevel >= 3 ? 0.05 : 0.03) * (boss.seaMonster ? 2 : 1) : 0)
   const attack = (op.attack + (moduleStats.atk ?? 0)) * op.attackMultiplier * (1 + (skill.params.atk ?? 0) + bonusAttack)
+  const support = scenario.support ? supports[scenario.support] : undefined
+  const supportEnd = support ? Math.round(support.skill.duration * bossFps) : 0
+  const inspiration = support?.effect === 'inspiration' ? (scenario.supportAttack ?? defaultSupportAttack) * support.value : 0
+  const supportFragility = support?.effect === 'fragility' ? support.value : 0
+  const supportArtsVulnerability = support?.effect === 'arts' ? support.value : 0
+  const bondFragility = effects.find(effect => effect.fragility !== undefined)?.fragility ?? 0
+  const attackAt = (frame: number) => attack + (frame < supportEnd ? inspiration : 0)
   const speed = clamp(op.speed + scenario.extraSpeed + (moduleStats.attack_speed ?? 0)
     + (irene ? 18 * (boss.seaMonster ? 2 : 1) : 0)
     + (surtr && moduleId === 'uniequip_002_surtr' ? 8 : 0)
@@ -336,9 +350,11 @@ export function calculate(scenario: Scenario): Result | null {
     const effective = pierce && resistance > 0 ? resistance * (1 - precise.power_magic_resist_penetrate) : resistance
     const basic = type === '物理' ? physicalDamage(raw, boss.defense, preciseDefenseIgnore, hit)
       : type === '法术' ? raw * Math.max(0.05, 1 - effective / 100) * (timeline?.magicVulnerability ?? 1) : raw
+    const fragility = type === '元素' ? 0 : Math.max(bondFragility, frame < supportEnd ? supportFragility : 0)
+    const artsVulnerability = type === '法术' && frame < supportEnd ? supportArtsVulnerability : 0
     const reduced = boss.lowHp && (trackHp ? remaining : initialHp) < boss.hp * 0.2
     phaseReduction ||= reduced
-    const damage = basic * multiplier * (reduced ? 0.5 : 1)
+    const damage = basic * multiplier * (1 + fragility) * (1 + artsVulnerability) * (reduced ? 0.5 : 1)
     const applied = (trackHp ? Math.min(damage, remaining) : damage) * weight
     const row = records.get(label) ?? { label, type, hits: 0, total: 0 }
     row.hits += weight
@@ -369,7 +385,7 @@ export function calculate(scenario: Scenario): Result | null {
     const tickFrames = Math.round(talulah.trailInterval * bossFps)
     const trailEnd = Math.min(lastFrame, frame + (burn.trailRefresh + talulah.trailDuration) * bossFps)
     for (let tick = frame + tickFrames; tick <= trailEnd; tick += tickFrames) {
-      scheduleHit(tick, { label: '足迹', type: '法术', raw: attack * talulah.trailScale })
+      scheduleHit(tick, { label: '足迹', type: '法术', raw: attackAt(tick) * talulah.trailScale })
     }
   }
 
@@ -381,23 +397,23 @@ export function calculate(scenario: Scenario): Result | null {
     const applied = add(frame, label, type, raw, weight, multiplier * (hit.damageMultiplier ?? 1), hit)
     if (!applied) return false
     if (type === '法术') accumulateBurn(frame, applied)
-    if (arcaneActive) accumulateBurn(frame, add(frame, '奥术附伤', '法术', attack * arcaneScale, weight, multiplier))
+    if (arcaneActive) accumulateBurn(frame, add(frame, '奥术附伤', '法术', attackAt(frame) * arcaneScale, weight, multiplier))
     return true
   }
 
   const attackStarts = new Set(timeline?.attackFrames)
   for (const { frame, scale, ...hit } of timeline?.hits ?? []) {
-    scheduleHit(frame, { ...hit, raw: attack * scale })
+    scheduleHit(frame, { ...hit, raw: attackAt(frame) * scale })
   }
   if (talulah) {
     const half = skill.duration / 2
-    const raw = attack * skill.params.heatwave_atk_scale
     for (const [phase, seconds] of talulahWaveIntervals.entries()) {
       const width = 2 * skill.params[phase === 0 ? 'normal_half_width' : 'overload_half_width'] + 1
       const count = Math.min(scenario.talulahWaveHits, width)
       for (let wave = 0; wave * seconds < half; wave += 1) {
         const frame = Math.round((phase * half + wave * seconds) * bossFps)
         attackStarts.add(frame)
+        const raw = attackAt(frame) * skill.params.heatwave_atk_scale
         for (let hit = 0; hit < count; hit += 1) {
           scheduleHit(frame + scenario.talulahFlightFrames, {
             label: hit === 0 ? '簇火' : '簇火 · 同波后续', type: '法术', convertsDuringBurn: true,
@@ -416,7 +432,7 @@ export function calculate(scenario: Scenario): Result | null {
     const count = overload ? scenario.overloadHits : 1
     const scale = wisdel === 'S3' ? skill.params['attack@atk_scale_3']
       : overload ? skill.params['attack@atk_scale_ol'] : 1
-    const raw = attack * scale * (wisdelTalent?.mainScale ?? 1)
+    const raw = attackAt(frame) * scale * (wisdelTalent?.mainScale ?? 1)
     const aftershockCount = wisdelModule?.extraAftershock ? 2 : 1
     const aftershockRaw = raw * (charged ? skill.params.append_atk_scale : wisdelModule?.aftershockScale ?? 0.5)
     const label = charged ? '定点清算 · 主弹' : overload ? '过载主弹' : '主弹'
@@ -441,7 +457,7 @@ export function calculate(scenario: Scenario): Result | null {
     }
     const segmentCount = heyak ? 9 : 1
     const hitGap = heyak ? scenario.heyakHitGapFrames : 0
-    const raw = attack * (heyak ? skill.params['attack@atk_scale'] : 1)
+    const raw = attackAt(frame) * (heyak ? skill.params['attack@atk_scale'] : 1)
     const label = heyak ? '群星逶迤 · 弹体' : volcano ? '火山 · 熔岩' : '主攻击'
     const type = heyak || volcano ? '法术' : '物理'
     for (let index = 0; index < segmentCount; index += 1) {
@@ -468,7 +484,7 @@ export function calculate(scenario: Scenario): Result | null {
           const explosionProbability = markProbability * explosionChance
           markProbability -= explosionProbability
           damageSegment(frame, {
-            label: wisdel === 'S3' ? '残影爆炸' : '残影爆炸（期望）', type: '物理', raw: attack * wisdelTalent.explosionScale,
+            label: wisdel === 'S3' ? '残影爆炸' : '残影爆炸（期望）', type: '物理', raw: attackAt(frame) * wisdelTalent.explosionScale,
           }, explosionProbability)
         }
       }

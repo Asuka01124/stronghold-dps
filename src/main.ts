@@ -1,6 +1,6 @@
 import './style.css'
 import {
-  bondNumberFields, bossFps, calculate, clamp, defaultBond, example, numberFields,
+  bondNumberFields, bossFps, calculate, clamp, defaultBond, example,
   profile, selectedSkill, selectOperator, slotCount, sourceLinks, unavailable, updateProfile,
   type BondSetting, type Result, type Scenario,
 } from './calculator'
@@ -8,9 +8,8 @@ import { bonds, bosses, catalog, equipment, modeledBonds, modeledSkills, modeled
 import { mountChart } from './chart'
 import { mountHoverTooltips } from './tooltip'
 import { readScenarioCode, writeScenarioCode } from './scenario-share'
+import { defaultSupportAttack, isSupportId, supportAttackRange, supports } from './support'
 
-type NumericKey = keyof typeof numberFields
-type BooleanKey = 'arcaneMember' | 'owned' | 'trackHp' | 'talulahTrail' | 'surtrBlocked' | 'degenbrecherBlocked'
 type State = { a: Scenario; b: Scenario | null; editing: 'a' | 'b' }
 
 function restoreState(): State | null {
@@ -77,13 +76,14 @@ app.innerHTML = `
       </div>
       <button id="rules-toggle" class="header-action" type="button" data-action="rules" aria-expanded="false" aria-controls="rules-panel">计算说明与来源</button>
       <dl id="rules-panel" class="rules header-detail" hidden>
-        <dt>伤害窗口</dt><dd>本页按 ${bossFps} 逻辑帧/秒估算出手和命中。火山每轮对单个目标计一发，霍尔海雅二技能每轮九发，默认同帧结算，可在进阶参数设定弹间隔。</dd>
+        <dt>伤害窗口</dt><dd>本页按 ${bossFps} 逻辑帧/秒估算出手和命中。火山每轮对单个目标计一发，霍尔海雅二技能每轮九发，默认同帧结算。</dd>
         <dt>维什戴尔</dt><dd>一技能统计 30 秒内的普攻和技力充满后的强化攻击，二技能统计 25 秒内命中的伤害，三技能打完六发并计入末发余震。首轮按一个理论出手间隔起算。一、三技能的主弹按出手即命中，二技能主弹在发射后 0.10 秒命中。结果统计本体伤害，概率触发的残影爆炸按期望结算。</dd>
-        <dt>塔露拉 · 日冕重烈</dt><dd>开场和过载开始时各立即生成一波簇火，随后按固定节奏生成。同波首发按完整倍率，后续每发按 15% 倍率。默认每波一发命中、飞行 0 帧，从零怒火和零灼燃损伤起算。可在进阶参数指定命中数、飞行时间和目标是否停留在足迹上。</dd>
-        <dt>判决、归于宁静与黄昏</dt><dd>艾丽妮和锏的斩击、轰击时间按固定动画和段间隔估算。判决按目标的浮空状态和重量结算防御穿透。黄昏从满血启动算至余烬结束，生命变化按技能自身流失结算。Y 模组的法术脆弱取决于进阶参数中的阻挡状态。</dd>
+        <dt>塔露拉 · 日冕重烈</dt><dd>开场和过载开始时各立即生成一波簇火，随后按固定节奏生成。同波首发按完整倍率，后续每发按 15% 倍率。默认每波一发命中、飞行 0 帧，从零怒火和零灼燃损伤起算。</dd>
+        <dt>判决、归于宁静与黄昏</dt><dd>艾丽妮和锏的斩击、轰击时间按固定动画和段间隔估算。判决按目标的浮空状态和重量结算防御穿透。黄昏从满血启动算至余烬结束，生命变化按技能自身流失结算。Y 模组的法术脆弱取决于目标是否被史尔特尔阻挡。</dd>
         <dt>裂潮、无声的嘲笑与熔核巨影</dt><dd>裂潮和无声的嘲笑按单次释放的动画窗口估算。无声的嘲笑对被阻挡的目标斩击三段，其他情况两段。熔核巨影按全程攻击当前一个目标计算。</dd>
-        <dt>目标血量</dt><dd>默认固定目标血量。开启「随伤害推进血量」后逐段扣血，胄会按血量应用减伤。DPS 用完整计算窗口作分母。其他领袖采用面板防抗。</dd>
-        <dt>计算范围</dt><dd>已接入大丑一技能、维什戴尔三个技能、霍尔海雅二技能、艾雅法拉和塔露拉三技能，以及艾丽妮、史尔特尔和锏的二、三技能。伤害按当前面板、已选模组和盟约结算。精准狙击镜按全部触发计算。莱塔尼亚只计本体加攻，乐部提供的攻速可填入额外攻速。</dd>
+        <dt>目标血量</dt><dd>默认固定目标血量。逐段扣血的方案中，胄按当前血量应用减伤。DPS 用完整计算窗口作分母。其他领袖采用面板防抗。</dd>
+        <dt>计算范围</dt><dd>已接入大丑一技能、维什戴尔三个技能、霍尔海雅二技能、艾雅法拉和塔露拉三技能，以及艾丽妮、史尔特尔和锏的二、三技能。伤害按当前面板、已选模组和盟约结算。精准狙击镜按全部触发计算。莱塔尼亚只计本体加攻。</dd>
+        <dt>辅助干员</dt><dd>按赛季精锐技能结算。默认辅助与主输出同时开技能，站位满足生效条件。鼓舞按主输出取攻击力时的技能覆盖结算，易伤按命中时的覆盖结算。铃兰和坚守的通用脆弱取较高值，只影响物理和法术伤害。</dd>
         <dt>参考资料 · ${catalog.version.clientVersion}</dt><dd class="source-list">${sourceLinks.map(([label, href]) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('')}</dd>
       </dl>
     </div>
@@ -188,7 +188,7 @@ function selectField(key: 'tier' | 'skill' | 'module' | PickerFilter, label: str
 }
 
 function isPlainPicker(key: string) {
-  return key === 'operator' || key === 'boss' || key === 'strategy' || key.startsWith('gear-')
+  return key === 'operator' || key === 'boss' || key === 'strategy' || key === 'support' || key.startsWith('gear-')
 }
 
 function inlinePicker(key: string, label: string, content: string, className = 'picker-trigger') {
@@ -197,7 +197,7 @@ function inlinePicker(key: string, label: string, content: string, className = '
   const gear = key.startsWith('gear-')
   const filter = key === 'boss' || key === 'strategy' || key === 'reference'
   const searchInPanel = headerAction || gear
-  const placeholder = key === 'operator' ? '搜索名称或简称' : gear ? '搜索装备' : '搜索'
+  const placeholder = key === 'operator' ? '搜索名称或简称' : gear || key === 'support' ? '搜索' + label : '搜索'
   const searchInput = `<input type="search" data-picker-search aria-label="搜索${label}" placeholder="${placeholder}" aria-controls="picker-${key}" autocomplete="off" hidden />`
   const search = plain ? `<label class="picker-search">${icon('search')}${searchInput}</label>` : searchInput
   const list = `<div class="picker-list" data-picker-list role="group" aria-label="${label}列表"></div>`
@@ -218,18 +218,7 @@ function inlinePicker(key: string, label: string, content: string, className = '
 
 function pickerField(key: string, label: string, value: string) {
   const title = key.startsWith('gear-') ? `<span class="gear-slot-name">${label}</span>` : `${icon('folder')}${label}`
-  return inlinePicker(key, label, `${title}<span>${escape(value)}</span>`)
-}
-
-function advancedNumber(key: NumericKey, value: number, label: string, suffix = '', step = 1) {
-  const [min, max] = numberFields[key]
-  return `<label class="advanced-row"><span class="advanced-label">${label}</span>
-    <span class="number-input advanced-number"><input type="number" data-number="${key}" min="${min}" max="${max}" step="${step}" value="${value}" aria-label="${label}" /><span aria-hidden="true">${suffix}</span></span>
-  </label>`
-}
-
-function advancedTag(key: BooleanKey, selected: boolean, label: string) {
-  return `<button class="bond-tag" type="button" data-action="advanced-toggle" data-toggle="${key}" aria-pressed="${selected}"><span class="bond-tag-mark" aria-hidden="true"></span>${label}</button>`
+  return inlinePicker(key, label, title + (value ? `<span>${escape(value)}</span>` : ''))
 }
 
 function bondInput(id: string, key: keyof BondSetting, value: number) {
@@ -263,9 +252,9 @@ function renderControls() {
   const op = operators[scenario.operator]
   const stats = profile(scenario)
   const bondNames = stats.bondIds.map(id => bonds[id]?.name).filter(Boolean).join(' / ')
-  const skill = selectedSkill(scenario)
   const boss = bosses[scenario.boss]
   const slots = slotCount(scenario)
+  const support = scenario.support ? supports[scenario.support] : undefined
   const controls = element('form-controls')
   const bondsOpen = controls.querySelector<HTMLDetailsElement>('#bond-group')?.open ?? true
   const openGroups = Array.from(controls.querySelectorAll('details[open]'), group => group.id)
@@ -306,7 +295,7 @@ function renderControls() {
       </div>
     </section>
     <details id="bond-group"${bondsOpen ? ' open' : ''}>
-      <summary>${icon('folder')}盟约<i class="chevron" aria-hidden="true"></i></summary>
+      <summary>${icon('folder')}盟约<span id="bond-selection-summary"></span><i class="chevron" aria-hidden="true"></i></summary>
       <div class="bond-body">
         <div class="bond-tags" role="group" aria-label="盟约列表">
           ${bondIds.map(id => bondTag(id, Boolean(scenario.bondSettings[id]))).join('')}
@@ -325,34 +314,15 @@ function renderControls() {
         ${Array.from({ length: slots }, (_, i) => pickerField(`gear-${i}`, `装备栏 ${i + 1}`, equipment[scenario.gear[i] ?? 'none'].label)).join('')}
       </div>
     </details>
-    <details id="advanced" class="advanced">
-      <summary>${icon('folder')}进阶参数<i class="chevron" aria-hidden="true"></i></summary>
-      <div class="advanced-body">
-        <div class="advanced-group">
-          ${advancedNumber('hp', scenario.hp, 'Boss 起始血量', '%', 0.1)}
-          ${advancedNumber('extraSpeed', scenario.extraSpeed, '额外攻速')}
-          ${skill?.id === 'skchr_wisdel_2' ? advancedNumber('overloadHits', scenario.overloadHits, '过载每轮命中', '发') : ''}
-          ${skill?.id === 'skchr_heyak_2' ? advancedNumber('heyakHitGapFrames', scenario.heyakHitGapFrames, '连发命中间隔', '帧') : ''}
-          ${skill?.id === 'skchr_oxi_3' ? `
-            ${advancedNumber('talulahWaveHits', scenario.talulahWaveHits, '簇火每波命中', '发')}
-            ${advancedNumber('talulahFlightFrames', scenario.talulahFlightFrames, '簇火飞行时间', '帧')}
-          ` : ''}
-        </div>
-        <div class="advanced-group advanced-status bond-tags" role="group" aria-label="状态">
-          ${advancedTag('trackHp', scenario.trackHp, '随伤害推进血量')}
-          ${advancedTag('arcaneMember', scenario.arcaneMember, '本局已有奥术归属')}
-          ${advancedTag('owned', scenario.owned, '自持有加攻 10%')}
-          ${skill?.id === 'skchr_oxi_3' ? advancedTag('talulahTrail', scenario.talulahTrail, '目标停留在足迹上') : ''}
-          ${skill?.id === 'skchr_blkkgt_2' ? advancedTag('degenbrecherBlocked', scenario.degenbrecherBlocked, '目标已被我方阻挡') : ''}
-          ${(skill?.id === 'skchr_surtr_2' || skill?.id === 'skchr_surtr_3') && scenario.moduleId === 'uniequip_003_surtr'
-            ? advancedTag('surtrBlocked', scenario.surtrBlocked, '史尔特尔阻挡当前目标') : ''}
-        </div>
-        <div class="advanced-group">
-          ${pickerField('strategy', '策略', strategies[scenario.strategy]?.name ?? '未选择')}
-          ${scenario.strategy === modeledStrategy ? advancedNumber('eliteCount', scenario.eliteCount, '在场精锐干员', '人') : ''}
-        </div>
-      </div>
-    </details>
+    <section class="form-group">
+      ${pickerField('strategy', '策略', strategies[scenario.strategy]?.name ?? '')}
+      ${pickerField('support', '辅助干员', support ? `${support.name} · ${support.skill.code} ${support.skill.name}` : '')}
+      ${support?.effect === 'inspiration' ? `<label class="support-attack">
+        <span>魔王战斗攻击力</span>
+        <input type="number" data-support-attack min="${supportAttackRange[0]}" max="${supportAttackRange[1]}"
+          step="1" value="${scenario.supportAttack ?? defaultSupportAttack}" inputmode="numeric" />
+      </label>` : ''}
+    </section>
   `
   for (const id of openGroups) {
     const group = document.getElementById(id)
@@ -379,10 +349,14 @@ function updateResult() {
   const b = state.b ? calculate(state.b) : null
   const result = state.editing === 'b' ? b : a
   const skill = selectedSkill(scenario)
+  const enabledBonds: string[] = []
   for (const id of modeledBonds.keys()) {
-    element(`bond-parameter-${id}`).hidden = !scenario.bondSettings[id]
+    const enabled = Boolean(scenario.bondSettings[id])
+    element(`bond-parameter-${id}`).hidden = !enabled
+    if (enabled) enabledBonds.push(bonds[id].name)
   }
-  element('bond-parameters').hidden = Object.keys(scenario.bondSettings).length === 0
+  element('bond-selection-summary').textContent = enabledBonds.join(' · ')
+  element('bond-parameters').hidden = enabledBonds.length === 0
   element('mobile-dps').textContent = result ? dps.format(result.dps) : '—'
   const breakdown = element('damage-caption').closest('details')!
   element('result-charts').hidden = breakdown.hidden = result === null
@@ -480,6 +454,19 @@ function operatorRow(id: string) {
 
 function pickerRows(key: string, group: string): PickerRow[] {
   if (key === 'operator') return operatorIds.map(operatorRow)
+  if (key === 'support') return [
+    { id: 'none', name: '未选择' },
+    ...Object.entries(supports).map(([id, entry]) => {
+      const { name, skill, effect, value, keyword } = entry
+      const percent = number.format(value * 100) + '%'
+      const description = effect === 'arts' ? '受到的法术伤害 +' + percent
+        : effect === 'fragility' ? percent + ' 脆弱' : '鼓舞等于魔王攻击力的 ' + percent
+      return {
+        id, name: `${name} · ${skill.code} ${skill.name}`, keyword,
+        description: `${description} · ${skill.duration} 秒`,
+      }
+    }),
+  ]
   if (key === 'examples') return ['acrbot', 'wisdel', 'heyak', 'chess_char_4_02_a', 'chess_char_6_16_a',
     'chess_char_5_03_a', 'chess_char_6_13_a', 'chess_char_6_14_a'].map(operatorRow)
   if (key === 'boss') {
@@ -533,7 +520,8 @@ function renderPicker(picker: Picker) {
   const query = search.value.trim().toLowerCase()
   const scenario = current()
   const selection = key === 'operator' ? scenario.operator : key === 'boss' ? scenario.boss
-    : key === 'strategy' ? scenario.strategy || 'none' : key.startsWith('gear-') ? scenario.gear[Number(key.slice(5))] ?? 'none' : ''
+    : key === 'strategy' ? scenario.strategy || 'none' : key === 'support' ? scenario.support || 'none'
+      : key.startsWith('gear-') ? scenario.gear[Number(key.slice(5))] ?? 'none' : ''
   const reference = key === 'reference'
   const plain = isPlainPicker(key)
   const rows = pickerRows(key, group).filter(row => `${row.name} ${row.keyword ?? ''}`.toLowerCase().includes(query))
@@ -918,13 +906,6 @@ app.addEventListener('click', event => {
       break
     case 'scenario-a': state.editing = 'a'; break
     case 'scenario-b': state.editing = 'b'; break
-    case 'advanced-toggle': {
-      const key = button.dataset.toggle as BooleanKey
-      scenario[key] = !scenario[key]
-      button.setAttribute('aria-pressed', String(scenario[key]))
-      renderResult()
-      return
-    }
     case 'bond-toggle': {
       const id = button.dataset.id!
       const selected = !scenario.bondSettings[id]
@@ -969,6 +950,10 @@ app.addEventListener('click', event => {
       } else if (key === 'operator') selectOperator(scenario, id)
       else if (key === 'boss') scenario.boss = id
       else if (key === 'strategy') scenario.strategy = id === 'none' ? '' : id
+      else if (key === 'support') {
+        scenario.support = isSupportId(id) ? id : ''
+        if (scenario.support !== 'civilight') scenario.supportAttack = null
+      }
       else scenario.gear[Number(key.slice(5))] = id
       refresh()
       app.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus({ preventScroll: true })
@@ -994,31 +979,31 @@ function updateBondInput(input: HTMLInputElement, commit = false) {
   return true
 }
 
+function updateParameterInput(input: HTMLInputElement, commit = false) {
+  if (updateBondInput(input, commit) || !input.hasAttribute('data-support-attack')) return
+  const scenario = current()
+  if (scenario.support !== 'civilight') return
+  if (Number.isFinite(input.valueAsNumber)) {
+    const value = Math.round(clamp(input.valueAsNumber, ...supportAttackRange))
+    scenario.supportAttack = value === defaultSupportAttack ? null : value
+    renderResult()
+  }
+  if (commit) input.value = String(scenario.supportAttack ?? defaultSupportAttack)
+}
+
 app.addEventListener('input', event => {
   const input = event.target
   if (activePicker && input === activePicker.search) {
     renderPicker(activePicker)
     return
   }
-  if (!(input instanceof HTMLInputElement) || updateBondInput(input) || !input.dataset.number || !Number.isFinite(input.valueAsNumber)) return
-  const key = input.dataset.number as NumericKey
-  const [min, max] = numberFields[key]
-  const value = clamp(input.valueAsNumber, min, max)
-  current()[key] = key === 'hp' ? value : Math.round(value)
-  renderResult()
+  if (input instanceof HTMLInputElement) updateParameterInput(input)
 })
 
 app.addEventListener('change', event => {
-  const input = event.target
-  const scenario = current()
-  if (input instanceof HTMLInputElement && updateBondInput(input, true)) return
-  if (input instanceof HTMLInputElement && input.dataset.number) {
-    const key = input.dataset.number as NumericKey
-    if (key !== 'hp') scenario[key] = Math.round(scenario[key])
-    input.value = String(scenario[key])
-    renderResult()
-  }
+  if (event.target instanceof HTMLInputElement) updateParameterInput(event.target, true)
 })
+
 
 app.addEventListener('keydown', event => {
   const target = event.target
