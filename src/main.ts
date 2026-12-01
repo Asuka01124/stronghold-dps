@@ -6,6 +6,7 @@ import {
 } from './calculator'
 import { bonds, bosses, carrionStrategy, catalog, equipment, modeledBonds, modeledSkills, modeledStrategies, modules, operators, strategies, type BondTiers } from './catalog'
 import { mountChart } from './chart'
+import { mountEncounterView } from './encounter-view'
 import { mountHoverTooltips } from './tooltip'
 import { readScenarioCode, writeScenarioCode } from './scenario-share'
 import { defaultSupportAttack, isSupportId, supportAttackRange, supports } from './support'
@@ -128,6 +129,31 @@ app.innerHTML = `
             <p class="result-note" id="result-note"></p>
           </details>
         </div>
+        <details id="encounter-replay" class="result-section" hidden>
+          <summary><span class="section-heading-label">关卡刷怪回放<span id="encounter-round"></span></span><i class="chevron" aria-hidden="true"></i></summary>
+          <div class="encounter-settings">
+            <label hidden>抽样种子 <input id="encounter-seed" type="number" min="0" max="4294967295" step="1" value="1"></label>
+            <label hidden>手动触发分支 <select id="encounter-branch"></select></label>
+            <label hidden>触发秒数 <input id="encounter-trigger-time" type="number" min="0" step="0.05" value="0" disabled></label>
+          </div>
+          <label class="encounter-time">回放时点
+            <input id="encounter-time" type="range" min="0" max="120" step="0.05" value="0">
+            <output id="encounter-stamp" for="encounter-time"></output>
+          </label>
+          <p id="encounter-totals" class="result-note"></p>
+          <div id="encounter-map" aria-hidden="true" hidden>
+            <div id="encounter-tiles"></div><div id="encounter-marks"></div>
+          </div>
+          <p class="result-note">地面单位为圆点，飞行单位为空心方块。图中位置按关卡路线和移速估算，未计入阻挡、战斗和对局换怪。</p>
+          <div class="encounter-records" tabindex="0" role="region" aria-label="刷怪记录">
+            <table>
+              <thead><tr><th scope="col">时点</th><th scope="col">敌人</th><th scope="col">移动</th><th scope="col">生命</th></tr></thead>
+              <tbody id="encounter-rows"></tbody>
+            </table>
+          </div>
+          <p id="encounter-controls" class="result-note" hidden></p>
+          <p class="result-note">刷怪时点来自关卡模板。生命采用模板数值，所选领袖沿用对应难度的生命。抽样种子可复现本页结果。</p>
+        </details>
       </section>
     </div>
   </main>
@@ -142,6 +168,7 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
 
 const renderDamageChart = mountChart(element<HTMLCanvasElement>('damage-chart'), element('chart-tooltip'), element('chart-reading'), 'damage')
 const renderDpsChart = mountChart(element<HTMLCanvasElement>('dps-chart'), element('dps-chart-tooltip'), element('dps-chart-reading'), 'dps')
+const renderEncounter = mountEncounterView(element<HTMLDetailsElement>('encounter-replay'))
 mountHoverTooltips(app, element('hover-tooltip'))
 const resultContent = element('result-content')
 const allowMotion = matchMedia('(prefers-reduced-motion: no-preference)')
@@ -513,6 +540,7 @@ function refresh(animateResult = false) {
   }
   alignSectionHighlights()
   renderResult(animateResult)
+  renderEncounter(current().boss)
 }
 
 const byName = new Intl.Collator('zh-CN')

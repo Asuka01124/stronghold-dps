@@ -496,6 +496,49 @@ thead th, tbody td:nth-child(2) { color: var(--muted); }
 .share-error:empty { display: none; }
 .share-preview { display: grid; gap: 8px; }
 #import-summary { overflow-wrap: anywhere; }
+
+#encounter-replay { min-width: 0; }
+.encounter-settings, .encounter-time {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-block: 8px;
+}
+.encounter-settings label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; }
+.encounter-settings :is(input, select) {
+  max-width: 100%; min-height: 34px; padding: 3px 6px;
+  border: 1px solid #d9d9d9; border-radius: 4px;
+}
+#encounter-seed { width: 8.5em; }
+#encounter-trigger-time { width: 5.5em; }
+.encounter-time input { flex: 1 1 100px; min-width: 0; min-height: 36px; padding: 0; accent-color: #1c65a3; }
+.encounter-time output { min-width: 5.2em; text-align: end; }
+#encounter-map {
+  position: relative; isolation: isolate; width: 100%; margin-block: 10px;
+  border: 1px solid #d5dbe0; border-radius: 4px; overflow: hidden;
+}
+#encounter-tiles, #encounter-marks { position: absolute; inset: 0; }
+#encounter-tiles { display: grid; gap: 1px; background: #d5dbe0; }
+#encounter-tiles > span { background: #f1f4f6; }
+#encounter-tiles > .encounter-wall { background: #dce2e6; }
+#encounter-tiles > .encounter-deploy { background: #fff; }
+#encounter-tiles > .encounter-entrance { background: #f4d9d7; }
+#encounter-tiles > .encounter-exit { background: #c9e2f9; }
+.encounter-dot {
+  position: absolute; transform: translate(-50%, -50%);
+  width: clamp(6px, 1vw, 11px); aspect-ratio: 1; border-radius: 50%;
+  background: #15578e; box-shadow: 0 0 0 1px white;
+}
+.encounter-dot[data-motion="FLY"] { border-radius: 1px; background: white; border: 2px solid #15578e; }
+.encounter-dot[data-rank="BOSS"] { z-index: 1; border-color: #9f2b3d; color: #9f2b3d; box-shadow: 0 0 0 1px currentColor; }
+.encounter-dot[data-rank="BOSS"][data-motion="WALK"] { background: #9f2b3d; }
+.encounter-records { max-height: 19rem; overflow: auto; margin-block: 12px; }
+.encounter-records table { width: 100%; border-collapse: collapse; text-align: start; }
+.encounter-records th {
+  position: sticky; top: 0; z-index: 1; background: #fff; text-align: start; font-weight: 500;
+}
+.encounter-records :is(th, td) { padding: 5px 6px; border-bottom: 1px solid #ececec; }
+.encounter-records :is(th, td):is(:first-child, :nth-child(3), :last-child) { white-space: nowrap; }
+.encounter-records :is(th, td):last-child { text-align: end; }
+.encounter-records .encounter-future { color: var(--muted); background: #fafafa; }
+#encounter-controls { overflow-wrap: anywhere; }
 .rules dd { color: var(--muted); font-size: var(--font-base); }
 .rules dt:first-child { margin-top: 4px; }
 .rules dt { margin-top: 18px; }

@@ -1,4 +1,5 @@
 import seasonUrl from './data/season.json?url'
+import type { EncounterLevel, EncounterTarget } from './encounter-model'
 
 export type Skill = {
   id: string; code: string; name: string; level: number; description: string; duration: number
@@ -41,6 +42,8 @@ type Catalog = {
   version: { revision: string; clientVersion: string; dataVersion: string }
   roman: string[]; operators: Record<string, Operator>; targets: Record<string, Target>
   targetGroups: Record<string, { name: string; targets: string[] }>
+  encounterTargets: Record<string, EncounterTarget>
+  encounterLevels: Record<string, EncounterLevel>
   gear: Record<string, Gear>; modules: Record<string, Module>; bonds: Record<string, Bond>
   strategies: Strategy[]; commands: Strategy[]; commandAttack: number
 }

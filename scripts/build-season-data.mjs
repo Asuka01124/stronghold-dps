@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { buildEncounters } from './build-encounter-data.mjs'
 
 const input = process.argv[2]
 assert(input, '请提供卫戍赛季整理数据目录')
@@ -272,6 +273,7 @@ const command = params(buffs.aceffect_band_17[0].blackboard)
 assert(Object.keys(operators).length === 218 && Object.keys(gear).length === 117)
 const output = {
   version, roman, operators, targets, targetGroups, gear, modules: seasonModules, bonds: seasonBonds,
+  ...buildEncounters(read('levels'), encounters, enemies, targets, process.argv[3]),
   strategies: Object.values(bands).map(row => strategy(row, row.bandDesc)),
   commands: Object.values(commands).map(row => strategy(row, row.skillDesc)),
   commandAttack: command.atk_per_cnt,
