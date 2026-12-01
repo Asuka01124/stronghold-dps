@@ -67,14 +67,29 @@ export const modeledSkills = new Set([
   'skchr_acrbot_1', 'skchr_wisdel_1', 'skchr_wisdel_2', 'skchr_wisdel_3', 'skchr_heyak_2', 'skchr_amgoat_3', 'skchr_oxi_3',
   'skchr_irene_2', 'skchr_irene_3', 'skchr_surtr_2', 'skchr_surtr_3', 'skchr_blkkgt_2', 'skchr_blkkgt_3',
 ])
-export const modeledBonds = new Map<string, { stacks?: number; count?: number }>([
+export type BondTiers = { basicLabel: string; enhancedCount: number; enhancedLabel: string }
+
+const stead = bonds.steadShip.values!
+const raid = bonds.raidShip.values!
+
+export const modeledBonds = new Map<string, {
+  stacks?: number; count?: number; toggle?: { tooltip: string }; tiers?: BondTiers
+}>([
   ['skillfulShip', { stacks: 270 }],
   ['arcaneShip', { stacks: 200 }],
   ['preciShip', { stacks: 0 }],
-  ['steadShip', { count: bonds.steadShip.values!.power_bond_char_cnt }],
-  ['raidShip', { stacks: bonds.raidShip.values!.power_bond_stack_cnt }],
-  ['emptyShip', {}],
-  ['suntShip', {}],
+  ['steadShip', {
+    count: stead.power_bond_char_cnt,
+    toggle: { tooltip: `选中按 ${stead.power_bond_char_cnt} 人档计算，目标持续受到 ${Math.round((stead.damage_scale - 1) * 100)}% 脆弱。` },
+  }],
+  ['raidShip', {
+    stacks: raid.power_bond_stack_cnt,
+    toggle: { tooltip: `选中按达到 ${raid.power_bond_stack_cnt} 层计算，所有干员攻速 +${raid.power_attack_speed}。` },
+  }],
+  ['emptyShip', { toggle: { tooltip: `${bonds.emptyShip.count} 人激活。\n${bonds.emptyShip.description}` } }],
+  ['suntShip', {
+    tiers: { basicLabel: '名精锐 · 攻击', enhancedCount: bonds.suntShip.values!.ex_char_cnt, enhancedLabel: '名精锐及以上 · 减耗' },
+  }],
   ['lethaniaShip', { stacks: 0 }],
 ])
 export const commandStrategy = 'aceffect_band_17'

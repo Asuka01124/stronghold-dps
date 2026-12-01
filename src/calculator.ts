@@ -147,11 +147,17 @@ export function readScenario(input: unknown): Scenario | null {
   if (raw.bondSettings && typeof raw.bondSettings === 'object' && !Array.isArray(raw.bondSettings)) {
     result.bondSettings = {}
     for (const [id, setting] of Object.entries(raw.bondSettings)) {
-      if (modeledBonds.has(id) && setting && typeof setting === 'object') {
-        if (modeledBonds.get(id)?.stacks !== undefined && typeof setting.stacks === 'number' &&
-            setting.stacks > bondNumberFields.stacks[1]) return null
-        const bond = readBond(id, setting.count, setting.stacks)
-        if (id !== 'steadShip' || bond.count >= bonds.steadShip.count) result.bondSettings[id] = bond
+      const model = modeledBonds.get(id)
+      if (!model || !setting || typeof setting !== 'object') continue
+      if (model.stacks !== undefined && typeof setting.stacks === 'number' &&
+          setting.stacks > bondNumberFields.stacks[1]) return null
+      const bond = readBond(id, setting.count, setting.stacks)
+      if (model.toggle) {
+        const enabled = defaultBond(id)
+        if (bond.count < enabled.count || bond.stacks < enabled.stacks) continue
+        result.bondSettings[id] = enabled
+      } else if (!model.tiers || bond.count >= bonds[id].count) {
+        result.bondSettings[id] = bond
       }
     }
   }
@@ -227,11 +233,8 @@ function bondEffect(scenario: Scenario, id: string, { count, stacks }: BondSetti
       return count >= data.power_bond_char_cnt
         ? { fragility: data.damage_scale - 1 }
         : {}
-    case 'raidShip': {
-      const speed = stacks >= data.power_bond_stack_cnt ? data.power_attack_speed : 0
-      const attack = hasBond(scenario, id) ? data.base_atk + stacks * data.atk_per_stack : 0
-      return { speed, attack }
-    }
+    case 'raidShip':
+      return stacks >= data.power_bond_stack_cnt ? { speed: data.power_attack_speed } : {}
     case 'emptyShip':
       if (!hasBond(scenario, id)) return {}
       return { damage: scenario.elite ? data.damage_scale_extra : data.damage_scale_normal }

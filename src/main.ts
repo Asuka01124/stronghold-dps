@@ -4,7 +4,7 @@ import {
   profile, selectedSkill, selectOperator, slotCount, sourceLinks, unavailable, updateProfile,
   type BondSetting, type Result, type Scenario,
 } from './calculator'
-import { bonds, bosses, carrionStrategy, catalog, equipment, modeledBonds, modeledSkills, modeledStrategies, modules, operators, strategies } from './catalog'
+import { bonds, bosses, carrionStrategy, catalog, equipment, modeledBonds, modeledSkills, modeledStrategies, modules, operators, strategies, type BondTiers } from './catalog'
 import { mountChart } from './chart'
 import { mountHoverTooltips } from './tooltip'
 import { readScenarioCode, writeScenarioCode } from './scenario-share'
@@ -246,45 +246,45 @@ function bondInput(id: string, key: keyof BondSetting, value: number) {
 }
 
 const bondIds = [...modeledBonds.keys(), ...Object.keys(bonds).filter(id => !modeledBonds.has(id))]
+const bondParameterIds = [...modeledBonds.keys()].filter(id => !modeledBonds.get(id)?.toggle)
 
 const strategyIds = [...modeledStrategies, ...Object.keys(strategies).filter(id => !modeledStrategies.has(id))]
 
 function selectionTag(kind: 'bond' | 'strategy', id: string, { name, description }: { name: string; description: string }, selected: boolean, modeled: boolean) {
-  const title = escape(modeled ? description : `待建模\n${description}`)
+  const toggle = kind === 'bond' ? modeledBonds.get(id)?.toggle : undefined
+  const title = escape(modeled ? toggle?.tooltip ?? description : `待建模\n${description}`)
   const style = modeled ? 'selection-tag' : 'selection-tag selection-tag--pending'
   if (kind === 'bond' && !modeled) {
     return `<span class="${style}" tabindex="0" data-tooltip="${title}">${escape(name)}</span>`
   }
-  const controls = kind === 'bond' ? ` aria-controls="bond-parameter-${id}"` : ''
+  const controls = kind === 'bond' && !toggle ? ` aria-controls="bond-parameter-${id}"` : ''
   return `<button class="${style}" type="button" data-action="${kind}-toggle" data-id="${id}"
     aria-pressed="${selected}"${controls} data-tooltip="${title}"><span class="selection-tag-mark" aria-hidden="true"></span>${escape(name)}</button>`
 }
 
-const steadBaseCount = bonds.steadShip.count
-const steadFragilityCount = bonds.steadShip.values!.power_bond_char_cnt
-
-function steadTier(count: number) {
-  return count >= steadFragilityCount ? steadFragilityCount : steadBaseCount
+function bondTierCount(id: string, count: number, tiers: BondTiers) {
+  return count >= tiers.enhancedCount ? tiers.enhancedCount : bonds[id].count
 }
 
-function steadTierPicker(count: number) {
-  const selected = steadTier(count)
-  const tiers = [
-    { value: steadBaseCount, label: `${steadBaseCount} 人 · 基础` },
-    { value: steadFragilityCount, label: `${steadFragilityCount} 人以上 · 脆弱` },
+function bondTierPicker(id: string, count: number, tiers: BondTiers) {
+  const selected = bondTierCount(id, count, tiers)
+  const options = [
+    { value: bonds[id].count, label: tiers.basicLabel },
+    { value: tiers.enhancedCount, label: tiers.enhancedLabel },
   ]
-  return `<div class="bond-controls" role="radiogroup" aria-label="坚守档位">
-    ${tiers.map(({ value, label }) => `<label class="bond-tier">
-      <input type="radio" name="stead-tier" id="stead-tier-${value}" value="${value}"${value === selected ? ' checked' : ''} />
-      <span class="bond-control"><span class="bond-tier-mark" aria-hidden="true">✓</span>${label}</span>
+  return `<div class="bond-controls" role="radiogroup" aria-label="${escape(bonds[id].name)}档位">
+    ${options.map(({ value, label }) => `<label class="bond-tier">
+      <input type="radio" name="bond-tier-${id}" id="bond-tier-${id}-${value}" data-bond-tier="${id}" value="${value}"${value === selected ? ' checked' : ''} />
+      <span class="bond-control"><span class="bond-tier-mark" aria-hidden="true">✓</span>${value} ${label}</span>
     </label>`).join('')}
   </div>`
 }
 
 function bondParameters(id: string, setting?: BondSetting) {
   const values = setting ?? defaultBond(id)
-  const hasStacks = modeledBonds.get(id)?.stacks !== undefined
-  const fields = id === 'steadShip' ? steadTierPicker(values.count) : `<div class="bond-controls">
+  const model = modeledBonds.get(id)!
+  const hasStacks = model.stacks !== undefined
+  const fields = model.tiers ? bondTierPicker(id, values.count, model.tiers) : `<div class="bond-controls">
     ${hasStacks ? bondInput(id, 'stacks', values.stacks) : ''}
     ${bondInput(id, 'count', values.count)}
   </div>
@@ -351,9 +351,9 @@ function renderControls() {
           ${bondIds.map(id => selectionTag('bond', id, bonds[id], Boolean(scenario.bondSettings[id]), modeledBonds.has(id))).join('')}
         </div>
         <section class="bond-parameters" id="bond-parameters" aria-labelledby="bond-parameters-title">
-          <h4 id="bond-parameters-title">生效参数</h4>
+          <h4 id="bond-parameters-title">可改参数</h4>
           <div class="bond-parameter-list">
-            ${Array.from(modeledBonds.keys(), id => bondParameters(id, scenario.bondSettings[id])).join('')}
+            ${bondParameterIds.map(id => bondParameters(id, scenario.bondSettings[id])).join('')}
           </div>
         </section>
       </div>
@@ -421,16 +421,18 @@ function updateResult() {
   const b = state.b ? calculate(state.b) : null
   const result = state.editing === 'b' ? b : a
   const skill = selectedSkill(scenario)
-  const enabledBonds: string[] = []
-  for (const id of modeledBonds.keys()) {
-    const enabled = Boolean(scenario.bondSettings[id])
-    element(`bond-parameter-${id}`).hidden = !enabled
-    if (enabled) enabledBonds.push(bonds[id].name)
+  const enabledBonds = [...modeledBonds.keys()].filter(id => scenario.bondSettings[id])
+  for (const id of bondParameterIds) {
+    const setting = scenario.bondSettings[id]
+    element(`bond-parameter-${id}`).hidden = !setting
+    const tiers = modeledBonds.get(id)?.tiers
+    if (setting && tiers) {
+      const count = bondTierCount(id, setting.count, tiers)
+      element<HTMLInputElement>(`bond-tier-${id}-${count}`).checked = true
+    }
   }
-  element('bond-selection-summary').textContent = enabledBonds.join(' · ')
-  element('bond-parameters').hidden = enabledBonds.length === 0
-  const stead = scenario.bondSettings.steadShip
-  if (stead) element<HTMLInputElement>(`stead-tier-${steadTier(stead.count)}`).checked = true
+  element('bond-selection-summary').textContent = enabledBonds.map(id => bonds[id].name).join(' · ')
+  element('bond-parameters').hidden = !bondParameterIds.some(id => scenario.bondSettings[id])
   const carrionSelected = scenario.strategy === carrionStrategy.id
   element('carrion-parameters').hidden = !carrionSelected
   if (carrionSelected) {
@@ -1048,11 +1050,11 @@ app.addEventListener('click', event => {
     case 'bond-toggle': {
       const id = button.dataset.id!
       const selected = !scenario.bondSettings[id]
-      const parameter = element(`bond-parameter-${id}`)
-      for (const animation of parameter.getAnimations()) animation.cancel()
+      const parameter = document.getElementById(`bond-parameter-${id}`)
+      parameter?.getAnimations().forEach(animation => animation.cancel())
       if (selected) {
         const setting = defaultBond(id)
-        for (const field of parameter.querySelectorAll<HTMLInputElement>('[data-bond-field]')) {
+        for (const field of parameter?.querySelectorAll<HTMLInputElement>('[data-bond-field]') ?? []) {
           const key = field.dataset.bondField as keyof BondSetting
           if (Number.isFinite(field.valueAsNumber) && (key !== 'stacks' || field.validity.valid)) {
             setting[key] = field.valueAsNumber
@@ -1064,7 +1066,7 @@ app.addEventListener('click', event => {
       }
       button.setAttribute('aria-pressed', String(selected))
       renderResult()
-      if (selected && allowMotion.matches) {
+      if (selected && parameter && allowMotion.matches) {
         parameter.animate([
           { opacity: 0, transform: 'translateY(6px)' },
           { opacity: 1, transform: 'translateY(0)' },
@@ -1111,6 +1113,30 @@ app.addEventListener('click', event => {
   }
 })
 
+function setBondError(error: HTMLElement, message: string) {
+  const hadMessage = Boolean(error.textContent)
+  if (!hadMessage && !message) return
+
+  const from = hadMessage ? Number(getComputedStyle(error).opacity) : 0
+  for (const animation of error.getAnimations()) animation.cancel()
+
+  const to = message ? 1 : 0
+  if (!allowMotion.matches || from === to) {
+    error.textContent = message
+    return
+  }
+
+  if (message && error.textContent !== message) error.textContent = message
+  const animation = error.animate([{ opacity: from }, { opacity: to }], {
+    duration: 140, easing: message ? 'ease-out' : 'ease-in', fill: 'both',
+  })
+  animation.onfinish = () => {
+    if (animation.playState !== 'finished') return
+    if (!message) error.textContent = ''
+    animation.cancel()
+  }
+}
+
 function updateBondInput(input: HTMLInputElement, commit = false) {
   const id = input.dataset.bond
   const key = input.dataset.bondField as keyof BondSetting
@@ -1125,12 +1151,12 @@ function updateBondInput(input: HTMLInputElement, commit = false) {
     bondErrorTimers.delete(error)
     if (!input.validity.valid) {
       const reason = value > max ? `上限为 ${max} 层` : `层数须为 ${min} 至 ${max} 的整数`
-      error.textContent = `${reason}，已保留 ${setting.stacks} 层。`
+      setBondError(error, `${reason}，已保留 ${setting.stacks} 层。`)
       if (commit) {
         input.value = String(setting.stacks)
         input.removeAttribute('aria-invalid')
         bondErrorTimers.set(error, setTimeout(() => {
-          error.textContent = ''
+          setBondError(error, '')
           bondErrorTimers.delete(error)
         }, 2000))
       } else {
@@ -1138,7 +1164,7 @@ function updateBondInput(input: HTMLInputElement, commit = false) {
       }
       return true
     }
-    error.textContent = ''
+    setBondError(error, '')
     input.removeAttribute('aria-invalid')
   }
   if (Number.isFinite(value)) setting[key] = Math.round(clamp(value, min, max))
@@ -1181,8 +1207,9 @@ app.addEventListener('input', event => {
 app.addEventListener('change', event => {
   const input = event.target
   if (!(input instanceof HTMLInputElement)) return
-  if (input.name === 'stead-tier') {
-    const setting = current().bondSettings.steadShip
+  const tierBond = input.dataset.bondTier
+  if (tierBond) {
+    const setting = current().bondSettings[tierBond]
     if (setting) {
       setting.count = Number(input.value)
       renderResult()
