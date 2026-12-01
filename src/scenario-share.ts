@@ -9,6 +9,7 @@ const defaults: Partial<Scenario> = {
   overloadHits: 4, heyakHitGapFrames: 0, trackHp: false,
   talulahWaveHits: 1, talulahFlightFrames: 0, talulahTrail: false, surtrBlocked: false, degenbrecherBlocked: false,
   support: '', supportAttack: null,
+  carrionStacks: 0,
 }
 const fields = Object.keys(defaults) as (keyof Scenario)[]
 const bondIds = ['skillfulShip', 'arcaneShip', 'preciShip', 'steadShip', 'raidShip', 'emptyShip', 'suntShip', 'lethaniaShip']

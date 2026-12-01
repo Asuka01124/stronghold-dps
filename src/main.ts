@@ -1,10 +1,10 @@
 import './style.css'
 import {
-  bondNumberFields, bossFps, calculate, clamp, defaultBond, example,
+  bondNumberFields, bossFps, calculate, clamp, defaultBond, example, numberFields,
   profile, selectedSkill, selectOperator, slotCount, sourceLinks, unavailable, updateProfile,
   type BondSetting, type Result, type Scenario,
 } from './calculator'
-import { bonds, bosses, catalog, equipment, modeledBonds, modeledSkills, modeledStrategy, modules, operators, strategies } from './catalog'
+import { bonds, bosses, carrionStrategy, catalog, equipment, modeledBonds, modeledSkills, modeledStrategies, modules, operators, strategies } from './catalog'
 import { mountChart } from './chart'
 import { mountHoverTooltips } from './tooltip'
 import { readScenarioCode, writeScenarioCode } from './scenario-share'
@@ -20,6 +20,7 @@ function restoreState(): State | null {
 
 let state: State = restoreState() ?? { a: example(), b: null, editing: 'a' }
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
+const bondErrorTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>()
 const current = () => state.editing === 'b' && state.b ? state.b : state.a
 const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 })
@@ -83,6 +84,7 @@ app.innerHTML = `
         <dt>裂潮、无声的嘲笑与熔核巨影</dt><dd>裂潮和无声的嘲笑按单次释放的动画窗口估算。无声的嘲笑对被阻挡的目标斩击三段，其他情况两段。熔核巨影按全程攻击当前一个目标计算。</dd>
         <dt>目标血量</dt><dd>默认固定目标血量。逐段扣血的方案中，胄按当前血量应用减伤。DPS 用完整计算窗口作分母。其他领袖采用面板防抗。</dd>
         <dt>计算范围</dt><dd>已接入大丑一技能、维什戴尔三个技能、霍尔海雅二技能、艾雅法拉和塔露拉三技能，以及艾丽妮、史尔特尔和锏的二、三技能。伤害按当前面板、已选模组和盟约结算。精准狙击镜按全部触发计算。莱塔尼亚只计本体加攻。</dd>
+        <dt>食腐之蝶</dt><dd>按主输出开技能时已经获得的层数计算，加攻覆盖整个计算窗口。</dd>
         <dt>辅助干员</dt><dd>按赛季精锐技能结算。默认辅助与主输出同时开技能，站位满足生效条件。鼓舞按主输出取攻击力时的技能覆盖结算，易伤按命中时的覆盖结算。铃兰和坚守的通用脆弱取较高值，只影响物理和法术伤害。</dd>
         <dt>参考资料 · ${catalog.version.clientVersion}</dt><dd class="source-list">${sourceLinks.map(([label, href]) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('')}</dd>
       </dl>
@@ -110,10 +112,10 @@ app.innerHTML = `
             <section class="result-section" aria-labelledby="dps-trend-title">
               <div class="subheading">
                 <h3 id="dps-trend-title">DPS 变化</h3>
-                <div class="chart-legend"><span>最近 1 秒</span><div class="chart-legend" id="dps-legend" hidden></div></div>
+                <div class="chart-legend"><span>最近 1 秒 · 平滑</span><div class="chart-legend" id="dps-legend" hidden></div></div>
               </div>
               <div class="chart">
-                <canvas id="dps-chart" role="img" aria-label="最近一秒的 DPS 随时间变化" aria-describedby="chart-keyboard" tabindex="0"></canvas>
+                <canvas id="dps-chart" role="img" aria-label="最近一秒的 DPS 随时间变化（已平滑）" aria-describedby="chart-keyboard" tabindex="0"></canvas>
                 <span class="tooltip chart-tooltip" id="dps-chart-tooltip" aria-hidden="true" hidden></span>
                 <span class="chart-accessible" id="dps-chart-reading" role="status"></span>
               </div>
@@ -191,6 +193,10 @@ function isPlainPicker(key: string) {
   return key === 'operator' || key === 'boss' || key === 'support' || key.startsWith('gear-')
 }
 
+function pickerScrollButton(label: string) {
+  return `<button class="picker-scroll-next" type="button" data-action="picker-scroll-next" aria-label="查看更多${label}" hidden><i class="chevron" aria-hidden="true"></i></button>`
+}
+
 function inlinePicker(key: string, label: string, content: string, className = 'picker-trigger') {
   const headerAction = className === 'header-action'
   const plain = isPlainPicker(key)
@@ -209,9 +215,7 @@ function inlinePicker(key: string, label: string, content: string, className = '
     <div id="picker-${key}" class="picker-panel${gear ? ' gear-popover' : ''}" data-picker-panel hidden>
       ${searchInPanel ? search : ''}
       ${filter ? `<div class="picker-list-heading"><span>${key === 'reference' ? '资料列表' : label + '列表'}</span><div data-picker-filter></div></div>` : ''}
-      ${plain && !gear ? `<div class="picker-list-frame">${list}
-        <button class="picker-scroll-next" type="button" data-action="picker-scroll-next" aria-label="查看更多${label}" hidden><i class="chevron" aria-hidden="true"></i></button>
-      </div>` : list}
+      ${plain && !gear ? `<div class="picker-list-frame">${list}${pickerScrollButton(label)}</div>` : list}
     </div>
   </div>`
 }
@@ -232,13 +236,18 @@ function pickerField(key: string, label: string, value: string) {
 
 function bondInput(id: string, key: keyof BondSetting, value: number) {
   const [min, max] = bondNumberFields[key]
-  const label = `${bonds[id].name}${key === 'count' ? '在场人数' : '层数'}`
-  return `<label class="number-input bond-value bond-value--${key}"><input type="number" data-bond="${id}" data-bond-field="${key}" min="${min}" max="${max}" step="1" value="${value}" aria-label="${escape(label)}" /><span>${key === 'count' ? '人' : '层'}</span></label>`
+  const isStack = key === 'stacks'
+  const label = `${bonds[id].name}${isStack ? `层数（上限 ${max} 层）` : '在场人数'}`
+  const description = isStack ? ` aria-describedby="bond-error-${id}"` : ''
+  return `<label class="bond-control bond-value bond-value--${key}">
+    <input type="number" data-bond="${id}" data-bond-field="${key}" min="${min}" max="${max}" step="1" value="${value}" aria-label="${escape(label)}"${description} />
+    <span>${isStack ? `/ ${max} 层` : '人'}</span>
+  </label>`
 }
 
 const bondIds = [...modeledBonds.keys(), ...Object.keys(bonds).filter(id => !modeledBonds.has(id))]
 
-const strategyIds = [modeledStrategy, ...Object.keys(strategies).filter(id => id !== modeledStrategy)]
+const strategyIds = [...modeledStrategies, ...Object.keys(strategies).filter(id => !modeledStrategies.has(id))]
 
 function selectionTag(kind: 'bond' | 'strategy', id: string, { name, description }: { name: string; description: string }, selected: boolean, modeled: boolean) {
   const title = escape(modeled ? description : `待建模\n${description}`)
@@ -251,12 +260,38 @@ function selectionTag(kind: 'bond' | 'strategy', id: string, { name, description
     aria-pressed="${selected}"${controls} data-tooltip="${title}"><span class="selection-tag-mark" aria-hidden="true"></span>${escape(name)}</button>`
 }
 
+const steadBaseCount = bonds.steadShip.count
+const steadFragilityCount = bonds.steadShip.values!.power_bond_char_cnt
+
+function steadTier(count: number) {
+  return count >= steadFragilityCount ? steadFragilityCount : steadBaseCount
+}
+
+function steadTierPicker(count: number) {
+  const selected = steadTier(count)
+  const tiers = [
+    { value: steadBaseCount, label: `${steadBaseCount} 人 · 基础` },
+    { value: steadFragilityCount, label: `${steadFragilityCount} 人以上 · 脆弱` },
+  ]
+  return `<div class="bond-controls" role="radiogroup" aria-label="坚守档位">
+    ${tiers.map(({ value, label }) => `<label class="bond-tier">
+      <input type="radio" name="stead-tier" id="stead-tier-${value}" value="${value}"${value === selected ? ' checked' : ''} />
+      <span class="bond-control"><span class="bond-tier-mark" aria-hidden="true">✓</span>${label}</span>
+    </label>`).join('')}
+  </div>`
+}
+
 function bondParameters(id: string, setting?: BondSetting) {
   const values = setting ?? defaultBond(id)
+  const hasStacks = modeledBonds.get(id)?.stacks !== undefined
+  const fields = id === 'steadShip' ? steadTierPicker(values.count) : `<div class="bond-controls">
+    ${hasStacks ? bondInput(id, 'stacks', values.stacks) : ''}
+    ${bondInput(id, 'count', values.count)}
+  </div>
+  ${hasStacks ? `<p id="bond-error-${id}" class="bond-error" role="status"></p>` : ''}`
   return `<div class="bond-parameter" id="bond-parameter-${id}"${setting ? '' : ' hidden'}>
     <span class="bond-name">${escape(bonds[id].name)}</span>
-    ${modeledBonds.get(id)?.stacks !== undefined ? bondInput(id, 'stacks', values.stacks) : ''}
-    ${bondInput(id, 'count', values.count)}
+    ${fields}
   </div>`
 }
 
@@ -272,6 +307,7 @@ function renderControls() {
   const controls = element('form-controls')
   const bondsOpen = controls.querySelector<HTMLDetailsElement>('#bond-group')?.open ?? true
   const openGroups = Array.from(controls.querySelectorAll('details[open]'), group => group.id)
+  const strategyScroll = controls.querySelector('#strategy-tags')?.scrollTop ?? 0
   element('scenario-tabs').innerHTML = state.b
     ? `<div class="segments small" aria-label="正在编辑的方案">
         <button type="button" data-action="scenario-a" aria-pressed="${state.editing === 'a'}">方案 A</button>
@@ -330,13 +366,25 @@ function renderControls() {
     </details>
     <details id="strategy-group">
       <summary class="section-trigger">${sectionHeading('策略', strategies[scenario.strategy]?.name, 'strategy-selection-summary')}<i class="chevron" aria-hidden="true"></i></summary>
-      <div class="selection-tags" role="group" aria-label="策略列表">
-        ${strategyIds.map(id => selectionTag('strategy', id, strategies[id], scenario.strategy === id, id === modeledStrategy)).join('')}
+      <div class="picker-list-frame strategy-list-frame">
+        <div class="selection-tags picker-list" id="strategy-tags" role="group" aria-label="策略列表" tabindex="0">
+          ${strategyIds.map(id => selectionTag('strategy', id, strategies[id], scenario.strategy === id, modeledStrategies.has(id))).join('')}
+        </div>
+        ${pickerScrollButton('策略')}
+      </div>
+      <div class="effect-parameter" id="carrion-parameters" hidden>
+        <label for="carrion-stacks">开技能时已叠层数</label>
+        <span class="carrion-stack-input">
+          <input id="carrion-stacks" type="number" min="${numberFields.carrionStacks[0]}" max="${numberFields.carrionStacks[1]}"
+            step="1" value="${scenario.carrionStacks}" inputmode="numeric" />
+          <span aria-hidden="true">层</span>
+        </span>
+        <output id="carrion-attack" for="carrion-stacks"></output>
       </div>
     </details>
     <section class="form-group">
       ${pickerField('support', '辅助干员', support ? `${support.name} · ${support.skill.code} ${support.skill.name}` : '')}
-      ${support?.effect === 'inspiration' ? `<label class="support-attack">
+      ${support?.effect === 'inspiration' ? `<label class="effect-parameter">
         <span>魔王战斗攻击力</span>
         <input type="number" data-support-attack min="${supportAttackRange[0]}" max="${supportAttackRange[1]}"
           step="1" value="${scenario.supportAttack ?? defaultSupportAttack}" inputmode="numeric" />
@@ -346,6 +394,11 @@ function renderControls() {
   for (const id of openGroups) {
     const group = document.getElementById(id)
     if (group instanceof HTMLDetailsElement) group.open = true
+  }
+  if (openGroups.includes('strategy-group')) {
+    const list = element('strategy-tags')
+    list.scrollTop = strategyScroll
+    updatePickerScrollHint(list)
   }
 }
 
@@ -376,6 +429,14 @@ function updateResult() {
   }
   element('bond-selection-summary').textContent = enabledBonds.join(' · ')
   element('bond-parameters').hidden = enabledBonds.length === 0
+  const stead = scenario.bondSettings.steadShip
+  if (stead) element<HTMLInputElement>(`stead-tier-${steadTier(stead.count)}`).checked = true
+  const carrionSelected = scenario.strategy === carrionStrategy.id
+  element('carrion-parameters').hidden = !carrionSelected
+  if (carrionSelected) {
+    const bonus = scenario.carrionStacks * carrionStrategy.attackPerStack * 100
+    element('carrion-attack').textContent = `攻击力 +${number.format(bonus)}%`
+  }
   element('mobile-dps').textContent = result ? dps.format(result.dps) : '—'
   const breakdown = element('damage-caption').closest('details')!
   element('result-charts').hidden = breakdown.hidden = result === null
@@ -465,7 +526,7 @@ const targetGroups: FieldChoice[] = [
 ]
 type Picker = {
   key: string; root: HTMLElement; button: HTMLButtonElement; panel: HTMLElement
-  search: HTMLInputElement; group: string; list: HTMLElement; scrollNext: HTMLButtonElement | null
+  search: HTMLInputElement; group: string; list: HTMLElement
 }
 type PickerView = { group: string; query: string; scrollTop: number }
 const openPickers = new Map<string, Picker>()
@@ -495,19 +556,16 @@ function operatorRow(id: string) {
 
 function pickerRows(key: string, group: string): PickerRow[] {
   if (key === 'operator') return operatorIds.map(operatorRow)
-  if (key === 'support') return [
-    { id: 'none', name: '未选择' },
-    ...Object.entries(supports).map(([id, entry]) => {
-      const { name, skill, effect, value, keyword } = entry
-      const percent = number.format(value * 100) + '%'
-      const description = effect === 'arts' ? '受到的法术伤害 +' + percent
-        : effect === 'fragility' ? percent + ' 脆弱' : '鼓舞等于魔王攻击力的 ' + percent
-      return {
-        id, name: `${name} · ${skill.code} ${skill.name}`, keyword,
-        description: `${description} · ${skill.duration} 秒`,
-      }
-    }),
-  ]
+  if (key === 'support') return Object.entries(supports).map(([id, entry]) => {
+    const { name, skill, effect, value, keyword } = entry
+    const percent = number.format(value * 100) + '%'
+    const description = effect === 'arts' ? '受到的法术伤害 +' + percent
+      : effect === 'fragility' ? percent + ' 脆弱' : '鼓舞等于魔王攻击力的 ' + percent
+    return {
+      id, name: `${name} · ${skill.code} ${skill.name}`, keyword,
+      description: `${description} · ${skill.duration} 秒`,
+    }
+  })
   if (key === 'examples') return ['acrbot', 'wisdel', 'heyak', 'chess_char_4_02_a', 'chess_char_6_16_a',
     'chess_char_5_03_a', 'chess_char_6_13_a', 'chess_char_6_14_a'].map(operatorRow)
   if (key === 'boss') {
@@ -538,10 +596,11 @@ function pickerRows(key: string, group: string): PickerRow[] {
   }))
 }
 
-function updatePickerScrollHint({ list, scrollNext }: Picker) {
-  if (!scrollNext) return
+function updatePickerScrollHint(list: HTMLElement) {
+  const scrollNext = list.nextElementSibling
+  if (!(scrollNext instanceof HTMLButtonElement) || !scrollNext.matches('.picker-scroll-next')) return
   const atEnd = list.scrollHeight - list.clientHeight - list.scrollTop <= 1
-  if (atEnd && scrollNext === document.activeElement) list.querySelector<HTMLElement>('.picker-row:last-child')?.focus({ preventScroll: true })
+  if (atEnd && scrollNext === document.activeElement) list.querySelector<HTMLButtonElement>('button:last-child')?.focus({ preventScroll: true })
   scrollNext.hidden = atEnd
 }
 
@@ -550,7 +609,7 @@ function renderPicker(picker: Picker) {
   const query = search.value.trim().toLowerCase()
   const scenario = current()
   const selection = key === 'operator' ? scenario.operator : key === 'boss' ? scenario.boss
-    : key === 'support' ? scenario.support || 'none'
+    : key === 'support' ? scenario.support
       : key.startsWith('gear-') ? scenario.gear[Number(key.slice(5))] ?? 'none' : ''
   const reference = key === 'reference'
   const plain = isPlainPicker(key)
@@ -566,7 +625,7 @@ function renderPicker(picker: Picker) {
   }
   list.innerHTML = rows.map(renderRow).join('') || `<p class="empty" role="status">${key === 'operator' ? '没有匹配的干员' : '没有匹配的记录'}</p>`
   list.scrollTop = 0
-  updatePickerScrollHint(picker)
+  updatePickerScrollHint(list)
 }
 
 function closePicker(picker: Picker, restoreFocus = false) {
@@ -608,7 +667,6 @@ function openPicker(button: HTMLButtonElement, view?: PickerView) {
   const search = root.querySelector<HTMLInputElement>('[data-picker-search]')!
   const panel = root.querySelector<HTMLElement>('[data-picker-panel]')!
   const list = root.querySelector<HTMLElement>('[data-picker-list]')!
-  const scrollNext = root.querySelector<HTMLButtonElement>('.picker-scroll-next')
   let group = ''
   if (key === 'reference') group = referenceGroups[0].id
   else if (key === 'boss') {
@@ -616,7 +674,7 @@ function openPicker(button: HTMLButtonElement, view?: PickerView) {
     group = bosses[boss].kind === 'enemy' ? 'enemy'
       : boss === 'trainingDummy' ? 'mode_multi_abyss' : boss.split(':')[0]
   }
-  const picker = { key, root, button, panel, search, group: view?.group ?? group, list, scrollNext }
+  const picker = { key, root, button, panel, search, group: view?.group ?? group, list }
   openPickers.set(key, picker)
   renderPickerFilter(picker)
   button.setAttribute('aria-expanded', 'true')
@@ -627,7 +685,7 @@ function openPicker(button: HTMLButtonElement, view?: PickerView) {
   if (panelIsGear(picker)) placeGearPicker(picker)
   if (view) {
     list.scrollTop = view.scrollTop
-    updatePickerScrollHint(picker)
+    updatePickerScrollHint(list)
   } else search.focus({ preventScroll: true })
 }
 
@@ -791,8 +849,14 @@ function dismissOutsideDropdowns(event: Event) {
 document.addEventListener('pointerdown', dismissOutsideDropdowns)
 document.addEventListener('focusin', dismissOutsideDropdowns)
 app.addEventListener('scroll', event => {
-  const picker = event.target instanceof Node ? pickerContaining(event.target) : undefined
-  if (picker && event.target === picker.list) updatePickerScrollHint(picker)
+  const list = event.target
+  if (list instanceof HTMLElement && list.matches('.picker-list-frame > .picker-list')) updatePickerScrollHint(list)
+}, true)
+app.addEventListener('toggle', event => {
+  const group = event.target
+  if (group instanceof HTMLDetailsElement && group.id === 'strategy-group' && group.open) {
+    updatePickerScrollHint(element('strategy-tags'))
+  }
 }, true)
 // 灰底的上下边缘落在同一组屏幕像素边界上，缩放时标题高度不会差一像素。
 function alignSectionHighlights() {
@@ -816,8 +880,9 @@ window.addEventListener('resize', () => {
   if (field) placeFieldMenu(field)
   for (const picker of openPickers.values()) {
     if (panelIsGear(picker)) placeGearPicker(picker)
-    updatePickerScrollHint(picker)
+    updatePickerScrollHint(picker.list)
   }
+  if (element<HTMLDetailsElement>('strategy-group').open) updatePickerScrollHint(element('strategy-tags'))
 })
 
 app.addEventListener('pointermove', event => {
@@ -840,7 +905,9 @@ function resetImportPreview() {
 function renderImportPreview() {
   const imported = readScenarioCode(importCode.value)
   const invalid = !imported && importCode.value.trim() !== ''
-  element('import-error').textContent = invalid ? '无法读取方案码，请确认已完整复制。' : ''
+  element('import-error').textContent = invalid
+    ? `无法读取方案码。请确认已完整复制，且盟约层数未超过 ${bondNumberFields.stacks[1]} 层。`
+    : ''
   importCode.setAttribute('aria-invalid', String(invalid))
   element('import-preview').hidden = !imported
   if (!imported) return
@@ -953,9 +1020,8 @@ app.addEventListener('click', event => {
     return
   }
   if (action === 'picker-scroll-next') {
-    const picker = pickerContaining(button)
-    if (picker?.scrollNext === button) {
-      const { list } = picker
+    const list = button.previousElementSibling
+    if (list instanceof HTMLElement && list.matches('.picker-list')) {
       list.scrollBy({ top: list.clientHeight, behavior: allowMotion.matches ? 'smooth' : 'auto' })
     }
     return
@@ -987,7 +1053,10 @@ app.addEventListener('click', event => {
       if (selected) {
         const setting = defaultBond(id)
         for (const field of parameter.querySelectorAll<HTMLInputElement>('[data-bond-field]')) {
-          if (Number.isFinite(field.valueAsNumber)) setting[field.dataset.bondField as keyof BondSetting] = field.valueAsNumber
+          const key = field.dataset.bondField as keyof BondSetting
+          if (Number.isFinite(field.valueAsNumber) && (key !== 'stacks' || field.validity.valid)) {
+            setting[key] = field.valueAsNumber
+          }
         }
         scenario.bondSettings[id] = setting
       } else {
@@ -1024,7 +1093,8 @@ app.addEventListener('click', event => {
       } else if (key === 'operator') selectOperator(scenario, id)
       else if (key === 'boss') scenario.boss = id
       else if (key === 'support') {
-        scenario.support = isSupportId(id) ? id : ''
+        if (!isSupportId(id)) return
+        scenario.support = scenario.support === id ? '' : id
         if (scenario.support !== 'civilight') scenario.supportAttack = null
       }
       else scenario.gear[Number(key.slice(5))] = id
@@ -1046,17 +1116,49 @@ function updateBondInput(input: HTMLInputElement, commit = false) {
   const key = input.dataset.bondField as keyof BondSetting
   if (!id || !key) return false
   const setting = current().bondSettings[id]
+  if (!setting) return true
   const [min, max] = bondNumberFields[key]
-  if (Number.isFinite(input.valueAsNumber)) setting[key] = Math.round(clamp(input.valueAsNumber, min, max))
+  const value = input.valueAsNumber
+  if (key === 'stacks') {
+    const error = element(`bond-error-${id}`)
+    clearTimeout(bondErrorTimers.get(error))
+    bondErrorTimers.delete(error)
+    if (!input.validity.valid) {
+      const reason = value > max ? `上限为 ${max} 层` : `层数须为 ${min} 至 ${max} 的整数`
+      error.textContent = `${reason}，已保留 ${setting.stacks} 层。`
+      if (commit) {
+        input.value = String(setting.stacks)
+        input.removeAttribute('aria-invalid')
+        bondErrorTimers.set(error, setTimeout(() => {
+          error.textContent = ''
+          bondErrorTimers.delete(error)
+        }, 2000))
+      } else {
+        input.setAttribute('aria-invalid', 'true')
+      }
+      return true
+    }
+    error.textContent = ''
+    input.removeAttribute('aria-invalid')
+  }
+  if (Number.isFinite(value)) setting[key] = Math.round(clamp(value, min, max))
   if (commit) input.value = String(setting[key])
   renderResult()
   return true
 }
 
 function updateParameterInput(input: HTMLInputElement, commit = false) {
-  if (updateBondInput(input, commit) || !input.hasAttribute('data-support-attack')) return
+  if (updateBondInput(input, commit)) return
   const scenario = current()
-  if (scenario.support !== 'civilight') return
+  if (input.id === 'carrion-stacks' && scenario.strategy === carrionStrategy.id) {
+    if (Number.isFinite(input.valueAsNumber)) {
+      scenario.carrionStacks = Math.round(clamp(input.valueAsNumber, ...numberFields.carrionStacks))
+      renderResult()
+    }
+    if (commit) input.value = String(scenario.carrionStacks)
+    return
+  }
+  if (!input.hasAttribute('data-support-attack') || scenario.support !== 'civilight') return
   if (Number.isFinite(input.valueAsNumber)) {
     const value = Math.round(clamp(input.valueAsNumber, ...supportAttackRange))
     scenario.supportAttack = value === defaultSupportAttack ? null : value
@@ -1077,7 +1179,17 @@ app.addEventListener('input', event => {
 })
 
 app.addEventListener('change', event => {
-  if (event.target instanceof HTMLInputElement) updateParameterInput(event.target, true)
+  const input = event.target
+  if (!(input instanceof HTMLInputElement)) return
+  if (input.name === 'stead-tier') {
+    const setting = current().bondSettings.steadShip
+    if (setting) {
+      setting.count = Number(input.value)
+      renderResult()
+    }
+    return
+  }
+  updateParameterInput(input, true)
 })
 
 

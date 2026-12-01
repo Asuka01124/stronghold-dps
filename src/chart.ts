@@ -32,9 +32,14 @@ function atTime(points: Point[], time: number): number {
 function recentDps({ points, window }: Result): Point[] {
   const lastFrame = Math.round(window * bossFps)
   // 用帧序号计算一秒前的时间，确保恰好离开窗口的命中被扣除。
-  return Array.from({ length: lastFrame + 1 }, (_, frame) => {
-    const time = frame / bossFps
-    return { time, total: atTime(points, time) - atTime(points, (frame - bossFps) / bossFps) }
+  const samples = Array.from({ length: lastFrame + 1 }, (_, frame) =>
+    atTime(points, frame / bossFps) - atTime(points, (frame - bossFps) / bossFps))
+  // 对最近一秒的 DPS 取短时平均，减小单次命中进出窗口造成的锯齿。
+  const smoothingFrames = Math.max(1, Math.round(0.75 * bossFps))
+  let sum = 0
+  return samples.map((value, frame) => {
+    sum += value - (samples[frame - smoothingFrames] ?? 0)
+    return { time: frame / bossFps, total: sum / Math.min(frame + 1, smoothingFrames) }
   })
 }
 

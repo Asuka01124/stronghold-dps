@@ -77,4 +77,6 @@ export const modeledBonds = new Map<string, { stacks?: number; count?: number }>
   ['suntShip', {}],
   ['lethaniaShip', { stacks: 0 }],
 ])
-export const modeledStrategy = 'aceffect_band_17'
+export const commandStrategy = 'aceffect_band_17'
+export const carrionStrategy = { id: 'aceffect_band_11', attackPerStack: 0.2, maxStacks: 10 }
+export const modeledStrategies = new Set([commandStrategy, carrionStrategy.id])

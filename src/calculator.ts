@@ -1,4 +1,4 @@
-import { bosses, bonds, catalog, equipment, modeledBonds, modeledSkills, modeledStrategy, modules, operators, strategies } from './catalog'
+import { bosses, bonds, carrionStrategy, catalog, commandStrategy, equipment, modeledBonds, modeledSkills, modeledStrategies, modules, operators, strategies } from './catalog'
 import { degenbrecherAttackBonus, degenbrecherTimeline } from './degenbrecher'
 import { ireneTimeline } from './irene'
 import { surtrTimeline } from './surtr'
@@ -16,6 +16,7 @@ export type Scenario = {
   talulahWaveHits: number; talulahFlightFrames: number; talulahTrail: boolean
   surtrBlocked: boolean; degenbrecherBlocked: boolean
   support: SupportId | ''; supportAttack: number | null
+  carrionStacks: number
 }
 
 export const sourceLinks = [
@@ -70,6 +71,7 @@ export function example(operator = 'acrbot'): Scenario {
     overloadHits: 4, heyakHitGapFrames: 0, trackHp: false,
     talulahWaveHits: 1, talulahFlightFrames: 0, talulahTrail: false, surtrBlocked: false, degenbrecherBlocked: false,
     support: '', supportAttack: null,
+    carrionStacks: 0,
   }
   updateProfile(scenario, true)
   return scenario
@@ -101,9 +103,10 @@ export const numberFields = {
   hp: [0, 100], eliteCount: [0, 8], extraSpeed: [-80, 600], overloadHits: [0, 4],
   heyakHitGapFrames: [0, 16 * bossFps],
   talulahWaveHits: [0, 13], talulahFlightFrames: [0, 25 * bossFps],
+  carrionStacks: [0, carrionStrategy.maxStacks],
 } as const
 
-export const bondNumberFields = { count: [0, 8], stacks: [0, 10000] } as const
+export const bondNumberFields = { count: [0, 8], stacks: [0, 999] } as const
 
 export function defaultBond(id: string): BondSetting {
   const model = modeledBonds.get(id)!
@@ -145,7 +148,10 @@ export function readScenario(input: unknown): Scenario | null {
     result.bondSettings = {}
     for (const [id, setting] of Object.entries(raw.bondSettings)) {
       if (modeledBonds.has(id) && setting && typeof setting === 'object') {
-        result.bondSettings[id] = readBond(id, setting.count, setting.stacks)
+        if (modeledBonds.get(id)?.stacks !== undefined && typeof setting.stacks === 'number' &&
+            setting.stacks > bondNumberFields.stacks[1]) return null
+        const bond = readBond(id, setting.count, setting.stacks)
+        if (id !== 'steadShip' || bond.count >= bonds.steadShip.count) result.bondSettings[id] = bond
       }
     }
   }
@@ -247,7 +253,7 @@ export function unavailable(scenario: Scenario): string[] {
   const reasons = []
   if (!skill || !modeledSkills.has(skill.id)) reasons.push('所选技能')
   for (const item of worn(scenario)) if (!item.modeled) reasons.push(item.label)
-  if (scenario.strategy && scenario.strategy !== modeledStrategy) reasons.push(strategies[scenario.strategy].name)
+  if (scenario.strategy && !modeledStrategies.has(scenario.strategy)) reasons.push(strategies[scenario.strategy].name)
   return [...new Set(reasons)]
 }
 
@@ -286,7 +292,8 @@ export function calculate(scenario: Scenario): Result | null {
   const volcanoTraitAttack = volcanoBonuses ? Math.floor(volcanoStacks / volcanoBonuses.stacksPerBonus) * volcanoBonuses.attackPerBonus : 0
   const bonusAttack = gear.reduce((sum, item) => sum + (item.attack ?? 0), 0)
     + (scenario.owned ? 0.1 : 0)
-    + (scenario.elite && scenario.strategy === modeledStrategy ? scenario.eliteCount * catalog.commandAttack : 0)
+    + (scenario.elite && scenario.strategy === commandStrategy ? scenario.eliteCount * catalog.commandAttack : 0)
+    + (scenario.strategy === carrionStrategy.id ? scenario.carrionStacks * carrionStrategy.attackPerStack : 0)
     + effects.reduce((sum, effect) => sum + (effect.attack ?? 0), 0)
     + (volcanoBonuses?.talentAttack ?? 0) + volcanoTraitAttack
     + (degenbrecher ? degenbrecherAttackBonus(op, moduleId) : 0)
