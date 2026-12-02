@@ -257,6 +257,8 @@ span.selection-tag--pending { cursor: help; }
 }
 .bond-name { font-size: calc(var(--font-base) + 2px); }
 .bond-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-inline-size: 0; }
+.core-bond-parameter { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.core-bond-parameter .bond-value { --bond-value-width: 4ch; }
 .bond-control {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--bond-control-gap);
   min-block-size: var(--bond-control-height); padding-inline: var(--bond-control-padding);

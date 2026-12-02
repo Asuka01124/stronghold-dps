@@ -5,8 +5,9 @@ import {
   profile, selectedSkill, selectOperator, slotCount, sourceLinks, unavailable, updateProfile, worn,
   type BondSetting, type Result, type Scenario,
 } from './calculator'
-import { bonds, bosses, carrionStrategy, catalog, equipment, modeledBonds, modeledSkills, modeledStrategies, modules, operators, solidarityStrategy, strategies, type BondTiers, type Profile, type Skill } from './catalog'
+import { bonds, bosses, carrionStrategy, catalog, equipment, modeledBonds, modeledSkills, modeledStrategies, modules, operators, solidarityStrategy, strategies, type Profile, type Skill } from './catalog'
 import { mountChart } from './chart'
+import { coreBondSettings, type CoreBondSetting } from './core-bonds'
 import { lapplandLimits, lapplandSkillIds } from './lappland'
 import { morphsLimits, morphsTokenLimit } from './morphs'
 import { mountHoverTooltips } from './tooltip'
@@ -248,30 +249,30 @@ function pickerField(key: string, label: string, value: string, summaryId?: stri
   return inlinePicker(key, label, `<span class="gear-slot-name">${escape(label)}</span>${detail}`)
 }
 
-function bondInput(id: string, key: keyof BondSetting, value: number) {
-  const [min, max] = bondNumberFields[key]
-  const isStack = key === 'stacks'
-  const label = `${bonds[id].name}${isStack ? `层数（上限 ${max} 层）` : '在场人数'}`
-  const description = isStack ? ` aria-describedby="bond-error-${id}"` : ''
-  return `<label class="bond-control bond-value bond-value--${key}">
-    <input type="number" data-bond="${id}" data-bond-field="${key}" min="${min}" max="${max}" step="1" value="${value}" aria-label="${escape(label)}"${description} />
-    <span>${isStack ? `/ ${max} 层` : '人'}</span>
+function bondStackInput(id: string, value: number) {
+  const [min, max] = bondNumberFields.stacks
+  const label = `${bonds[id].name}层数（上限 ${max} 层）`
+  return `<label class="bond-control bond-value bond-value--stacks">
+    <input type="number" data-bond="${id}" min="${min}" max="${max}" step="1" value="${value}"
+      aria-label="${escape(label)}" aria-describedby="bond-error-${id}" />
+    <span>/ ${max} 层</span>
   </label>`
 }
 
 const bondIds = [...modeledBonds.keys(), ...Object.keys(bonds).filter(id => !modeledBonds.has(id))]
-const bondParameterIds = [...modeledBonds.keys()].filter(id => !modeledBonds.get(id)?.toggle)
+const bondParameterIds = [...modeledBonds].flatMap(([id, model]) => model.stacks !== undefined || model.upgrade ? [id] : [])
+const coreParameterIds = Object.keys(coreBondSettings) as CoreBondSetting[]
 
 const strategyIds = [...modeledStrategies, ...Object.keys(strategies).filter(id => !modeledStrategies.has(id))]
 
 function selectionTag(kind: 'bond' | 'strategy' | 'support', id: string, { name, description = '' }: { name: string; description?: string }, selected: boolean, modeled: boolean) {
-  const toggle = kind === 'bond' ? modeledBonds.get(id)?.toggle : undefined
-  const title = escape(modeled ? toggle?.tooltip ?? description : `待建模\n${description}`)
+  const tooltip = kind === 'bond' ? modeledBonds.get(id)?.toggle?.tooltip : undefined
+  const title = escape(modeled ? tooltip ?? description : `待建模\n${description}`)
   const style = modeled ? 'selection-tag' : 'selection-tag selection-tag--pending'
   if (kind === 'bond' && !modeled) {
     return `<span class="${style}" tabindex="0" data-tooltip="${title}">${escape(name)}</span>`
   }
-  const controls = kind === 'bond' && !toggle ? ` aria-controls="bond-parameter-${id}"` : ''
+  const controls = kind === 'bond' && bondParameterIds.includes(id) ? ` aria-controls="bond-parameter-${id}"` : ''
   return `<button class="${style}" type="button" data-action="${kind}-toggle" data-id="${id}"
     aria-pressed="${selected}"${controls} data-tooltip="${title}"><span class="selection-tag-mark" aria-hidden="true"></span>${escape(name)}</button>`
 }
@@ -280,36 +281,43 @@ function supportSelection(scenario: Scenario) {
   return scenario.supports.map(id => supports[id].name).join('、')
 }
 
-function bondTierCount(id: string, count: number, tiers: BondTiers) {
-  return count >= tiers.enhancedCount ? tiers.enhancedCount : bonds[id].count
+function coreBondParameter(key: CoreBondSetting, scenario: Scenario, advance: boolean) {
+  const field = coreBondSettings[key]
+  const value = scenario.coreBonds[key]
+  const hidden = 'advanced' in field && !advance ? ' hidden' : ''
+  return 'max' in field
+    ? `<label class="core-bond-parameter" id="bond-condition-${key}"${hidden}>
+        <span>${field.label}</span>
+        <span class="bond-control bond-value bond-value--stacks">
+          <input data-core-bond="${key}" type="number" min="0" max="${field.max}" step="1" inputmode="numeric" value="${value}">
+          <span aria-hidden="true">${field.unit}</span>
+        </span>
+      </label>`
+    : `<div class="core-bond-parameter" id="bond-condition-${key}"${hidden}>
+        <label class="bond-tier">
+          <input type="checkbox" data-core-bond="${key}"${value ? ' checked' : ''}>
+          <span class="bond-control"><span class="bond-tier-mark" aria-hidden="true">✓</span>${field.label}</span>
+        </label>
+      </div>`
 }
 
-function bondTierPicker(id: string, count: number, tiers: BondTiers) {
-  const selected = bondTierCount(id, count, tiers)
-  const options = [
-    { value: bonds[id].count, label: tiers.basicLabel },
-    { value: tiers.enhancedCount, label: tiers.enhancedLabel },
-  ]
-  return `<div class="bond-controls" role="radiogroup" aria-label="${escape(bonds[id].name)}档位">
-    ${options.map(({ value, label }) => `<label class="bond-tier">
-      <input type="radio" name="bond-tier-${id}" id="bond-tier-${id}-${value}" data-bond-tier="${id}" value="${value}"${value === selected ? ' checked' : ''} />
-      <span class="bond-control"><span class="bond-tier-mark" aria-hidden="true">✓</span>${value} ${label}</span>
-    </label>`).join('')}
-  </div>`
-}
-
-function bondParameters(id: string, setting?: BondSetting) {
+function bondParameters(id: string, scenario: Scenario, setting?: BondSetting) {
   const values = setting ?? defaultBond(id)
-  const model = modeledBonds.get(id)!
-  const hasStacks = model.stacks !== undefined
-  const fields = model.tiers ? bondTierPicker(id, values.count, model.tiers) : `<div class="bond-controls">
-    ${hasStacks ? bondInput(id, 'stacks', values.stacks) : ''}
-    ${bondInput(id, 'count', values.count)}
-  </div>
-  ${hasStacks ? `<p id="bond-error-${id}" class="bond-error" role="status"></p>` : ''}`
+  const { stacks, upgrade } = modeledBonds.get(id)!
+  const label = upgrade ? upgrade.label ?? `${upgrade.count} 人进阶` : ''
+  const advanced = !!upgrade && values.count >= upgrade.count
   return `<div class="bond-parameter" id="bond-parameter-${id}"${setting ? '' : ' hidden'}>
     <span class="bond-name">${escape(bonds[id].name)}</span>
-    ${fields}
+    <div class="bond-controls">
+      ${stacks !== undefined ? bondStackInput(id, values.stacks) : ''}
+      ${upgrade ? `<label class="bond-tier">
+        <input type="checkbox" id="bond-upgrade-${id}" data-bond-upgrade="${id}"
+          aria-label="${escape(`${bonds[id].name} ${label}`)}"${advanced ? ' checked' : ''}>
+        <span class="bond-control"><span class="bond-tier-mark" aria-hidden="true">✓</span>${escape(label)}</span>
+      </label>` : ''}
+      ${coreParameterIds.filter(key => coreBondSettings[key].bond === id).map(key => coreBondParameter(key, scenario, advanced)).join('')}
+    </div>
+    ${stacks !== undefined ? `<p id="bond-error-${id}" class="bond-error" role="status"></p>` : ''}
   </div>`
 }
 
@@ -476,7 +484,7 @@ function renderControls() {
         <section class="bond-parameters" id="bond-parameters" aria-labelledby="bond-parameters-title">
           <h4 id="bond-parameters-title">可改参数</h4>
           <div class="bond-parameter-list">
-            ${bondParameterIds.map(id => bondParameters(id, scenario.bondSettings[id])).join('')}
+            ${bondParameterIds.map(id => bondParameters(id, scenario, scenario.bondSettings[id])).join('')}
           </div>
         </section>
         <label class="effect-parameter" id="active-bond-parameter" hidden>
@@ -587,11 +595,16 @@ function updateResult() {
   for (const id of bondParameterIds) {
     const setting = scenario.bondSettings[id]
     element(`bond-parameter-${id}`).hidden = !setting
-    const tiers = modeledBonds.get(id)?.tiers
-    if (setting && tiers) {
-      const count = bondTierCount(id, setting.count, tiers)
-      element<HTMLInputElement>(`bond-tier-${id}-${count}`).checked = true
+    const upgrade = modeledBonds.get(id)?.upgrade
+    if (setting && upgrade) {
+      element<HTMLInputElement>(`bond-upgrade-${id}`).checked = setting.count >= upgrade.count
     }
+  }
+  for (const key of coreParameterIds) {
+    const field = coreBondSettings[key]
+    if (!('advanced' in field)) continue
+    const count = scenario.bondSettings[field.bond]?.count ?? 0
+    element(`bond-condition-${key}`).hidden = count < bonds[field.bond].values!.power_bond_char_cnt
   }
   element('bond-selection-summary').textContent = enabledBonds.map(id => bonds[id].name).join(' · ')
   element('bond-parameters').hidden = !bondParameterIds.some(id => scenario.bondSettings[id])
@@ -630,7 +643,7 @@ function updateResult() {
         : metric(skill && lapplandSkillIds.includes(skill.id) ? '本体出手' : '出手次数', integer.format(result.shots), '次')}
       ${result.waveIntervals ? metric('常态 / 过载间隔', result.waveIntervals.map(time => number.format(time)).join(' / '), '秒')
         : result.fixedTiming ? metric('技能时长', number.format(result.window), '秒')
-        : metric('出手间隔', `${result.frames} 帧`, `${(result.frames / bossFps).toFixed(2)}s`)}
+        : metric(result.changingSpeed ? '起始出手间隔' : '出手间隔', `${result.frames} 帧`, `${(result.frames / bossFps).toFixed(2)}s`)}
     </div>
     ${comparing ? comparison(a, b) : ''}
   `
@@ -648,6 +661,7 @@ function updateResult() {
   </table>` : '<p class="empty">这个窗口没有计入伤害。</p>'
   const next = result.waveIntervals ? '簇火生成间隔固定'
     : result.fixedTiming ? '技能命中节奏固定'
+    : result.changingSpeed ? '攻速随盟约计时变化'
     : result.nextSpeed === null ? '当前已达模型最快档' : `下个出手档还差 ${number.format(result.nextSpeed - result.speed)} 攻速`
   element('result-note').textContent = `局内攻速 ${number.format(result.speed)} · ${next}${result.phaseReduction ? ' · 已计入低血量减伤' : ''}`
 }
@@ -1242,11 +1256,9 @@ app.addEventListener('click', event => {
       parameter?.getAnimations().forEach(animation => animation.cancel())
       if (selected) {
         const setting = defaultBond(id)
-        for (const field of parameter?.querySelectorAll<HTMLInputElement>('[data-bond-field]') ?? []) {
-          const key = field.dataset.bondField as keyof BondSetting
-          if (Number.isFinite(field.valueAsNumber) && (key !== 'stacks' || field.validity.valid)) {
-            setting[key] = field.valueAsNumber
-          }
+        const stacks = parameter?.querySelector<HTMLInputElement>('input[data-bond]')
+        if (stacks?.validity.valid && Number.isFinite(stacks.valueAsNumber)) {
+          setting.stacks = stacks.valueAsNumber
         }
         scenario.bondSettings[id] = setting
       } else {
@@ -1322,36 +1334,33 @@ function setBondError(error: HTMLElement, message: string) {
 
 function updateBondInput(input: HTMLInputElement, commit = false) {
   const id = input.dataset.bond
-  const key = input.dataset.bondField as keyof BondSetting
-  if (!id || !key) return false
+  if (!id) return false
   const setting = current().bondSettings[id]
   if (!setting) return true
-  const [min, max] = bondNumberFields[key]
+  const [min, max] = bondNumberFields.stacks
   const value = input.valueAsNumber
-  if (key === 'stacks') {
-    const error = element(`bond-error-${id}`)
-    clearTimeout(bondErrorTimers.get(error))
-    bondErrorTimers.delete(error)
-    if (!input.validity.valid) {
-      const reason = value > max ? `上限为 ${max} 层` : `层数须为 ${min} 至 ${max} 的整数`
-      setBondError(error, `${reason}，已保留 ${setting.stacks} 层。`)
-      if (commit) {
-        input.value = String(setting.stacks)
-        input.removeAttribute('aria-invalid')
-        bondErrorTimers.set(error, setTimeout(() => {
-          setBondError(error, '')
-          bondErrorTimers.delete(error)
-        }, 2000))
-      } else {
-        input.setAttribute('aria-invalid', 'true')
-      }
-      return true
+  const error = element(`bond-error-${id}`)
+  clearTimeout(bondErrorTimers.get(error))
+  bondErrorTimers.delete(error)
+  if (!input.validity.valid) {
+    const reason = value > max ? `上限为 ${max} 层` : `层数须为 ${min} 至 ${max} 的整数`
+    setBondError(error, `${reason}，已保留 ${setting.stacks} 层。`)
+    if (commit) {
+      input.value = String(setting.stacks)
+      input.removeAttribute('aria-invalid')
+      bondErrorTimers.set(error, setTimeout(() => {
+        setBondError(error, '')
+        bondErrorTimers.delete(error)
+      }, 2000))
+    } else {
+      input.setAttribute('aria-invalid', 'true')
     }
-    setBondError(error, '')
-    input.removeAttribute('aria-invalid')
+    return true
   }
-  if (Number.isFinite(value)) setting[key] = Math.round(clamp(value, min, max))
-  if (commit) input.value = String(setting[key])
+  setBondError(error, '')
+  input.removeAttribute('aria-invalid')
+  if (Number.isFinite(value)) setting.stacks = value
+  if (commit) input.value = String(setting.stacks)
   renderResult()
   return true
 }
@@ -1359,6 +1368,21 @@ function updateBondInput(input: HTMLInputElement, commit = false) {
 function updateParameterInput(input: HTMLInputElement, commit = false) {
   if (updateBondInput(input, commit)) return
   const scenario = current()
+  const coreKey = input.dataset.coreBond as CoreBondSetting | undefined
+  if (coreKey && Object.hasOwn(coreBondSettings, coreKey)) {
+    const field = coreBondSettings[coreKey]
+    if ('max' in field) {
+      if (input.validity.valid && Number.isFinite(input.valueAsNumber)) {
+        scenario.coreBonds[coreKey] = input.valueAsNumber
+        renderResult()
+      }
+      if (commit) input.value = String(scenario.coreBonds[coreKey])
+    } else if (commit) {
+      scenario.coreBonds[coreKey] = input.checked
+      renderResult()
+    }
+    return
+  }
   const morphsKey = input.dataset.morphsNumber as keyof typeof morphsLimits | undefined
   if (morphsKey && Object.hasOwn(morphsLimits, morphsKey)) {
     if (input.validity.valid && Number.isFinite(input.valueAsNumber)) {
@@ -1475,11 +1499,12 @@ app.addEventListener('change', event => {
     renderResult()
     return
   }
-  const tierBond = input.dataset.bondTier
-  if (tierBond) {
-    const setting = current().bondSettings[tierBond]
-    if (setting) {
-      setting.count = Number(input.value)
+  const upgradeId = input.dataset.bondUpgrade
+  if (upgradeId) {
+    const setting = current().bondSettings[upgradeId]
+    const upgrade = modeledBonds.get(upgradeId)?.upgrade
+    if (setting && upgrade) {
+      setting.count = input.checked ? upgrade.count : bonds[upgradeId].count
       renderResult()
     }
     return

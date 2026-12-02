@@ -109,6 +109,55 @@ test('叙拉古正装的普通和进阶版读取佩戴者攻速', () => {
   }
 })
 
+test('灵巧启用后只按层数加攻速，旧方案保留原有激活结果', () => {
+  const input = testScenario('acrbot', 'skchr_acrbot_1')
+  const base = calculator.calculate(input).speed
+  for (const [count, stacks, increase] of [[1, 40, 0], [2, 0, 10], [8, 40, 50]]) {
+    const legacy = { ...input, bondSettings: { skillfulShip: { count, stacks } } }
+    const restored = share.readScenarioCode(share.writeScenarioCode(legacy))
+    assert.equal(restored.bondSettings.skillfulShip?.count, count < 2 ? undefined : 2)
+    assert.equal(calculator.activeBondKinds(restored), count < 2 ? 0 : 1)
+    assert.equal(calculator.calculate(restored).speed, base + increase)
+  }
+})
+
+test('人数型进阶沿用旧方案的计算结果，人数统一为对应档位门槛', () => {
+  const input = testScenario('acrbot', 'skchr_acrbot_1')
+  for (const [id, base, advanced] of [
+    ['arcaneShip', 2, 3], ['preciShip', 2, 3], ['victoriaShip', 3, 6],
+    ['suntShip', 2, 5], ['lethaniaShip', 3, 6],
+  ]) {
+    assert.equal(calculator.defaultBond(id).count, base)
+    for (const [count, expected] of [[base - 1, undefined], [advanced - 1, base], [8, advanced]]) {
+      const legacy = { ...input, bondSettings: { [id]: { count, stacks: 0 } } }
+      const restored = share.readScenarioCode(share.writeScenarioCode(legacy))
+      assert.equal(restored.bondSettings[id]?.count, expected, id)
+      near(calculator.calculate(restored).total, calculator.calculate(legacy).total)
+    }
+  }
+})
+
+test('坚守和突袭启用时直接使用 3 人档和 50 层档', () => {
+  const input = testScenario('acrbot', 'skchr_acrbot_1')
+  const base = calculator.calculate(input)
+  const stead = calculator.defaultBond('steadShip')
+  const raid = calculator.defaultBond('raidShip')
+  assert.equal(stead.count, 3)
+  assert.equal(raid.stacks, 50)
+  near(calculator.calculate({ ...input, bondSettings: { steadShip: stead } }).total, base.total * 1.4)
+  assert.equal(calculator.calculate({ ...input, bondSettings: { raidShip: raid } }).speed, base.speed + 50)
+
+  for (const [id, count, stacks, field, expected] of [
+    ['steadShip', 2, 0, 'count', undefined], ['steadShip', 8, 0, 'count', 3],
+    ['raidShip', 2, 49, 'stacks', undefined], ['raidShip', 2, 70, 'stacks', 50],
+  ]) {
+    const legacy = { ...input, bondSettings: { [id]: { count, stacks } } }
+    const restored = share.readScenarioCode(share.writeScenarioCode(legacy))
+    assert.equal(restored.bondSettings[id]?.[field], expected)
+    near(calculator.calculate(restored).total, calculator.calculate(legacy).total)
+  }
+})
+
 test('佣兵名牌和众志合一分别按盟约种数结算上限和档位', () => {
   const input = testScenario('acrbot', 'skchr_acrbot_1')
   const { attack: baseAttack } = calculator.calculate(input)

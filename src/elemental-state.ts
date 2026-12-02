@@ -10,7 +10,7 @@ const rules = {
 export type ElementKind = keyof typeof rules
 export type ElementBurst = { kind: ElementKind; label: string; frame: number; until: number }
 
-export function createElementalState(target: Target, fps: number) {
+export function createElementalState(target: Target, fps: number, breakRecovery = 0) {
   const threshold = target.kind === 'boss' ? 2000 : 1000
   const injuryScale = Math.max(0, 1 - (target.epResistance ?? 0) / 100)
   const progress = new Map<ElementKind, number>()
@@ -33,7 +33,7 @@ export function createElementalState(target: Target, fps: number) {
         return undefined
       }
       const rule = rules[kind]
-      current = { kind, label: rule.label, frame, until: frame + rule.seconds * fps }
+      current = { kind, label: rule.label, frame, until: frame + Math.max(1, Math.round(rule.seconds * fps / (1 + breakRecovery))) }
       bursts.push(current)
       progress.clear()
       if ('defenseLoss' in rule) defenseLoss += rule.defenseLoss

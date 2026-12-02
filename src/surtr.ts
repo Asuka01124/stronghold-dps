@@ -10,14 +10,15 @@ export function surtrModifiers(profile: Profile, module: SurtrModule | undefined
   }
 }
 
-export function surtrTimeline({ skill, profile, target, module, fps, frames, speed }: {
-  skill: Skill; profile: Profile; target: Target; module?: SurtrModule; fps: number; frames: number; speed: number
+export function surtrTimeline({ skill, profile, target, module, fps, nextFrames, speedAt }: {
+  skill: Skill; profile: Profile; target: Target; module?: SurtrModule; fps: number
+  nextFrames: (frame: number) => number; speedAt: (frame: number) => number
 }): SkillTimeline {
   const hits: TimelineHit[] = []
   if (skill.code === 'S2') {
     const lastFrame = Math.round(skill.duration * fps)
     if (!target.airborne) {
-      for (let frame = frames; frame < lastFrame; frame += frames) {
+      for (let frame = nextFrames(0); frame < lastFrame; frame += nextFrames(frame)) {
         hits.push({ frame, label: '熔核巨影', type: '法术', scale: skill.params['attack@surtr_s_2[critical].atk_scale'] })
       }
     }
@@ -34,10 +35,10 @@ export function surtrTimeline({ skill, profile, target, module, fps, frames, spe
   const emberStart = activation + Math.round(drainTick * drainInterval * fps)
   const baseEmber = profile.talents.find(talent => talent.id === '2')?.params['surtr_t_2[withdraw].interval']
   const lastFrame = emberStart + (module?.emberDuration ?? Number(baseEmber ?? 0)) * fps
-  const emberSpeed = Math.min(600, speed + (module?.emberSpeed ?? 0))
-  const emberFrames = Math.max(1, Math.round(profile.interval * fps * 100 / emberSpeed))
+  const emberFrames = (frame: number) => Math.max(1, Math.round(profile.interval * fps * 100
+    / Math.min(600, speedAt(frame) + (module?.emberSpeed ?? 0))))
   if (!target.airborne) {
-    for (let frame = activation + frames; frame < lastFrame; frame += frame >= emberStart ? emberFrames : frames) {
+    for (let frame = activation + nextFrames(0); frame < lastFrame; frame += frame >= emberStart ? emberFrames(frame) : nextFrames(frame)) {
       hits.push({ frame, label: frame < emberStart ? '黄昏' : '黄昏 · 余烬', type: '法术', scale: 1 })
     }
   }

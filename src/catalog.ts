@@ -65,6 +65,7 @@ type DataVersion = { revision: string; clientVersion: string; dataVersion: strin
 type Catalog = {
   version: DataVersion
   bossVersion?: DataVersion
+  bondVersion?: DataVersion
   roman: string[]; operators: Record<string, Operator>; targets: Record<string, Target>
   targetGroups: Record<string, { name: string; targets: string[] }>
   gear: Record<string, Gear>; modules: Record<string, Module>; bonds: Record<string, Bond>
@@ -95,31 +96,38 @@ export const modeledSkills = new Set([
   'skchr_irene_2', 'skchr_irene_3', 'skchr_surtr_2', 'skchr_surtr_3', 'skchr_blkkgt_2', 'skchr_blkkgt_3',
   ...basicAttackSkills, ...periodicSkillIds, ...morphsSkillIds, ...lapplandSkillIds,
 ])
-export type BondTiers = { basicLabel: string; enhancedCount: number; enhancedLabel: string }
+type BondUpgrade = { count: number; label?: string }
 
 const stead = bonds.steadShip.values!
 const raid = bonds.raidShip.values!
+const sunt = bonds.suntShip.values!
 
 export const modeledBonds = new Map<string, {
-  stacks?: number; count?: number; toggle?: { tooltip: string }; tiers?: BondTiers
+  stacks?: number; upgrade?: BondUpgrade; toggle?: { count?: number; stacks?: number; tooltip: string }
 }>([
   ['skillfulShip', { stacks: 270 }],
-  ['arcaneShip', { stacks: 200 }],
-  ['preciShip', { stacks: 0 }],
-  ['victoriaShip', { stacks: 0 }],
+  ['arcaneShip', { stacks: 200, upgrade: { count: bonds.arcaneShip.values!.power_bond_char_cnt } }],
+  ['preciShip', { stacks: 0, upgrade: { count: bonds.preciShip.values!.power_bond_char_cnt } }],
+  ['victoriaShip', { stacks: 0, upgrade: { count: bonds.victoriaShip.values!.power_bond_char_cnt } }],
   ['steadShip', {
-    count: stead.power_bond_char_cnt,
-    toggle: { tooltip: `选中按 ${stead.power_bond_char_cnt} 人档计算，目标持续受到 ${Math.round((stead.damage_scale - 1) * 100)}% 脆弱。` },
+    toggle: { count: stead.power_bond_char_cnt,
+      tooltip: `选中按 ${stead.power_bond_char_cnt} 人档计算，目标持续受到 ${Math.round((stead.damage_scale - 1) * 100)}% 脆弱。` },
   }],
   ['raidShip', {
-    stacks: raid.power_bond_stack_cnt,
-    toggle: { tooltip: `选中按达到 ${raid.power_bond_stack_cnt} 层计算，所有干员攻速 +${raid.power_attack_speed}。` },
+    toggle: { stacks: raid.power_bond_stack_cnt,
+      tooltip: `选中按达到 ${raid.power_bond_stack_cnt} 层计算，所有干员攻速 +${raid.power_attack_speed}。` },
   }],
-  ['emptyShip', { toggle: { tooltip: `${bonds.emptyShip.count} 人激活。\n${bonds.emptyShip.description}` } }],
+  ['emptyShip', {}],
   ['suntShip', {
-    tiers: { basicLabel: '名精锐 · 攻击', enhancedCount: bonds.suntShip.values!.ex_char_cnt, enhancedLabel: '名精锐及以上 · 减耗' },
+    upgrade: { count: sunt.ex_char_cnt, label: `${sunt.ex_char_cnt} 名精锐进阶` },
   }],
-  ['lethaniaShip', { stacks: 0 }],
+  ['lethaniaShip', {
+    stacks: 0,
+    upgrade: { count: bonds.lethaniaShip.values!.power_bond_char_cnt },
+  }],
+  ...(['yanShip', 'sargonShip', 'kjeragShip', 'egirShip', 'siracusaShip',
+    'kazimierzShip', 'ursusShip', 'iberiaShip'] as const).map(id =>
+    [id, { stacks: 0, upgrade: { count: bonds[id].values!.power_bond_char_cnt } }] as const),
 ])
 export const commandStrategy = 'aceffect_band_17'
 export const solidarityStrategy = 'aceffect_band_22'

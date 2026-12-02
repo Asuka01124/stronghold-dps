@@ -4,7 +4,8 @@ import { join } from 'node:path'
 
 const [, , input, mode, operatorId] = process.argv
 assert(input, '请提供卫戍赛季整理数据目录')
-assert(mode === undefined || mode === '--boss-only' || mode === '--operator-only', `无法识别的更新选项 ${mode}`)
+assert(mode === undefined || mode === '--boss-only' || mode === '--operator-only' || mode === '--core-bonds-only',
+  `无法识别的更新选项 ${mode}`)
 if (mode === '--operator-only') assert(operatorId, '请提供干员 ID')
 const read = name => JSON.parse(readFileSync(join(input, name + '.json'), 'utf8'))
 const outputPath = new URL('../src/data/season.json', import.meta.url)
@@ -32,6 +33,31 @@ const loadouts = read('operator-loadouts')
 const diy = read('diy-operators')
 const { effects, buffs } = read('effects')
 const bonds = read('bonds')
+const coreBondIds = ['yanShip', 'sargonShip', 'victoriaShip', 'kjeragShip', 'egirShip', 'siracusaShip',
+  'kazimierzShip', 'ursusShip', 'iberiaShip', 'lethaniaShip']
+const coreBondDescriptions = {
+  kjeragShip: '【谢拉格】干员造成的伤害提升，对寒冷、冻结敌人获得额外提升（受层数影响）\n<每叠加100层>获得1件谢拉格不融冰\n<在场6名不同【谢拉格】干员>每隔一段时间吹过寒风，使敌人寒冷一定时间（受层数影响）',
+  siracusaShip: '【叙拉古】干员部署后攻击速度提升，持续一定时间（受层数影响）\n<在场6名不同【叙拉古】干员>部署后进入等时长的隐匿状态，隐匿期间及脱离隐匿后10秒内，攻击时有概率造成真实伤害（受层数影响）并恐惧目标',
+}
+function seasonBond(id, row) {
+  const values = Object.assign({}, ...(buffs[row.effectId] ?? []).map(buff => params(buff.blackboard)))
+  const updated = id === 'kjeragShip' ? 'bond_eff_kjerag[storm].interval' in values
+    : id === 'siracusaShip' && 'end_duration' in values
+  return {
+    name: row.name, count: row.activeCount,
+    description: updated ? coreBondDescriptions[id] : clean(row.desc), values,
+  }
+}
+if (mode === '--core-bonds-only') {
+  const current = JSON.parse(readFileSync(outputPath, 'utf8'))
+  const updated = Object.fromEntries(coreBondIds.map(id => {
+    assert(bonds[id] && buffs[bonds[id].effectId], `缺少主盟约 ${id} 的数据`)
+    return [id, seasonBond(id, bonds[id])]
+  }))
+  save({ ...current, bonds: { ...current.bonds, ...updated }, bondVersion: version })
+  console.log(`已更新 ${coreBondIds.length} 个主盟约，国服 ${version.clientVersion}`)
+  process.exit(0)
+}
 const equipment = read('equipment')
 const { bands, commands } = read('strategies')
 const roman = ['', 'Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅳ', 'Ⅴ', 'Ⅵ']
@@ -41,7 +67,9 @@ function clean(value = '') {
     .replace(/<[@$][\w.-]+>|<\/>/g, '').trim()
 }
 
-const params = list => Object.fromEntries((list ?? []).map(item => [item.key, item.valueStr ?? item.value]))
+function params(list) {
+  return Object.fromEntries((list ?? []).map(item => [item.key, item.valueStr ?? item.value]))
+}
 const fmt = (number, places) => Number(number.toFixed(places ?? 2)).toString()
 function wisdelTalent(candidate) {
   const values = params(candidate.blackboard)
@@ -348,10 +376,7 @@ const seasonModules = Object.fromEntries(Object.entries(moduleData).filter(([id]
   }))
   return [id, { name: modules[id].uniEquipName, type: modules[id].typeName2, phases }]
 }))
-const seasonBonds = Object.fromEntries(Object.entries(bonds).map(([id, row]) => [id, {
-  name: row.name, count: row.activeCount, description: clean(row.desc),
-  values: Object.assign({}, ...(buffs[row.effectId] ?? []).map(buff => params(buff.blackboard))),
-}]))
+const seasonBonds = Object.fromEntries(Object.entries(bonds).map(([id, row]) => [id, seasonBond(id, row)]))
 const strategyName = desc => desc?.match(/【([^】]+)】/)?.[1]
 function strategy(row, text) {
   return {

@@ -55,6 +55,14 @@ npm run dev
 
 浮游单元按零叠层锁定同一个 Boss，各自按连续命中叠加倍率。在场满 20 秒时倍率上限升至 121%，满 60 秒时加一只浮游单元。三技能先散开 1.3 秒，再按设定的追敌时间命中，范围法伤按抵达后每秒一跳统计。同一 Boss 只吃一份范围法伤。锁定、追击与伤害时点使用理论间隔，恐惧、沉默和击倒触发的卫戍叠层尚未进入伤害结算。 [同版本客户端干员表](https://github.com/Kengxxiao/ArknightsGameData/blob/9a71210244df6a1db918b9637a43418c4727a5fd/zh_CN/gamedata/excel/character_table.json)
 
+十个主盟约使用国服 2.8.01 参数。添加盟约启用基础档，勾选 6 人进阶启用相应效果。手动指定同期开技人数、流沙命中、寒冷或冻结、吞噬获得的基础攻击力、已部署次数、阻挡以及参战召唤物。可改参数随方案码保存。 [同版本活动表](https://github.com/Kengxxiao/ArknightsGameData/blob/9a71210244df6a1db918b9637a43418c4727a5fd/zh_CN/gamedata/excel/activity_table.json)
+
+- 炎的随机元素损伤按四种轮流施加估算。进阶的元素爆发恢复速度也作用于其他盟约干员的元素爆发。
+- 萨尔贡按同时开技计算攻速持续时间，单个 Boss 承受一处流沙。谢拉格寒风每 25 秒触发。叙拉古从部署起计算攻速和真实附伤窗口，真实附伤按概率计入。
+- 卡西米尔的加攻按开窗前累计部署数计算，进阶真实附伤从开技或部署后的输出窗口起计。乌萨斯六人档可指定持续阻挡，伊比利亚持续法伤最多累计十层，每层独立到期。
+- 莱塔尼亚可指定在窗口起点参战的小节和乐部，按单 Boss 命中结算，并按客户端生命流失计时移除召唤物和乐部攻速。
+- 单 Boss 窗口按主输出存活并攻击同一目标计算。击倒后累积的盟约层数、复活、换人、弹射与物资奖励属于整场战斗效果。
+
 ## 模型覆盖与验证
 
 - `npm run model:coverage` 查看赛季目录与现有计算入口的覆盖统计。运行 `node --experimental-vm-modules scripts/model-coverage.mjs --json` 可导出到具体条目、干员面板和技能等级。目录与入口统计用于排期，逐项机制覆盖仍需核验。
@@ -63,5 +71,7 @@ npm run dev
 更新数据时，将整理后的赛季 JSON 目录传给 `node scripts/build-season-data.mjs <数据目录>`，重新生成 `src/data/season.json`。
 
 单独更新领袖时，运行 `node scripts/build-season-data.mjs <数据目录> --boss-only`。页面参考资料会显示领袖配置对应的独立数据版本。
+
+单独更新主盟约时，运行 `node scripts/build-season-data.mjs <数据目录> --core-bonds-only`。
 
 单独导入干员和其可选模组时，运行 `node scripts/build-season-data.mjs <数据目录> --operator-only <干员 ID>`。

@@ -49,7 +49,7 @@ export function createDamageLedger(config: {
     const fixedResPenetration = independentAttack ? 0 : config.fixedResPenetration + extraResPenetration
     const resistance = rawResistance > 0 ? Math.max(0, rawResistance - fixedResPenetration) : rawResistance
     const effective = resistance > 0 && !independentAttack ? resistance * (1 - config.resistancePenetration) : resistance
-    const mitigate = (amount: number) => type === '物理' ? physicalDamage(amount, target.defense - additionalDefenseLoss, config.defenseIgnore, hit)
+    const mitigate = (amount: number) => type === '物理' ? physicalDamage(amount, target.defense - additionalDefenseLoss, independentAttack ? 0 : config.defenseIgnore, hit)
       : type === '法术' ? amount * Math.max(0.05, 1 - effective / 100)
       : type === '元素' ? amount * Math.max(0, 1 - (target.epDamageResistance ?? 0) / 100) : amount
     const normal = mitigate(raw)

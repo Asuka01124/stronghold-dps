@@ -1,6 +1,7 @@
 import { readScenario, type BondSetting, type Scenario } from './calculator'
 import { defaultMorphs, morphsLimits } from './morphs'
 import { defaultLappland } from './lappland'
+import { defaultCoreBonds } from './core-bonds'
 
 // 分享格式使用固定的字段顺序、默认值和盟约编号，与网站的示例配置分开。
 const defaults: Partial<Scenario> = {
@@ -16,6 +17,7 @@ const defaults: Partial<Scenario> = {
   nearlBlocker: 'none', nearlDeploymentHits: 1, nearlSunHits: true,
   morphs: defaultMorphs,
   lappland: defaultLappland,
+  coreBonds: defaultCoreBonds,
 }
 const fields = Object.keys(defaults) as (keyof Scenario)[]
 const bondIds = ['skillfulShip', 'arcaneShip', 'preciShip', 'steadShip', 'raidShip', 'emptyShip', 'suntShip', 'lethaniaShip', 'victoriaShip']

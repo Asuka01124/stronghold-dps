@@ -36,32 +36,33 @@ export function createLapplandModel(skill: Skill, profile: Profile, module: Modu
 }
 
 export function lapplandTimeline(skill: Skill, model: NonNullable<ReturnType<typeof createLapplandModel>>,
-  settings: LapplandSettings, fieldSeconds: number, frames: number, fps: number): SkillTimeline {
+  settings: LapplandSettings, fieldSeconds: number, nextFrames: (frame: number) => number, fps: number): SkillTimeline {
   const lastFrame = Math.round((skill.code === 'S1' ? 30 : skill.duration) * fps)
   const attackFrames: number[] = []
   const hits: TimelineHit[] = []
   const addHit = (frame: number, label: string, scale: number) => hits.push({ frame, label, scale, type: '法术' })
   if (settings.bodyHits) {
-    for (let frame = frames; frame <= lastFrame; frame += frames) {
+    for (let frame = nextFrames(0); frame <= lastFrame; frame += nextFrames(frame)) {
       attackFrames.push(frame)
       addHit(frame, '本体 · 普通攻击', 1)
     }
   }
 
   const s3 = skill.code === 'S3'
-  const firstDroneHit = s3 ? Math.round((skill.params['attack@times'] + settings.travelSeconds) * fps) : frames
+  const scatter = Math.round((skill.params['attack@times'] + settings.travelSeconds) * fps)
+  const firstDroneHit = s3 ? scatter : nextFrames(0)
   const extraDroneAt = Math.max(0, Math.round((model.interval * 3 - fieldSeconds) * fps))
   const capRaiseAt = Math.round((model.interval - fieldSeconds) * fps)
   const baseDrones = 1 + (skill.code === 'S1' ? 1 : skill.params['attack@cnt'])
   const attackDrone = (number: number, start: number) => {
-    for (let frame = start, previousHits = 0; frame <= lastFrame; frame += frames, previousHits += 1) {
+    for (let frame = start, previousHits = 0; frame <= lastFrame; frame += nextFrames(frame), previousHits += 1) {
       const cap = frame >= capRaiseAt ? model.raisedCap : model.cap
       const scale = Math.min(cap, model.start + previousHits * model.step)
       addHit(frame, `浮游单元 ${number} · 攻击`, scale)
     }
   }
   for (let number = 1; number <= baseDrones; number += 1) attackDrone(number, firstDroneHit)
-  attackDrone(baseDrones + 1, extraDroneAt + firstDroneHit)
+  attackDrone(baseDrones + 1, extraDroneAt + (s3 ? scatter : nextFrames(extraDroneAt)))
 
   if (s3) {
     // 同一个 Boss 始终只承受一份范围法伤。
