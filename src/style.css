@@ -615,7 +615,9 @@ thead th, tbody td:nth-child(2) { color: var(--muted); }
         block-size: 0; margin-block: 0; padding-block: 0; opacity: 0; pointer-events: none;
       }
       @starting-style {
-        .configuration :is(.picker-panel:not(.gear-popover), .bond-parameters):not([hidden]) {
+        .configuration .picker-panel:not(.gear-popover, [hidden]),
+        .configuration .bond-parameters:not(#bond-parameters, [hidden]),
+        #bond-parameters[data-animate-reveal]:not([hidden]) {
           block-size: 0; margin-block: 0; padding-block: 0; opacity: 0;
         }
       }

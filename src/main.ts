@@ -161,7 +161,11 @@ mountHoverTooltips(app, element('hover-tooltip'))
 const resultContent = element('result-content')
 const allowMotion = matchMedia('(prefers-reduced-motion: no-preference)')
 let resultAnimation: Animation | undefined
-allowMotion.addEventListener('change', () => resultAnimation?.cancel())
+let moduleExitAnimation: Animation | undefined
+allowMotion.addEventListener('change', () => {
+  resultAnimation?.cancel()
+  moduleExitAnimation?.cancel()
+})
 type FieldChoice = { id: string; name: string; code?: string; detail?: string }
 
 function escape(value: string) {
@@ -406,6 +410,7 @@ function renderControls() {
   const hasRations = items.some(item => item.model === 'deployment-sp')
   const controls = element('form-controls')
   const bondsOpen = controls.querySelector<HTMLDetailsElement>('#bond-group')?.open ?? true
+  const showBondParameters = bondParameterIds.some(id => scenario.bondSettings[id])
   const lapplandParametersOpen = controls.querySelector<HTMLDetailsElement>('#lappland-parameters')?.open ?? false
   const openGroups = Array.from(controls.querySelectorAll('details[open]'), group => group.id)
   const strategyScroll = controls.querySelector('#strategy-tags')?.scrollTop ?? 0
@@ -482,7 +487,7 @@ function renderControls() {
         <div class="selection-tags" role="group" aria-label="盟约列表">
           ${bondIds.map(id => selectionTag('bond', id, bonds[id], Boolean(scenario.bondSettings[id]), modeledBonds.has(id))).join('')}
         </div>
-        <section class="bond-parameters" id="bond-parameters" aria-labelledby="bond-parameters-title">
+        <section class="bond-parameters" id="bond-parameters" aria-labelledby="bond-parameters-title"${showBondParameters ? '' : ' hidden'}>
           <h4 id="bond-parameters-title">可改参数</h4>
           <div class="bond-parameter-list">
             ${bondParameterIds.map(id => bondParameters(id, scenario, scenario.bondSettings[id])).join('')}
@@ -613,7 +618,10 @@ function updateResult() {
     element('foresight-rewards').textContent = `累计资金 +${integer.format(funds)} · 远见干员购买折扣 ${integer.format(priceDiscount)} 资金/名`
   }
   element('bond-selection-summary').textContent = enabledBonds.map(id => bonds[id].name).join(' · ')
-  element('bond-parameters').hidden = !bondParameterIds.some(id => scenario.bondSettings[id])
+  const parameterPanel = element('bond-parameters')
+  const showBondParameters = bondParameterIds.some(id => scenario.bondSettings[id])
+  if (parameterPanel.hidden && showBondParameters) parameterPanel.setAttribute('data-animate-reveal', '')
+  parameterPanel.hidden = !showBondParameters
   element('active-bond-parameter').hidden = scenario.strategy !== solidarityStrategy
     && !worn(scenario).some(item => item.model === 'active-bonds')
   element<HTMLInputElement>('active-bond-kinds').placeholder = `自动 ${activeBondKinds(scenario)}`
@@ -690,11 +698,38 @@ function renderResult(animate = false) {
   resultAnimation = resultContent.animate([start, end], { duration: 200, easing: 'cubic-bezier(.22,.8,.32,1)' })
 }
 
-function refresh(animateResult = false) {
+function collapseModuleField(field: HTMLElement, height: number, marginBlockStart: string) {
+  field.inert = true
+  field.setAttribute('aria-hidden', 'true')
+  field.style.overflow = 'clip'
+  const trigger = field.querySelector('[data-select-field="module"]')
+  trigger?.removeAttribute('data-select-field')
+  trigger?.setAttribute('aria-expanded', 'false')
+  field.querySelector('.field-select-options')?.remove()
+  element('field-label-skill').parentElement?.after(field)
+  const animation = field.animate([
+    { height: `${height}px`, marginBlockStart, opacity: 1 },
+    { height: '0px', marginBlockStart: '0px', opacity: 0 },
+  ], { duration: 180, easing: 'ease-in-out', fill: 'forwards' })
+  moduleExitAnimation = animation
+  const removeField = () => {
+    field.remove()
+    if (moduleExitAnimation === animation) moduleExitAnimation = undefined
+  }
+  void animation.finished.then(removeField, removeField)
+}
+
+function refresh({ animateResult = false, animateModuleExit = false } = {}) {
+  moduleExitAnimation?.cancel()
+  const moduleField = animateModuleExit && allowMotion.matches && !profile(current()).moduleIds.length
+    ? app.querySelector('[data-select-field="module"]')?.closest<HTMLElement>('.field-select') : undefined
+  const moduleHeight = moduleField?.getBoundingClientRect().height ?? 0
+  const moduleMargin = moduleField ? getComputedStyle(moduleField).marginBlockStart : '0px'
   const openSections = [...openPickers.values()].filter(({ key }) => isIndependentPicker(key))
     .map(({ key, group, search, list }) => ({ key, group, query: search.value, scrollTop: list.scrollTop }))
   for (const picker of openPickers.values()) closePicker(picker)
   renderControls()
+  if (moduleField && moduleHeight > 0) collapseModuleField(moduleField, moduleHeight, moduleMargin)
   for (const view of openSections) {
     const button = app.querySelector<HTMLButtonElement>('[data-key="' + view.key + '"]')
     if (button) openPicker(button, view)
@@ -1158,7 +1193,7 @@ function importScenario(asComparison: boolean) {
   importCode.value = ''
   resetImportPreview()
   setHeaderPanel('share', false, true)
-  refresh(true)
+  refresh({ animateResult: true })
   showNotice(`已载入方案 ${slot.toUpperCase()}`)
 }
 
@@ -1309,8 +1344,9 @@ app.addEventListener('click', event => {
     }
     default: return
   }
-  refresh(action === 'normal' || action === 'elite')
-  if (action === 'scenario-a' || action === 'scenario-b' || action === 'normal' || action === 'elite') {
+  const switchingOperatorState = action === 'normal' || action === 'elite'
+  refresh({ animateResult: switchingOperatorState, animateModuleExit: switchingOperatorState })
+  if (action === 'scenario-a' || action === 'scenario-b' || switchingOperatorState) {
     app.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)?.focus({ preventScroll: true })
   }
 })
