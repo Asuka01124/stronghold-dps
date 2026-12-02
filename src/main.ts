@@ -8,6 +8,7 @@ import { bonds, bosses, carrionStrategy, catalog, equipment, modeledBonds, model
 import { mountChart } from './chart'
 import { mountHoverTooltips } from './tooltip'
 import { readScenarioCode, writeScenarioCode } from './scenario-share'
+import { mountScreenshotImport } from './screenshot-import'
 import { defaultSupportAttack, isSupportId, supportAttackRange, supports } from './support'
 
 type State = { a: Scenario; b: Scenario | null; editing: 'a' | 'b' }
@@ -91,7 +92,7 @@ app.innerHTML = `
     </div>
   </header>
   <main id="workbench" class="page">
-    <div class="toolbar"><div id="scenario-tabs"></div><button id="compare-button" data-action="compare"></button></div>
+    <div class="toolbar"><div id="scenario-tabs"></div><button id="screenshot-import-button" type="button" aria-haspopup="dialog">从截图导入</button><button id="compare-button" data-action="compare"></button></div>
     <div class="workbench">
       <section class="configuration" aria-label="作战配置">
         <div id="form-controls"></div>
@@ -139,6 +140,24 @@ app.innerHTML = `
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T
 }
+
+mountScreenshotImport(element<HTMLButtonElement>('screenshot-import-button'), () => ({
+  name: `方案 ${state.editing.toUpperCase()}`, scenario: current(),
+}), ({ scenario }, selection) => {
+  if (scenario !== state.a && scenario !== state.b) {
+    showNotice('原方案已更换，请重新导入截图')
+    return
+  }
+  const changed = scenario.operator !== selection.operator
+  const changedPhase = scenario.elite !== selection.elite
+  scenario.elite = selection.elite
+  if (changed) selectOperator(scenario, selection.operator)
+  scenario.tier = selection.tier
+  updateProfile(scenario, changed || changedPhase)
+  Object.assign(scenario.bondSettings, selection.bonds)
+  refresh()
+  showNotice('已应用截图配置')
+})
 
 const renderDamageChart = mountChart(element<HTMLCanvasElement>('damage-chart'), element('chart-tooltip'), element('chart-reading'), 'damage')
 const renderDpsChart = mountChart(element<HTMLCanvasElement>('dps-chart'), element('dps-chart-tooltip'), element('dps-chart-reading'), 'dps')
