@@ -5,12 +5,15 @@ import type { ScreenshotReport } from './screenshot-layout'
 
 const sampleSize = 14
 const pixelCount = sampleSize ** 2
-const { columns, rows, size, ids } = atlas
-export const portraitAtlas = { url: atlasUrl, columns, rows }
+const { columns, size, ids } = atlas
+const portraits = import.meta.glob<string>('./data/ocr/operator-images/*.webp', { eager: true, query: '?url&no-inline', import: 'default' })
+
+export function portraitUrl(id: string) {
+  return portraits[`./data/ocr/operator-images/${id}.webp`]
+}
 
 type Template = {
   id: string
-  index: number
   values: Float32Array
   mask: Uint8Array
   count: number
@@ -27,7 +30,7 @@ async function loadTemplates(ctx: CanvasRenderingContext2D) {
   image.src = atlasUrl
   await image.decode()
   return ids.flatMap((id, index): Template[] => {
-    if (!operators[id]) return []
+    if (!operators[id] || !portraitUrl(id)) return []
     const x = index % columns * size, y = Math.floor(index / columns) * size
     // 头像中间区域包含脸部，避免用透明边缘和游戏卡框作匹配。
     ctx.clearRect(0, 0, sampleSize, sampleSize)
@@ -53,7 +56,7 @@ async function loadTemplates(ctx: CanvasRenderingContext2D) {
     if (energy < 1) return []
     const norm = Math.sqrt(energy)
     for (let i = 0; i < pixelCount; i++) values[i] /= norm
-    return [{ id, index, values, mask, count }]
+    return [{ id, values, mask, count }]
   })
 }
 
@@ -94,7 +97,7 @@ function matchCard(ctx: CanvasRenderingContext2D, frame: HTMLCanvasElement, x: n
   }
   const [best, runnerUp] = refs.map((ref, index) => ({ ref, score: scores[index] })).sort((a, b) => b.score - a.score)
   if (!best || best.score < .87 || best.score - (runnerUp?.score ?? 0) < .09) return
-  return { id: best.ref.id, index: best.ref.index }
+  return best.ref.id
 }
 
 export async function matchScreenshotOperators(report: ScreenshotReport) {
@@ -109,7 +112,7 @@ export async function matchScreenshotOperators(report: ScreenshotReport) {
   })
   const refs = await templates
   for (const card of report.cards) {
-    const match = matchCard(ctx, report.frame.canvas, card.origin.x, card.origin.y, refs)
-    if (match && (!card.tier || operators[match.id].tiers[card.tier])) card.match = match
+    const id = matchCard(ctx, report.frame.canvas, card.origin.x, card.origin.y, refs)
+    if (id && (!card.tier || operators[id].tiers[card.tier])) card.operatorId = id
   }
 }

@@ -9,9 +9,10 @@ export type ScreenshotSelection = {
   elite: boolean
   bonds: Record<string, BondSetting>
 }
-type PortraitAtlas = typeof import('./screenshot-portraits').portraitAtlas
-type MatchedCard = ScreenshotCard & { match: NonNullable<ScreenshotCard['match']> }
+type PortraitUrl = typeof import('./screenshot-portraits').portraitUrl
+type MatchedCard = ScreenshotCard & { operatorId: string }
 type SelectedCard = Omit<ScreenshotSelection, 'bonds'> & { slot: number }
+const bondIcons = import.meta.glob<string>('./data/ocr/bond-icons/*.png', { eager: true, query: '?url&no-inline', import: 'default' })
 
 async function readImageBytes(file: File) {
   if (file.size > 20 * 1024 * 1024) throw new Error('图片超过 20 MB，请缩小后再试。')
@@ -48,9 +49,9 @@ export function mountScreenshotImport(host: HTMLElement, button: HTMLButtonEleme
   dialog.innerHTML = `
     <form class="ocr-form">
       <header class="ocr-header">
-        <h2 id="ocr-title"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>从截图导入</h2>
+        <h2 id="ocr-title"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg><span>从截图导入</span></h2>
         <div class="ocr-actions">
-          <button class="ocr-button" type="button" data-ocr="upload" hidden>更换图片</button>
+          <button class="ocr-button" type="button" data-ocr="upload" data-tooltip="将战绩图拖到这里即可自动识别" hidden><span>更换图片</span></button>
           <button class="ocr-button ocr-close" type="button" data-ocr="close" aria-label="关闭"><span aria-hidden="true">×</span></button>
         </div>
       </header>
@@ -118,38 +119,40 @@ export function mountScreenshotImport(host: HTMLElement, button: HTMLButtonEleme
     recognizedBonds = []
   }
 
-  function drawCards(atlas: PortraitAtlas) {
-    cardList.replaceChildren(...cards.map(({ slot, match }) => {
+  function drawCards(portraitUrl: PortraitUrl) {
+    cardList.replaceChildren(...cards.map(({ slot, operatorId }) => {
       const choice = document.createElement('button')
       choice.className = 'ocr-card'
       choice.type = 'button'
       choice.dataset.slot = String(slot)
       choice.setAttribute('aria-pressed', 'false')
-      const portrait = document.createElement('div')
+      const portrait = new Image(180, 180)
       portrait.className = 'ocr-card-portrait'
-      const column = match.index % atlas.columns
-      const row = Math.floor(match.index / atlas.columns)
-      portrait.style.backgroundImage = `url("${atlas.url}")`
-      portrait.style.backgroundSize = `${atlas.columns * 100}% ${atlas.rows * 100}%`
-      portrait.style.backgroundPosition = `${100 * column / Math.max(1, atlas.columns - 1)}% ${100 * row / Math.max(1, atlas.rows - 1)}%`
+      portrait.alt = ''
+      portrait.decoding = 'async'
+      portrait.src = portraitUrl(operatorId)
       const label = document.createElement('span')
       label.className = 'ocr-card-name'
-      label.textContent = operators[match.id].name
+      label.textContent = operators[operatorId].name
       choice.append(portrait, label)
       return choice
     }))
   }
 
   function drawBonds() {
-    bondList.replaceChildren(...recognizedBonds.map(({ id, stacks, icon }) => {
+    bondList.replaceChildren(...recognizedBonds.map(({ id, stacks }) => {
       const row = document.createElement('div')
       row.className = 'ocr-bond-row bond-parameter'
       const name = document.createElement('dt')
       name.className = 'ocr-bond-name bond-name'
-      const image = new Image(24, 24)
-      image.src = icon
-      image.alt = ''
-      name.append(image, (id && bonds[id]?.name) || '未识别盟约')
+      const icon = id && bondIcons[`./data/ocr/bond-icons/${id}.png`]
+      if (icon) {
+        const image = new Image(24, 24)
+        image.src = icon
+        image.alt = ''
+        name.append(image)
+      }
+      name.append((id && bonds[id]?.name) || '未识别盟约')
       const values = document.createElement('dd')
       values.className = 'ocr-bond-values'
       const layers = document.createElement('span')
@@ -187,14 +190,14 @@ export function mountScreenshotImport(host: HTMLElement, button: HTMLButtonEleme
       showMessage('正在识别干员和盟约层数…')
       const [digits, portraits] = await Promise.allSettled([
         import('./screenshot-recognition').then(({ readBondDigits }) => readBondDigits(report)),
-        import('./screenshot-portraits').then(async ({ matchScreenshotOperators, portraitAtlas }) => {
+        import('./screenshot-portraits').then(async ({ matchScreenshotOperators, portraitUrl }) => {
           if (job === sequence) await matchScreenshotOperators(report)
-          return portraitAtlas
+          return portraitUrl
         }),
       ])
       if (job !== sequence) return
       if (portraits.status === 'rejected') throw new Error('干员头像加载失败，请刷新页面后重试。')
-      cards = report.cards.filter((card): card is MatchedCard => Boolean(card.match))
+      cards = report.cards.filter((card): card is MatchedCard => Boolean(card.operatorId))
       if (!cards.length) throw new Error('未识别到可导入的干员，请更换截图。')
       recognizedBonds = report.bonds
       drawCards(portraits.value)
@@ -253,7 +256,7 @@ export function mountScreenshotImport(host: HTMLElement, button: HTMLButtonEleme
     if (!selected) return
     const next = cards.find(card => card.slot === Number(selected.dataset.slot))
     if (!next || activeCard?.slot === next.slot) return
-    const operator = next.match.id
+    const operator = next.operatorId
     const tier = next.tier ?? operators[operator].defaultTier
     const elite = next.elite ?? target.elite
     activeCard = { slot: next.slot, operator, tier, elite }

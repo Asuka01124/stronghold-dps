@@ -7,9 +7,9 @@ export type ScreenshotCard = {
   origin: Point
   tier?: number
   elite?: boolean
-  match?: { id: string; index: number }
+  operatorId?: string
 }
-export type ScreenshotBond = { id: string | null; stacks: number | null; icon: string }
+export type ScreenshotBond = { id: string | null; stacks: number | null }
 export type ScreenshotReport = { cards: ScreenshotCard[]; bonds: ScreenshotBond[]; frame: CanvasRenderingContext2D; rings: Point[] }
 
 // 森空岛战绩图以同一组横向间距排版。纵向位置由盟约圆环定位。
@@ -182,11 +182,7 @@ export async function readScreenshotLayout(blob: Blob): Promise<ScreenshotReport
     if (!rings.length) throw new Error('没有找到盟约数据区。请换一张保留该区块的森空岛战绩图。')
     const large = canvas(layoutWidth * 2, height * 2)
     large.drawImage(image.source, 0, 0, large.canvas.width, large.canvas.height)
-    const icon = canvas(36, 36)
-    const bonds = rings.map(ring => {
-      icon.drawImage(small.canvas, ring.x - 36, ring.y - 36, 72, 72, 0, 0, 36, 36)
-      return { id: matchBond(frame, ring), stacks: null, icon: icon.canvas.toDataURL() }
-    })
+    const bonds = rings.map(ring => ({ id: matchBond(frame, ring), stacks: null }))
     return { cards: inspectCards(large, rings[0]), bonds, frame: large, rings }
   } finally {
     image.release()
