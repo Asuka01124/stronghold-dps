@@ -1,19 +1,34 @@
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const input = process.argv[2]
+const [, , input, mode] = process.argv
 assert(input, '请提供卫戍赛季整理数据目录')
+assert(mode === undefined || mode === '--boss-only', `无法识别的更新选项 ${mode}`)
 const read = name => JSON.parse(readFileSync(join(input, name + '.json'), 'utf8'))
+const outputPath = new URL('../src/data/season.json', import.meta.url)
 const version = read('manifest').source
+const enemies = read('enemies')
+const { bossTargets, targetGroups } = buildBossTargets(read('encounters'), enemies)
+
+if (mode === '--boss-only') {
+  const current = JSON.parse(readFileSync(outputPath, 'utf8'))
+  const targets = { ...current.targets, ...bossTargets }
+  for (const [id, target] of Object.entries(current.targets)) {
+    if (Object.hasOwn(bossTargets, id)) assert.equal(target.kind, 'boss', `领袖 ID 与既有目标冲突 ${id}`)
+    else if (target.kind === 'boss') delete targets[id]
+  }
+  save({ ...current, targets, targetGroups, bossVersion: version })
+  console.log(`已更新 ${Object.keys(bossTargets).length} 个领袖配置，国服 ${version.clientVersion}`)
+  process.exit(0)
+}
+
 const { shop, traits } = read('operators')
 const characters = read('characters')
 const skillData = read('skills')
 const { equipment: modules, attributes: moduleData } = read('modules')
 const loadouts = read('operator-loadouts')
 const diy = read('diy-operators')
-const enemies = read('enemies')
-const encounters = read('encounters')
 const { effects, buffs } = read('effects')
 const bonds = read('bonds')
 const equipment = read('equipment')
@@ -70,7 +85,9 @@ function profile(actorId, status, mode) {
     ).at(-1)
     return talent?.description ? [talent] : []
   })
-  const talents = activeTalents.map(talent => ({ name: talent.name, description: clean(talent.description) }))
+  const talents = activeTalents.map(talent => ({
+    id: talent.prefabKey, name: talent.name, description: clean(talent.description), params: params(talent.blackboard),
+  }))
   const goodGift = actorId === 'char_1035_wisdel' ? activeTalents.find(talent => talent.prefabKey === '1') : undefined
   const talulah = actorId === 'char_4247_oxi'
     ? Object.assign({}, ...activeTalents.map(talent => params(talent.blackboard))) : undefined
@@ -88,11 +105,16 @@ function profile(actorId, status, mode) {
     return [{
       id: skillId, code: `S${index + 1}`, name: entry.name, level: status.skillLevel,
       description: skillDescription(entry), duration: entry.duration,
-      spCost: entry.spData?.spCost, initSp: entry.spData?.initSp, params: params(entry.blackboard),
+      skillType: entry.skillType, durationType: entry.durationType, rangeId: entry.rangeId,
+      spCost: entry.spData?.spCost, initSp: entry.spData?.initSp, spType: entry.spData?.spType,
+      spIncrement: entry.spData?.increment, maxCharges: entry.spData?.maxChargeTime, params: params(entry.blackboard),
     }]
   })
   return {
     phase, level: status.charLevel, bondIds: mode.bondIds, equipmentSlots: mode.equipSlotNum, position: actor.position,
+    ...(actor.subProfessionId === 'instructor' ? {
+      instructorAttackScale: params(actor.trait?.candidates.find(candidate => unlocked(candidate.unlockCondition))?.blackboard).atk_scale,
+    } : {}),
     attack: Math.round(atLevel('atk')), defense: Math.round(atLevel('def')), hp: Math.round(atLevel('maxHp')),
     resistance: atLevel('magicResistance'), interval: atLevel('baseAttackTime'), speed: atLevel('attackSpeed'),
     attackMultiplier: garrisonMultiplier ? params(garrisonMultiplier.blackboard).atk ?? 1 : 1,
@@ -152,8 +174,21 @@ for (const [actorId, row] of Object.entries(diy.operators)) {
   }
 }
 
-const targets = { trainingDummy: { name: '零防抗木桩', label: '零防抗木桩', kind: 'dummy', hp: 0, defense: 0, resistance: 0, lowHp: false } }
-const targetGroups = {}
+const targets = {
+  trainingDummy: { name: '零防抗木桩', label: '零防抗木桩', kind: 'dummy', hp: 0, defense: 0, resistance: 0, lowHp: false },
+  ...bossTargets,
+}
+
+function save(data) {
+  const temporary = new URL(outputPath.href + '.' + process.pid + '.local')
+  try {
+    writeFileSync(temporary, JSON.stringify(data) + '\n')
+    renameSync(temporary, outputPath)
+  } finally {
+    rmSync(temporary, { force: true })
+  }
+}
+
 function attribute(data, key) {
   return data[key]?.m_defined ? data[key].m_value : null
 }
@@ -163,35 +198,48 @@ function targetCombatData(entry, base, override = {}) {
   const motion = attribute(override, 'motion') ?? attribute(entry, 'motion') ?? attribute(base, 'motion')
   const tags = attribute(override, 'enemyTags') ?? attribute(entry, 'enemyTags') ?? attribute(base, 'enemyTags')
   const weight = enemyAttribute('massLevel')
+  const epResistance = enemyAttribute('epResistance') ?? 0
+  const epDamageResistance = enemyAttribute('epDamageResistance') ?? 0
   return {
     ...(motion === 'FLY' ? { airborne: true } : {}),
     ...(enemyAttribute('levitateImmune') ? { levitateImmune: true } : {}),
     ...(enemyAttribute('disarmedCombatImmune') ? { trembleImmune: true } : {}),
     ...(weight === null ? {} : { weight }),
     ...(tags?.includes('seamonster') ? { seaMonster: true } : {}),
+    ...(epResistance ? { epResistance } : {}),
+    ...(epDamageResistance ? { epDamageResistance } : {}),
   }
 }
-for (const row of encounters.encounters) {
-  if (row.hp == null || row.isSpPrepare) continue
-  const [ref] = encounters.bossRefsByLevel[row.levelPath]
-  const entries = enemies.database[ref.id]
-  const entry = entries.find(item => item.level === ref.level)
-  const stats = { ...entry.enemyData.attributes }
-  for (const [key, value] of Object.entries(ref.overwrittenData?.attributes ?? {})) {
-    if (value.m_defined) stats[key] = value
+function buildBossTargets(encounters, enemies) {
+  const bossTargets = {}
+  const targetGroups = {}
+  for (const row of encounters.encounters) {
+    if (row.hp == null || row.isSpPrepare) continue
+    const id = `${row.modeId}:${row.bossId}`
+    assert(Number.isFinite(row.hp) && row.hp > 0 && !Object.hasOwn(bossTargets, id), `领袖配置无效 ${id}`)
+    const references = encounters.bossRefsByLevel[row.levelPath]
+    assert(references?.length === 1, `关卡未找到唯一领袖 ${row.levelPath}`)
+    const [ref] = references
+    const entries = enemies.database[ref.id]
+    const entry = entries?.find(item => item.level === ref.level)
+    assert(entry, `找不到领袖等级 ${ref.id}:${ref.level}`)
+    const base = entries[0].enemyData
+    const stat = key => attribute(ref.overwrittenData?.attributes ?? {}, key)
+      ?? attribute(entry.enemyData.attributes, key) ?? attribute(base.attributes, key)
+    const name = enemies.handbook[ref.id].name
+    const hidden = encounters.bosses[row.bossId].isHidingBoss
+    const target = bossTargets[id] = {
+      name, kind: 'boss', label: name + (hidden ? ' · 隐秘核心' : ''),
+      mode: encounters.modes[row.modeId].name, hp: row.hp, defense: stat('def'),
+      resistance: stat('magicResistance'), lowHp: ref.id.startsWith('enemy_9013_acstmk'),
+      ...targetCombatData(entry.enemyData, base, ref.overwrittenData ?? undefined),
+    }
+    assert(Number.isFinite(target.defense) && Number.isFinite(target.resistance), ref.id)
+    targetGroups[row.modeId] ??= { name: target.mode, targets: [] }
+    targetGroups[row.modeId].targets.push(id)
   }
-  const id = `${row.modeId}:${row.bossId}`
-  const name = enemies.handbook[ref.id].name
-  const hidden = encounters.bosses[row.bossId].isHidingBoss
-  const target = targets[id] = {
-    name, kind: 'boss', label: name + (hidden ? ' · 隐秘核心' : ''),
-    mode: encounters.modes[row.modeId].name, hp: row.hp, defense: attribute(stats, 'def'),
-    resistance: attribute(stats, 'magicResistance'), lowHp: ref.id.startsWith('enemy_9013_acstmk'),
-    ...targetCombatData(entry.enemyData, entries[0].enemyData, ref.overwrittenData ?? undefined),
-  }
-  assert(Number.isFinite(target.defense) && Number.isFinite(target.resistance), ref.id)
-  targetGroups[row.modeId] ??= { name: target.mode, targets: [] }
-  if (!targetGroups[row.modeId].targets.includes(id)) targetGroups[row.modeId].targets.push(id)
+  assert(Object.keys(bossTargets).length > 0, '未读到可用的领袖配置')
+  return { bossTargets, targetGroups }
 }
 for (const [key, entries] of Object.entries(enemies.database)) {
   const info = enemies.handbook[key]
@@ -205,6 +253,7 @@ for (const [key, entries] of Object.entries(enemies.database)) {
     const label = info.name + (entry.level ? ` · 等级 ${entry.level}` : '')
     targets[`${key}:${entry.level}`] = {
       name: info.name, label, kind: 'enemy', hp, defense, resistance, lowHp: false,
+      ...(info.enemyLevel === 'ELITE' ? { eliteEnemy: true } : {}),
       ...targetCombatData(entry.enemyData, entries[0].enemyData),
     }
   }
@@ -214,9 +263,15 @@ const gear = { none: { name: '未装备', label: '未装备', description: '', k
 for (const row of Object.values(equipment.cards)) {
   const effect = effects[row.effectId]
   if (!effect) continue
-  const values = Object.assign({}, ...(buffs[row.effectId] ?? []).map(buff => params(buff.blackboard)))
+  const effectBuffs = buffs[row.effectId] ?? []
+  const values = Object.assign({}, ...effectBuffs.map(buff => params(buff.blackboard)))
   const number = row.effectId.match(/(\d{3})$/)?.[1]
-  const model = { '041': 'stats', '044': 'hammer', '046': 'stats', '047': 'stats', '048': 'arcane', '063': 'scope', '073': 'morph' }[number]
+  const model = { '041': 'stats', '042': 'burn-hammer', '044': 'hammer', '046': 'stats', '047': 'stats', '048': 'arcane',
+    '050': 'sp-rate', '051': 'deployment-sp', '063': 'scope', '073': 'morph',
+    '121': 'stats', '141': 'active-bonds', '158': 'elemental-reaction' }[number]
+  const speed = number === '121'
+    ? params(effectBuffs.find(buff => buff.key === 'env_gbuff_new_with_verify')?.blackboard).attack_speed
+    : values.attack_speed
   const label = effect.effectName + (row.isGolden ? ' · 进阶' : '')
   gear[row.chessId] = {
     name: effect.effectName, label,
@@ -225,7 +280,12 @@ for (const row of Object.values(equipment.cards)) {
       : clean(effect.effectDesc),
     kind: row.itemType,
     modeled: Boolean(model), model, bond: row.giveBondId || undefined,
-    ...(model === 'hammer' || model === 'stats' ? { speed: values.attack_speed, attack: values.atk } : {}),
+    ...(model === 'hammer' || model === 'stats' ? { speed, attack: values.atk } : {}),
+    ...(model === 'active-bonds' ? { attackPerActiveBond: values.atk, maxBondKinds: values.max_layer } : {}),
+    ...(model === 'sp-rate' ? { naturalSpRate: values.sp_recovery_per_sec } : {}),
+    ...(model === 'deployment-sp' ? { deploymentSpEach: values.sp_each_person } : {}),
+    ...(model === 'burn-hammer' ? { attack: values.atk, burnRatio: values.damage_scale } : {}),
+    ...(model === 'elemental-reaction' ? { burstMultiplier: values.damage_scale } : {}),
     ...(model === 'scope' ? { radius: values.radius, multiplier: values.damage_scale } : {}),
   }
 }
@@ -236,14 +296,26 @@ const seasonModules = Object.fromEntries(Object.entries(moduleData).filter(([id]
       .map(candidate => params(candidate.blackboard).magic_resist_penetrate_fixed).find(Number.isFinite)
     : undefined
   const phases = Object.fromEntries(value.phases.map(phase => {
+    const effectParams = candidates => candidates.filter(entry => entry.requiredPotentialRank === 0)
+      .map(entry => ({ id: entry.prefabKey, params: params(entry.blackboard) }))
+      .filter(entry => Object.keys(entry.params).length)
+    const traitEffects = effectParams(phase.parts.flatMap(part => part.overrideTraitDataBundle?.candidates ?? []))
+    const talentEffects = effectParams(phase.parts.flatMap(part => part.addOrOverrideTalentDataBundle?.candidates ?? []))
     const wisdelParts = id === 'uniequip_002_wisdel' ? phase.parts : []
     const wisdelTrait = wisdelParts.flatMap(part => part.overrideTraitDataBundle?.candidates ?? [])
       .find(trait => trait.prefabKey === '-1')
     const goodGift = wisdelParts.flatMap(part => part.addOrOverrideTalentDataBundle?.candidates ?? [])
       .find(talent => talent.prefabKey === '1' && talent.requiredPotentialRank === 0)
     const attackParams = params(wisdelTrait?.blackboard)
+    const surtrParts = ['uniequip_002_surtr', 'uniequip_003_surtr'].includes(id) ? phase.parts : []
+    const surtrTrait = params(surtrParts.flatMap(part => part.overrideTraitDataBundle?.candidates ?? [])
+      .find(candidate => candidate.requiredPotentialRank === 0)?.blackboard)
+    const surtrTalent = params(surtrParts.flatMap(part => part.addOrOverrideTalentDataBundle?.candidates ?? [])
+      .find(candidate => candidate.requiredPotentialRank === 0)?.blackboard)
     return [phase.equipLevel, {
       stats: { ...params(phase.attributeBlackboard), ...(flatResPenetration === undefined ? {} : { magic_resist_penetrate_fixed: flatResPenetration }) },
+      ...(traitEffects.length ? { traitEffects } : {}),
+      ...(talentEffects.length ? { talentEffects } : {}),
       effects: [...new Set(phase.parts.flatMap(part => [
         ...(part.overrideTraitDataBundle?.candidates ?? []).map(trait => clean(trait.overrideDescripton)),
         ...(part.addOrOverrideTalentDataBundle?.candidates ?? []).map(talent => clean(talent.upgradeDescription)),
@@ -252,6 +324,13 @@ const seasonModules = Object.fromEntries(Object.entries(moduleData).filter(([id]
         aftershockScale: attackParams['attack@append_atk_scale'],
         extraAftershock: Boolean(attackParams['attack@enable_third_attack']),
         ...(goodGift ? { talent: wisdelTalent(goodGift) } : {}),
+      } } : {}),
+      ...(surtrParts.length ? { surtr: {
+        attackSpeedUnblocked: surtrTrait.attack_speed,
+        blockedMagicVulnerability: surtrTrait.damage_scale,
+        resistanceIgnore: surtrTalent.magic_resist_penetrate_fixed,
+        emberDuration: surtrTalent['surtr_t_2[withdraw].interval'],
+        emberSpeed: surtrTalent['surtr_t_2[withdraw].attack_speed'],
       } } : {}),
     }]
   }))
@@ -269,12 +348,14 @@ function strategy(row, text) {
   }
 }
 const command = params(buffs.aceffect_band_17[0].blackboard)
+const solidarity = params(buffs.aceffect_band_22[0].blackboard)
+const solidarityTiers = [1, 2, 3].map(index => ({ count: solidarity[`value_${index}`], attack: solidarity[`atk_${index}`] }))
 assert(Object.keys(operators).length === 218 && Object.keys(gear).length === 117)
 const output = {
   version, roman, operators, targets, targetGroups, gear, modules: seasonModules, bonds: seasonBonds,
   strategies: Object.values(bands).map(row => strategy(row, row.bandDesc)),
   commands: Object.values(commands).map(row => strategy(row, row.skillDesc)),
-  commandAttack: command.atk_per_cnt,
+  commandAttack: command.atk_per_cnt, solidarityTiers,
 }
-writeFileSync(new URL('../src/data/season.json', import.meta.url), JSON.stringify(output) + '\n')
+save(output)
 console.log(`已核对 ${Object.keys(operators).length} 名干员、${Object.keys(targets).length} 个目标配置、${Object.keys(gear).length - 1} 条装备及法术`)

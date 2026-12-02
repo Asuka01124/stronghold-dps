@@ -1,10 +1,11 @@
 import './style.css'
+import { isAttackCycle } from './basic-attacks'
 import {
-  bondNumberFields, bossFps, calculate, clamp, defaultBond, example, numberFields,
-  profile, selectedSkill, selectOperator, slotCount, sourceLinks, unavailable, updateProfile,
+  activeBondKinds, bondNumberFields, bossFps, calculate, clamp, defaultBond, example, maxActiveBondKinds, numberFields,
+  profile, selectedSkill, selectOperator, slotCount, sourceLinks, unavailable, updateProfile, worn,
   type BondSetting, type Result, type Scenario,
 } from './calculator'
-import { bonds, bosses, carrionStrategy, catalog, equipment, modeledBonds, modeledSkills, modeledStrategies, modules, operators, strategies, type BondTiers } from './catalog'
+import { bonds, bosses, carrionStrategy, catalog, equipment, modeledBonds, modeledSkills, modeledStrategies, modules, operators, solidarityStrategy, strategies, type BondTiers } from './catalog'
 import { mountChart } from './chart'
 import { mountHoverTooltips } from './tooltip'
 import { readScenarioCode, writeScenarioCode } from './scenario-share'
@@ -83,10 +84,16 @@ app.innerHTML = `
         <dt>判决、归于宁静与黄昏</dt><dd>艾丽妮和锏的斩击、轰击时间按固定动画和段间隔估算。判决按目标的浮空状态和重量结算防御穿透。黄昏从满血启动算至余烬结束，生命变化按技能自身流失结算。Y 模组的法术脆弱取决于目标是否被史尔特尔阻挡。</dd>
         <dt>裂潮、无声的嘲笑与熔核巨影</dt><dd>裂潮和无声的嘲笑按单次释放的动画窗口估算。无声的嘲笑对被阻挡的目标斩击三段，其他情况两段。熔核巨影按全程攻击当前一个目标计算。</dd>
         <dt>目标血量</dt><dd>默认固定目标血量。逐段扣血的方案中，胄按当前血量应用减伤。DPS 用完整计算窗口作分母。其他领袖采用面板防抗。</dd>
-        <dt>计算范围</dt><dd>已接入大丑一技能、维什戴尔三个技能、霍尔海雅二技能、艾雅法拉和塔露拉三技能，以及艾丽妮、史尔特尔和锏的二、三技能。伤害按当前面板、已选模组和盟约结算。精准狙击镜按全部触发计算。莱塔尼亚只计本体加攻。</dd>
+        <dt>烈焰魔剑</dt><dd>史尔特尔一技能统计 30 秒内的普攻与强化攻击。普攻回复技力，技力满后的下一次攻击触发技能。X 模组仅未阻挡目标时提供攻速，Y 模组仅阻挡目标时提供法术脆弱。</dd>
+        <dt>能天使与海沫</dt><dd>一技能统计 30 秒内的普攻与强化攻击。其余已接入技能从开技开始统计。单目标连射和多段攻击在同一帧依次结算，尚需实测各段延迟。</dd>
+        <dt>自然回技与充能</dt><dd>灰喉、复奏、历阵锐枪芬、瑕光的一技能按 30 秒内的自然回技与出手结算。萨尔贡浓茶提高自然回技，迅捷作战粮在部署时补充技力。</dd>
+        <dt>直到终曲</dt><dd>统计复奏开场命中与随后 6 秒内的持续伤害。持续伤害使用开场缓存的攻击力，逐跳读取目标法抗和易伤。</dd>
+        <dt>元素损伤</dt><dd>灼燃、凋亡、神经和侵蚀分别积累。普通及精英目标达到 1000 点、领袖达到 2000 点时爆发。爆发冷却期间停止累计，爆发时点可在伤害明细中查看。</dd>
+        <dt>计算范围</dt><dd>技能选择器会标注待建模技能。伤害按当前面板、已选模组和盟约结算。装备精准狙击镜后可输入目标中心距离，留空沿用默认触发。莱塔尼亚只计本体加攻。</dd>
         <dt>食腐之蝶</dt><dd>按主输出开技能时已经获得的层数计算，加攻覆盖整个计算窗口。</dd>
-        <dt>辅助干员</dt><dd>按赛季精锐技能结算。默认辅助与主输出同时开技能，站位满足生效条件。鼓舞按主输出取攻击力时的技能覆盖结算，易伤按命中时的覆盖结算。铃兰和坚守的通用脆弱取较高值，只影响物理和法术伤害。</dd>
-        <dt>参考资料 · ${catalog.version.clientVersion}</dt><dd class="source-list">${sourceLinks.map(([label, href]) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('')}</dd>
+        <dt>激活盟约种数</dt><dd>众志合一和佣兵名牌可按当前方案自动统计，也可以手动指定总种数，纳入队友激活的盟约。</dd>
+        <dt>辅助干员</dt><dd>可同时选择多位辅助干员，各自按赛季精锐技能的持续时间结算。默认辅助与主输出同时开技能，站位满足生效条件。鼓舞按主输出取攻击力时的技能覆盖结算，易伤按命中时的覆盖结算。铃兰和坚守的通用脆弱取较高值，作用于物理、法术和真实伤害。</dd>
+        <dt>参考资料</dt><dd class="source-list">${sourceLinks.map(([label, href]) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('')}</dd>
       </dl>
     </div>
   </header>
@@ -126,6 +133,11 @@ app.innerHTML = `
             <summary><span class="section-heading-label">伤害明细<span id="damage-caption"></span></span><i class="chevron" aria-hidden="true"></i></summary>
             <div id="damage-rows"></div>
             <p class="result-note" id="result-note"></p>
+            <p class="result-note" id="element-bursts" hidden></p>
+            <details id="damage-events">
+              <summary>逐击记录<i class="chevron" aria-hidden="true"></i></summary>
+              <div id="damage-event-rows"></div>
+            </details>
           </details>
         </div>
       </section>
@@ -206,7 +218,7 @@ function inlinePicker(key: string, label: string, content: string, className = '
   const placeholder = key === 'operator' ? '搜索名称或简称' : gear || key === 'support' ? '搜索' + label : '搜索'
   const searchInput = `<input type="search" data-picker-search aria-label="搜索${label}" placeholder="${placeholder}" aria-controls="picker-${key}" autocomplete="off" hidden />`
   const search = plain ? `<label class="picker-search">${icon('search')}${searchInput}</label>` : searchInput
-  const list = `<div class="picker-list" data-picker-list role="group" aria-label="${label}列表"></div>`
+  const list = `<div class="${key === 'support' ? 'selection-tags' : 'picker-list'}" data-picker-list role="group" aria-label="${label}列表"></div>`
   return `<div class="inline-picker${plain ? ' inline-picker--plain' : ''}">
     <div class="picker-heading">
       <button class="${className}" type="button" data-action="choose" data-key="${key}" aria-expanded="false" aria-controls="picker-${key}">${content}${headerAction ? '' : '<i class="chevron" aria-hidden="true"></i>'}</button>
@@ -215,7 +227,7 @@ function inlinePicker(key: string, label: string, content: string, className = '
     <div id="picker-${key}" class="picker-panel${gear ? ' gear-popover' : ''}" data-picker-panel hidden>
       ${searchInPanel ? search : ''}
       ${filter ? `<div class="picker-list-heading"><span>${key === 'reference' ? '资料列表' : label + '列表'}</span><div data-picker-filter></div></div>` : ''}
-      ${plain && !gear ? `<div class="picker-list-frame">${list}${pickerScrollButton(label)}</div>` : list}
+      ${plain && !gear && key !== 'support' ? `<div class="picker-list-frame">${list}${pickerScrollButton(label)}</div>` : list}
     </div>
   </div>`
 }
@@ -228,8 +240,8 @@ function sectionHeading(label: string, value = '', summaryId?: string) {
   return `${icon('folder')}<span class="section-heading-label">${escape(label)}${detail}</span>${sectionHighlight}`
 }
 
-function pickerField(key: string, label: string, value: string) {
-  if (!key.startsWith('gear-')) return inlinePicker(key, label, sectionHeading(label, value), 'picker-trigger section-trigger')
+function pickerField(key: string, label: string, value: string, summaryId?: string) {
+  if (!key.startsWith('gear-')) return inlinePicker(key, label, sectionHeading(label, value, summaryId), 'picker-trigger section-trigger')
   const detail = value ? `<span>${escape(value)}</span>` : ''
   return inlinePicker(key, label, `<span class="gear-slot-name">${escape(label)}</span>${detail}`)
 }
@@ -250,7 +262,7 @@ const bondParameterIds = [...modeledBonds.keys()].filter(id => !modeledBonds.get
 
 const strategyIds = [...modeledStrategies, ...Object.keys(strategies).filter(id => !modeledStrategies.has(id))]
 
-function selectionTag(kind: 'bond' | 'strategy', id: string, { name, description }: { name: string; description: string }, selected: boolean, modeled: boolean) {
+function selectionTag(kind: 'bond' | 'strategy' | 'support', id: string, { name, description = '' }: { name: string; description?: string }, selected: boolean, modeled: boolean) {
   const toggle = kind === 'bond' ? modeledBonds.get(id)?.toggle : undefined
   const title = escape(modeled ? toggle?.tooltip ?? description : `待建模\n${description}`)
   const style = modeled ? 'selection-tag' : 'selection-tag selection-tag--pending'
@@ -260,6 +272,10 @@ function selectionTag(kind: 'bond' | 'strategy', id: string, { name, description
   const controls = kind === 'bond' && !toggle ? ` aria-controls="bond-parameter-${id}"` : ''
   return `<button class="${style}" type="button" data-action="${kind}-toggle" data-id="${id}"
     aria-pressed="${selected}"${controls} data-tooltip="${title}"><span class="selection-tag-mark" aria-hidden="true"></span>${escape(name)}</button>`
+}
+
+function supportSelection(scenario: Scenario) {
+  return scenario.supports.map(id => supports[id].name).join('、')
 }
 
 function bondTierCount(id: string, count: number, tiers: BondTiers) {
@@ -303,7 +319,14 @@ function renderControls() {
   const boss = bosses[scenario.boss]
   const slots = slotCount(scenario)
   const equipped = scenario.gear.slice(0, slots).filter(id => id && id !== 'none').length
-  const support = scenario.support ? supports[scenario.support] : undefined
+  const surtrModule = modules[scenario.moduleId]?.phases[stats.moduleLevel]?.surtr
+  const pallas = scenario.skill.startsWith('skchr_pallas_')
+  const nearl = scenario.skill.startsWith('skchr_nearl2_')
+  const nearlS3 = scenario.skill === 'skchr_nearl2_3'
+  const nearlBlockedBySun = nearlS3 && scenario.nearlBlocker === 'sun'
+  const items = worn(scenario)
+  const hasScope = items.some(item => item.model === 'scope')
+  const hasRations = items.some(item => item.model === 'deployment-sp')
   const controls = element('form-controls')
   const bondsOpen = controls.querySelector<HTMLDetailsElement>('#bond-group')?.open ?? true
   const openGroups = Array.from(controls.querySelectorAll('details[open]'), group => group.id)
@@ -335,6 +358,30 @@ function renderControls() {
       })) : [{ id: '', name: '无可用技能' }])}
       ${stats.moduleIds.length ? selectField('module', '模组', scenario.moduleId,
         [...stats.moduleIds.map(id => ({ id, name: modules[id].name, detail: `${stats.moduleLevel} 级` })), { id: '', name: '未装备' }]) : ''}
+      ${surtrModule ? `<label class="blocked-option"><input type="checkbox" id="surtr-blocked" ${scenario.surtrBlocked ? 'checked' : ''}>目标正被史尔特尔阻挡</label>` : ''}
+      ${pallas ? `
+        <label class="effect-parameter">帕拉斯生命
+          <input type="number" id="pallas-hp" min="0" max="100" step="1" value="${scenario.pallasHp}">%
+        </label>
+        <label class="blocked-option"><input type="checkbox" id="pallas-blocked" ${scenario.pallasBlocked ? 'checked' : ''}>目标正被帕拉斯阻挡</label>
+        ${scenario.skill === 'skchr_pallas_3' ? `
+          <label class="blocked-option"><input type="checkbox" id="pallas-front-ally" ${scenario.pallasFrontAlly ? 'checked' : ''}>三技能的精力充沛给了队友</label>` : ''}
+      ` : ''}
+      ${nearl && (nearlS3 || scenario.moduleId === 'uniequip_002_nearl2') ? `
+        <label class="effect-parameter">阻挡目标
+          <select id="nearl-blocker">
+            <option value="none">未阻挡</option>
+            <option value="self" ${scenario.nearlBlocker === 'self' ? 'selected' : ''}>耀骑士临光</option>
+            ${nearlS3 ? `<option value="sun" ${nearlBlockedBySun ? 'selected' : ''}>耀阳</option>` : ''}
+            <option value="ally" ${scenario.nearlBlocker === 'ally' ? 'selected' : ''}>其他友方</option>
+          </select>
+        </label>` : ''}
+      ${scenario.skill === 'skchr_nearl2_2' ? `
+        <label class="effect-parameter">部署命中次数
+          <input type="number" id="nearl-deployment-hits" min="0" max="2" step="1" value="${scenario.nearlDeploymentHits}">
+        </label>` : ''}
+      ${nearlS3 ? `
+        <label class="blocked-option"><input type="checkbox" id="nearl-sun-hits" ${nearlBlockedBySun || scenario.nearlSunHits ? 'checked' : ''} ${nearlBlockedBySun ? 'disabled' : ''}>耀阳召唤时命中目标</label>` : ''}
     </section>
     <section class="form-group">
       ${pickerField('boss', '目标', boss.label)}
@@ -343,6 +390,11 @@ function renderControls() {
         <span class="target-stat-tip" tabindex="0" data-tooltip="降低受到的法术伤害。">法抗 <b>${boss.resistance}</b>${icon('info')}</span>
         <span>最大生命 <b>${boss.hp > 0 ? integer.format(boss.hp) : '—'}</b></span>
       </div>
+      ${hasScope ? `<label class="effect-parameter">
+        <span>目标中心距离（格）</span>
+        <input id="target-distance" type="number" min="0" step="any" inputmode="decimal"
+          value="${scenario.targetDistance ?? ''}" placeholder="默认触发狙击镜">
+      </label>` : ''}
     </section>
     <details id="bond-group"${bondsOpen ? ' open' : ''}>
       <summary class="section-trigger">${sectionHeading('盟约', '', 'bond-selection-summary')}<i class="chevron" aria-hidden="true"></i></summary>
@@ -356,6 +408,11 @@ function renderControls() {
             ${bondParameterIds.map(id => bondParameters(id, scenario.bondSettings[id])).join('')}
           </div>
         </section>
+        <label class="effect-parameter" id="active-bond-parameter" hidden>
+          <span>激活的盟约种数</span>
+          <input id="active-bond-kinds" type="number" min="0" max="${maxActiveBondKinds}" step="1"
+            inputmode="numeric" value="${scenario.activeBondKinds ?? ''}">
+        </label>
       </div>
     </details>
     <details class="gear-group" id="gear">
@@ -363,6 +420,11 @@ function renderControls() {
       <div class="gear-grid">
         ${Array.from({ length: slots }, (_, i) => pickerField(`gear-${i}`, `装备栏 ${i + 1}`, equipment[scenario.gear[i] ?? 'none'].label)).join('')}
       </div>
+      ${hasRations ? `<label class="effect-parameter">
+        <span>同盟约的其他干员数</span>
+        <input id="same-bond-allies" type="number" min="${numberFields.sameBondAllies[0]}" max="${numberFields.sameBondAllies[1]}"
+          step="1" inputmode="numeric" value="${scenario.sameBondAllies}">
+      </label>` : ''}
     </details>
     <details id="strategy-group">
       <summary class="section-trigger">${sectionHeading('策略', strategies[scenario.strategy]?.name, 'strategy-selection-summary')}<i class="chevron" aria-hidden="true"></i></summary>
@@ -383,12 +445,12 @@ function renderControls() {
       </div>
     </details>
     <section class="form-group">
-      ${pickerField('support', '辅助干员', support ? `${support.name} · ${support.skill.code} ${support.skill.name}` : '')}
-      ${support?.effect === 'inspiration' ? `<label class="effect-parameter">
+      ${pickerField('support', '辅助干员', supportSelection(scenario), 'support-selection-summary')}
+      <label class="effect-parameter" id="support-attack-field"${scenario.supports.includes('civilight') ? '' : ' hidden'}>
         <span>魔王战斗攻击力</span>
-        <input type="number" data-support-attack min="${supportAttackRange[0]}" max="${supportAttackRange[1]}"
+        <input type="number" id="support-attack" min="${supportAttackRange[0]}" max="${supportAttackRange[1]}"
           step="1" value="${scenario.supportAttack ?? defaultSupportAttack}" inputmode="numeric" />
-      </label>` : ''}
+      </label>
     </section>
   `
   for (const id of openGroups) {
@@ -415,12 +477,41 @@ function comparison(a: Result, b: Result) {
   </div>`
 }
 
+const damageEventDetails = element<HTMLDetailsElement>('damage-events')
+let damageEvents: Result['damageEvents'] = []
+
+function renderDamageEvents() {
+  const container = element('damage-event-rows')
+  if (!damageEventDetails.open || !damageEvents.length) {
+    container.replaceChildren()
+    return
+  }
+  container.innerHTML = `<div class="damage-event-scroll" role="region" aria-label="逐击记录" tabindex="0">
+    <table aria-label="逐击伤害">
+      <thead><tr><th scope="col">时点</th><th scope="col">来源</th><th scope="col">原始</th><th scope="col">防抗后</th><th scope="col">计入</th></tr></thead>
+      <tbody>${damageEvents.map(event => `<tr>
+        <td>${number.format(event.frame / bossFps)} 秒</td>
+        <th scope="row">${escape(event.label)}<small>${event.type}${event.weight < 1 ? ` · 权重 ${number.format(event.weight * 100)}%` : ''}</small></th>
+        <td>${number.format(event.raw)}</td><td>${number.format(event.afterMitigation)}</td><td>${number.format(event.applied)}</td>
+      </tr>`).join('')}</tbody>
+    </table>
+  </div>`
+}
+
+damageEventDetails.addEventListener('toggle', renderDamageEvents)
+
 function updateResult() {
   const scenario = current()
   const a = calculate(state.a)
   const b = state.b ? calculate(state.b) : null
   const result = state.editing === 'b' ? b : a
   const skill = selectedSkill(scenario)
+  const burstNote = element('element-bursts')
+  burstNote.hidden = !result?.elementalBursts.length
+  burstNote.textContent = result?.elementalBursts.map(burst => `${burst.label} ${number.format(burst.frame / bossFps)} 秒`).join(' · ') ?? ''
+  damageEvents = result?.damageEvents ?? []
+  damageEventDetails.hidden = !damageEvents.length
+  renderDamageEvents()
   const enabledBonds = [...modeledBonds.keys()].filter(id => scenario.bondSettings[id])
   for (const id of bondParameterIds) {
     const setting = scenario.bondSettings[id]
@@ -433,6 +524,9 @@ function updateResult() {
   }
   element('bond-selection-summary').textContent = enabledBonds.map(id => bonds[id].name).join(' · ')
   element('bond-parameters').hidden = !bondParameterIds.some(id => scenario.bondSettings[id])
+  element('active-bond-parameter').hidden = scenario.strategy !== solidarityStrategy
+    && !worn(scenario).some(item => item.model === 'active-bonds')
+  element<HTMLInputElement>('active-bond-kinds').placeholder = `自动 ${activeBondKinds(scenario)}`
   const carrionSelected = scenario.strategy === carrionStrategy.id
   element('carrion-parameters').hidden = !carrionSelected
   if (carrionSelected) {
@@ -459,7 +553,8 @@ function updateResult() {
   element('summary').innerHTML = `
     <p class="dps-value" id="dps-value">${dps.format(result.dps)} <small>DPS</small></p>
     <div class="metrics">
-      ${metric(skill?.id === 'skchr_wisdel_1' ? '30 秒总伤' : '技能总伤', integer.format(result.total))}
+      ${metric(skill && isAttackCycle(skill.id)
+        ? `${number.format(result.window)} 秒总伤` : '技能总伤', integer.format(result.total))}
       ${result.waveIntervals ? metric('簇火波次', integer.format(result.shots), '波') : metric('出手次数', integer.format(result.shots), '次')}
       ${result.waveIntervals ? metric('常态 / 过载间隔', result.waveIntervals.map(time => number.format(time)).join(' / '), '秒')
         : result.fixedTiming ? metric('技能时长', number.format(result.window), '秒')
@@ -564,8 +659,8 @@ function pickerRows(key: string, group: string): PickerRow[] {
     const description = effect === 'arts' ? '受到的法术伤害 +' + percent
       : effect === 'fragility' ? percent + ' 脆弱' : '鼓舞等于魔王攻击力的 ' + percent
     return {
-      id, name: `${name} · ${skill.code} ${skill.name}`, keyword,
-      description: `${description} · ${skill.duration} 秒`,
+      id, name: `${name} · ${skill.code}`, keyword: `${skill.name} ${keyword}`,
+      description: `${skill.name} · ${description} · ${skill.duration} 秒`,
     }
   })
   if (key === 'examples') return ['acrbot', 'wisdel', 'heyak', 'chess_char_4_02_a', 'chess_char_6_16_a',
@@ -611,12 +706,12 @@ function renderPicker(picker: Picker) {
   const query = search.value.trim().toLowerCase()
   const scenario = current()
   const selection = key === 'operator' ? scenario.operator : key === 'boss' ? scenario.boss
-    : key === 'support' ? scenario.support
-      : key.startsWith('gear-') ? scenario.gear[Number(key.slice(5))] ?? 'none' : ''
+    : key.startsWith('gear-') ? scenario.gear[Number(key.slice(5))] ?? 'none' : ''
   const reference = key === 'reference'
   const plain = isPlainPicker(key)
   const rows = pickerRows(key, group).filter(row => `${row.name} ${row.keyword ?? ''}`.toLowerCase().includes(query))
   const renderRow = (row: PickerRow) => {
+    if (key === 'support') return selectionTag('support', row.id, row, scenario.supports.some(id => id === row.id), true)
     const description = escape(row.description ?? '')
     const selected = row.id === selection
     const summary = `<span class="picker-row-label"><strong>${escape(row.name)}</strong>${description && !plain ? `<small>${description}</small>` : ''}</span>`
@@ -625,7 +720,7 @@ function renderPicker(picker: Picker) {
     const check = plain && selected ? '<span class="picker-check" aria-hidden="true">✓</span>' : ''
     return `<button type="button" class="picker-row" data-action="pick" data-id="${escape(row.id)}"${selected ? ' aria-current="true"' : ''}${description ? ` data-tooltip="${description}"` : ''}>${summary}${tag}${check}</button>`
   }
-  list.innerHTML = rows.map(renderRow).join('') || `<p class="empty" role="status">${key === 'operator' ? '没有匹配的干员' : '没有匹配的记录'}</p>`
+  list.innerHTML = rows.map(renderRow).join('') || `<p class="empty" role="status">${key === 'operator' || key === 'support' ? '没有匹配的干员' : '没有匹配的记录'}</p>`
   list.scrollTop = 0
   updatePickerScrollHint(list)
 }
@@ -1036,6 +1131,21 @@ app.addEventListener('click', event => {
       break
     case 'scenario-a': state.editing = 'a'; break
     case 'scenario-b': state.editing = 'b'; break
+    case 'support-toggle': {
+      const id = button.dataset.id
+      if (!isSupportId(id)) return
+      const selected = !scenario.supports.includes(id)
+      scenario.supports = selected ? [...scenario.supports, id] : scenario.supports.filter(item => item !== id)
+      button.setAttribute('aria-pressed', String(selected))
+      element('support-selection-summary').textContent = supportSelection(scenario)
+      if (id === 'civilight') {
+        if (!selected) scenario.supportAttack = null
+        element('support-attack-field').hidden = !selected
+        element<HTMLInputElement>('support-attack').value = String(scenario.supportAttack ?? defaultSupportAttack)
+      }
+      renderResult()
+      return
+    }
     case 'strategy-toggle': {
       const id = button.dataset.id!
       const previous = element('strategy-group').querySelector('[data-action="strategy-toggle"][aria-pressed="true"]')
@@ -1094,11 +1204,6 @@ app.addEventListener('click', event => {
         showNotice('已载入示例')
       } else if (key === 'operator') selectOperator(scenario, id)
       else if (key === 'boss') scenario.boss = id
-      else if (key === 'support') {
-        if (!isSupportId(id)) return
-        scenario.support = scenario.support === id ? '' : id
-        if (scenario.support !== 'civilight') scenario.supportAttack = null
-      }
       else scenario.gear[Number(key.slice(5))] = id
       closePicker(picker)
       refresh()
@@ -1176,6 +1281,39 @@ function updateBondInput(input: HTMLInputElement, commit = false) {
 function updateParameterInput(input: HTMLInputElement, commit = false) {
   if (updateBondInput(input, commit)) return
   const scenario = current()
+  if (input.id === 'target-distance') {
+    if (input.validity.valid) {
+      scenario.targetDistance = input.value === '' ? null : input.valueAsNumber
+      renderResult()
+    }
+    if (commit) input.value = String(scenario.targetDistance ?? '')
+    return
+  }
+  if (input.id === 'active-bond-kinds') {
+    if (input.validity.valid) {
+      scenario.activeBondKinds = input.value === '' ? null : input.valueAsNumber
+      renderResult()
+    }
+    if (commit) input.value = String(scenario.activeBondKinds ?? '')
+    return
+  }
+  if (input.id === 'same-bond-allies') {
+    if (input.validity.valid && Number.isFinite(input.valueAsNumber)) {
+      scenario.sameBondAllies = input.valueAsNumber
+      renderResult()
+    }
+    if (commit) input.value = String(scenario.sameBondAllies)
+    return
+  }
+  if (input.id === 'pallas-hp' || input.id === 'nearl-deployment-hits') {
+    const key = input.id === 'pallas-hp' ? 'pallasHp' : 'nearlDeploymentHits'
+    if (input.validity.valid && Number.isFinite(input.valueAsNumber)) {
+      scenario[key] = input.valueAsNumber
+      renderResult()
+    }
+    if (commit) input.value = String(scenario[key])
+    return
+  }
   if (input.id === 'carrion-stacks' && scenario.strategy === carrionStrategy.id) {
     if (Number.isFinite(input.valueAsNumber)) {
       scenario.carrionStacks = Math.round(clamp(input.valueAsNumber, ...numberFields.carrionStacks))
@@ -1184,7 +1322,7 @@ function updateParameterInput(input: HTMLInputElement, commit = false) {
     if (commit) input.value = String(scenario.carrionStacks)
     return
   }
-  if (!input.hasAttribute('data-support-attack') || scenario.support !== 'civilight') return
+  if (input.id !== 'support-attack' || !scenario.supports.includes('civilight')) return
   if (Number.isFinite(input.valueAsNumber)) {
     const value = Math.round(clamp(input.valueAsNumber, ...supportAttackRange))
     scenario.supportAttack = value === defaultSupportAttack ? null : value
@@ -1206,7 +1344,29 @@ app.addEventListener('input', event => {
 
 app.addEventListener('change', event => {
   const input = event.target
+  if (input instanceof HTMLSelectElement && input.id === 'nearl-blocker') {
+    const blocker = input.value
+    if (blocker !== 'none' && blocker !== 'self' && blocker !== 'sun' && blocker !== 'ally') return
+    const scenario = current()
+    scenario.nearlBlocker = blocker
+    const sunHits = document.querySelector<HTMLInputElement>('#nearl-sun-hits')
+    if (sunHits) {
+      sunHits.disabled = blocker === 'sun'
+      sunHits.checked = sunHits.disabled || scenario.nearlSunHits
+    }
+    renderResult()
+    return
+  }
   if (!(input instanceof HTMLInputElement)) return
+  const condition = input.id === 'surtr-blocked' ? 'surtrBlocked'
+    : input.id === 'pallas-blocked' ? 'pallasBlocked'
+    : input.id === 'pallas-front-ally' ? 'pallasFrontAlly'
+    : input.id === 'nearl-sun-hits' ? 'nearlSunHits' : undefined
+  if (condition) {
+    current()[condition] = input.checked
+    renderResult()
+    return
+  }
   const tierBond = input.dataset.bondTier
   if (tierBond) {
     const setting = current().bondSettings[tierBond]
@@ -1236,7 +1396,7 @@ app.addEventListener('keydown', event => {
   if (!picker) return
   const { search, list } = picker
   if (event.key !== 'Enter' && event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-  const rows = Array.from(list.querySelectorAll<HTMLElement>('.picker-row'))
+  const rows = Array.from(list.querySelectorAll<HTMLElement>('.picker-row, .selection-tag'))
   if (target === search && event.key === 'Enter') {
     event.preventDefault()
     rows[0]?.click()

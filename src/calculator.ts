@@ -1,13 +1,19 @@
-import { bosses, bonds, carrionStrategy, catalog, commandStrategy, equipment, modeledBonds, modeledSkills, modeledStrategies, modules, operators, strategies } from './catalog'
+import { bosses, bonds, carrionStrategy, catalog, commandStrategy, equipment, modeledBonds, modeledSkills, modeledStrategies, modules, operators, solidarityStrategy, strategies } from './catalog'
+import { createAttackRecovery } from './attack-recovery'
+import { createBasicAttack, type BasicAttackConditions } from './basic-attacks'
+import { createCombatTimeline } from './combat-timeline'
+import { createDamageLedger, type DamageEvent, type DamageRow, type HitModifiers, type RawDamageProc } from './damage'
 import { degenbrecherAttackBonus, degenbrecherTimeline } from './degenbrecher'
+import { createElementalState, type ElementBurst, type ElementKind } from './elemental-state'
+import { elementalSkill } from './elemental-skills'
 import { ireneTimeline } from './irene'
-import { surtrTimeline } from './surtr'
-import type { TimelineHit } from './skill-timeline'
-import { defaultSupportAttack, isSupportId, supportAttackRange, supports, type SupportId } from './support'
+import { periodicSkillTimeline } from './periodic-skills'
+import { surtrModifiers, surtrTimeline } from './surtr'
+import { defaultSupportAttack, isSupportId, supportAttackRange, supports, type SupportEffect, type SupportId } from './support'
 
 export type BondSetting = { count: number; stacks: number }
 
-export type Scenario = {
+export type Scenario = BasicAttackConditions & {
   operator: string; tier: number; elite: boolean; skill: string; moduleId: string
   boss: string; gear: string[]; strategy: string
   bondSettings: Record<string, BondSetting>; arcaneMember: boolean
@@ -15,23 +21,30 @@ export type Scenario = {
   overloadHits: number; heyakHitGapFrames: number; trackHp: boolean
   talulahWaveHits: number; talulahFlightFrames: number; talulahTrail: boolean
   surtrBlocked: boolean; degenbrecherBlocked: boolean
-  support: SupportId | ''; supportAttack: number | null
+  supports: SupportId[]; supportAttack: number | null
   carrionStacks: number
+  targetDistance: number | null; activeBondKinds: number | null
+  sameBondAllies: number
 }
 
 export const sourceLinks = [
   ['PRTS 盟约、策略与装备', 'https://prts.wiki/w/卫戍协议·规程/PRTS盟约记录'],
   ['PRTS 卫戍协议规则', 'https://prts.wiki/w/卫戍协议'],
-  ['国服数据快照', `https://github.com/Kengxxiao/ArknightsGameData/commit/${catalog.version.revision}`],
+  ['国服客户端元素词条', `https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/${catalog.version.revision}/zh_CN/gamedata/excel/gamedata_const.json`],
+  [`赛季基础数据 · ${catalog.version.clientVersion}`, `https://github.com/Kengxxiao/ArknightsGameData/commit/${catalog.version.revision}`],
+  ...(catalog.bossVersion && catalog.bossVersion.revision !== catalog.version.revision
+    ? [[`领袖配置 · ${catalog.bossVersion.clientVersion}`, `https://github.com/Kengxxiao/ArknightsGameData/commit/${catalog.bossVersion.revision}`]]
+    : []),
 ] as const
 
 export const defaultBoss = 'mode_multi_abyss:boss_1'
 export const bossFps = 20
+const recoveryWindowSeconds = 30
 // 维什戴尔攻击与弹体预制体的固定延迟（秒）。
 const wisdelTiming = { shotGap: 0.1, s2ProjectileDelay: 0.1, aftershockDelay: 0.15, s1ExtraAftershocks: [0.5, 0.65] }
 // 技能预制体的触发间隔为原始战斗帧 80 / 60 帧（30 帧/秒），每波单独映射到页面时间轴。
 const talulahWaveIntervals = [80 / 30, 60 / 30] as const
-const burn = { threshold: 1000, bossThreshold: 2000, damage: 7000, duration: 10, resistanceLoss: 20, trailRefresh: 5 }
+const talulahTrailRefresh = 5
 const initialGear = ['chess_item_6_03_e_a', 'chess_item_3_07_e_a', 'chess_item_3_09_e_a']
 const emptyBondExamples = new Set(['wisdel', 'chess_char_6_16_a', 'chess_char_5_03_a', 'chess_char_6_13_a', 'chess_char_6_14_a'])
 
@@ -70,8 +83,10 @@ export function example(operator = 'acrbot'): Scenario {
     owned: false, eliteCount: 4, extraSpeed: 0, hp: 100,
     overloadHits: 4, heyakHitGapFrames: 0, trackHp: false,
     talulahWaveHits: 1, talulahFlightFrames: 0, talulahTrail: false, surtrBlocked: false, degenbrecherBlocked: false,
-    support: '', supportAttack: null,
-    carrionStacks: 0,
+    supports: [], supportAttack: null,
+    carrionStacks: 0, targetDistance: null, activeBondKinds: null, sameBondAllies: 0,
+    pallasHp: 100, pallasBlocked: false, pallasFrontAlly: false,
+    nearlBlocker: 'none', nearlDeploymentHits: 1, nearlSunHits: true,
   }
   updateProfile(scenario, true)
   return scenario
@@ -103,10 +118,16 @@ export const numberFields = {
   hp: [0, 100], eliteCount: [0, 8], extraSpeed: [-80, 600], overloadHits: [0, 4],
   heyakHitGapFrames: [0, 16 * bossFps],
   talulahWaveHits: [0, 13], talulahFlightFrames: [0, 25 * bossFps],
-  carrionStacks: [0, carrionStrategy.maxStacks],
+  carrionStacks: [0, carrionStrategy.maxStacks], sameBondAllies: [0, 8], pallasHp: [0, 100], nearlDeploymentHits: [0, 2],
 } as const
 
 export const bondNumberFields = { count: [0, 8], stacks: [0, 999] } as const
+export const maxActiveBondKinds = Object.keys(bonds).length
+
+export function activeBondKinds(scenario: Scenario) {
+  return scenario.activeBondKinds ?? Object.entries(scenario.bondSettings)
+    .filter(([id, setting]) => setting.count >= (bonds[id]?.count ?? Infinity)).length
+}
 
 export function defaultBond(id: string): BondSetting {
   const model = modeledBonds.get(id)!
@@ -128,6 +149,12 @@ export function readScenario(input: unknown): Scenario | null {
   const result = example(raw.operator)
   if (typeof raw.tier === 'number' && Object.hasOwn(operators[result.operator].tiers, raw.tier)) result.tier = raw.tier
   if (typeof raw.boss === 'string' && Object.hasOwn(bosses, raw.boss)) result.boss = raw.boss
+  if (typeof raw.targetDistance === 'number' && Number.isFinite(raw.targetDistance) && raw.targetDistance >= 0) {
+    result.targetDistance = raw.targetDistance
+  }
+  if (typeof raw.activeBondKinds === 'number' && Number.isFinite(raw.activeBondKinds)) {
+    result.activeBondKinds = Math.round(clamp(raw.activeBondKinds, 0, maxActiveBondKinds))
+  }
   if (Array.isArray(raw.gear)) {
     result.gear = raw.gear.slice(0, 6).map((id: unknown) => {
       if (typeof id !== 'string') return 'none'
@@ -137,11 +164,14 @@ export function readScenario(input: unknown): Scenario | null {
   if (typeof raw.skill === 'string') result.skill = raw.skill
   if (typeof raw.moduleId === 'string') result.moduleId = raw.moduleId
   if (typeof raw.strategy === 'string' && Object.hasOwn(strategies, raw.strategy)) result.strategy = raw.strategy
-  if (isSupportId(raw.support)) result.support = raw.support
-  if (result.support === 'civilight' && typeof raw.supportAttack === 'number' && Number.isFinite(raw.supportAttack)) {
+  const selectedSupports = isSupportId(raw.support) ? [raw.support] : raw.supports
+  if (Array.isArray(selectedSupports)) result.supports = [...new Set(selectedSupports.filter(isSupportId))]
+  if (result.supports.includes('civilight') && typeof raw.supportAttack === 'number' && Number.isFinite(raw.supportAttack)) {
     result.supportAttack = Math.round(clamp(raw.supportAttack, ...supportAttackRange))
   }
-  for (const key of ['elite', 'arcaneMember', 'owned', 'trackHp', 'talulahTrail', 'surtrBlocked', 'degenbrecherBlocked'] as const) {
+  if (raw.nearlBlocker === 'self' || raw.nearlBlocker === 'sun' || raw.nearlBlocker === 'ally') result.nearlBlocker = raw.nearlBlocker
+  for (const key of ['elite', 'arcaneMember', 'owned', 'trackHp', 'talulahTrail', 'surtrBlocked', 'degenbrecherBlocked',
+    'pallasBlocked', 'pallasFrontAlly', 'nearlSunHits'] as const) {
     if (typeof raw[key] === 'boolean') result[key] = raw[key]
   }
   if (raw.bondSettings && typeof raw.bondSettings === 'object' && !Array.isArray(raw.bondSettings)) {
@@ -172,31 +202,22 @@ export function readScenario(input: unknown): Scenario | null {
   return result
 }
 
-export type DamageRow = { label: string; type: '物理' | '法术' | '元素'; hits: number; total: number }
-type HitModifiers = Pick<TimelineHit, 'defenseIgnore' | 'defenseIgnoreChance' | 'fixedDefenseIgnore' | 'damageMultiplier'>
 type DamageHit = Pick<DamageRow, 'label' | 'type'> & HitModifiers & {
-  raw: number; wisdelEvent?: 'mark' | 'aftershock'; convertsDuringBurn?: boolean
+  raw: number; wisdelEvent?: 'mark' | 'aftershock'; convertsDuringBurn?: boolean; refillsOnDefeat?: boolean; proc?: RawDamageProc
+  skillHit?: boolean; noSource?: boolean
 }
+type CombatImpact = DamageHit | { injuryKind: ElementKind; amount: number }
 export type Point = { time: number; total: number }
 export type Result = {
   dps: number; total: number; window: number; shots: number; frames: number; speed: number
   attack: number; phaseReduction: boolean; arcaneActive: boolean; nextSpeed: number | null
   waveIntervals?: readonly [number, number]
   fixedTiming?: boolean
-  rows: DamageRow[]; points: Point[]
+  rows: DamageRow[]; points: Point[]; damageEvents: DamageEvent[]; elementalBursts: ElementBurst[]
 }
 
 function framesAt(interval: number, speed: number) {
   return Math.max(1, Math.round(interval * bossFps * 100 / clamp(speed, 20, 600)))
-}
-
-function physicalDamage(raw: number, defense: number, preciseIgnore: number, hit?: HitModifiers) {
-  const reduced = defense - (hit?.fixedDefenseIgnore ?? 0)
-  const damageAt = (ignore: number) => Math.max(raw * 0.05, raw - Math.max(0, reduced * Math.max(0, 1 - ignore)))
-  const normal = damageAt(preciseIgnore)
-  const skillIgnore = hit?.defenseIgnore ?? 0
-  const chance = hit?.defenseIgnoreChance ?? 1
-  return skillIgnore ? normal * (1 - chance) + damageAt(preciseIgnore + skillIgnore) * chance : normal
 }
 
 type BondEffect = {
@@ -271,11 +292,15 @@ export function calculate(scenario: Scenario): Result | null {
   const volcano = skill.id === 'skchr_amgoat_3'
   const talulah = skill.id === 'skchr_oxi_3' ? op.talulah : undefined
   const irene = skill.id === 'skchr_irene_2' || skill.id === 'skchr_irene_3'
-  const surtr = skill.id === 'skchr_surtr_2' || skill.id === 'skchr_surtr_3'
+  const surtrS1 = skill.id === 'skchr_surtr_1'
+  const surtr = surtrS1 || skill.id === 'skchr_surtr_2' || skill.id === 'skchr_surtr_3'
   const degenbrecher = skill.id === 'skchr_blkkgt_2' || skill.id === 'skchr_blkkgt_3'
   const modulePhase = modules[scenario.moduleId]?.phases[op.moduleLevel]
   const moduleStats = modulePhase?.stats ?? {}
   const moduleId = modulePhase ? scenario.moduleId : ''
+  const basicAttack = createBasicAttack(skill, op, boss, modulePhase, bossFps, scenario)
+  const elementSkill = elementalSkill(skill, op, boss, modulePhase)
+  const surtrEffects = surtr ? surtrModifiers(op, modulePhase?.surtr, scenario.surtrBlocked) : undefined
   const wisdelModule = modulePhase?.wisdel
   const wisdelTalent = wisdelModule?.talent ?? op.wisdelTalent
   const explosionChance = wisdel === 'S3' ? skill.params['attack@prob'] : wisdelTalent?.explosionChance ?? 0
@@ -293,25 +318,37 @@ export function calculate(scenario: Scenario): Result | null {
     return total + (setting && setting.count >= bonds[id].count ? setting.stacks : 0)
   }, 0) ?? 0
   const volcanoTraitAttack = volcanoBonuses ? Math.floor(volcanoStacks / volcanoBonuses.stacksPerBonus) * volcanoBonuses.attackPerBonus : 0
-  const bonusAttack = gear.reduce((sum, item) => sum + (item.attack ?? 0), 0)
+  const activeKinds = activeBondKinds(scenario)
+  const solidarityAttack = scenario.strategy === solidarityStrategy
+    ? catalog.solidarityTiers.reduce((attack, tier) => tier.count <= activeKinds ? tier.attack : attack, 0) : 0
+  const bonusAttack = gear.reduce((sum, item) => sum + (item.attack ?? 0)
+    + (item.attackPerActiveBond ?? 0) * Math.min(activeKinds, item.maxBondKinds ?? 0), 0)
     + (scenario.owned ? 0.1 : 0)
     + (scenario.elite && scenario.strategy === commandStrategy ? scenario.eliteCount * catalog.commandAttack : 0)
     + (scenario.strategy === carrionStrategy.id ? scenario.carrionStacks * carrionStrategy.attackPerStack : 0)
+    + solidarityAttack
     + effects.reduce((sum, effect) => sum + (effect.attack ?? 0), 0)
+    + (basicAttack?.modifiers?.attackBonus ?? 0)
     + (volcanoBonuses?.talentAttack ?? 0) + volcanoTraitAttack
     + (degenbrecher ? degenbrecherAttackBonus(op, moduleId) : 0)
     + (irene && moduleId === 'uniequip_002_irene' && op.moduleLevel >= 2 ? (op.moduleLevel >= 3 ? 0.05 : 0.03) * (boss.seaMonster ? 2 : 1) : 0)
   const attack = (op.attack + (moduleStats.atk ?? 0)) * op.attackMultiplier * (1 + (skill.params.atk ?? 0) + bonusAttack)
-  const support = scenario.support ? supports[scenario.support] : undefined
-  const supportEnd = support ? Math.round(support.skill.duration * bossFps) : 0
-  const inspiration = support?.effect === 'inspiration' ? (scenario.supportAttack ?? defaultSupportAttack) * support.value : 0
-  const supportFragility = support?.effect === 'fragility' ? support.value : 0
-  const supportArtsVulnerability = support?.effect === 'arts' ? support.value : 0
+  const selectedSupports = scenario.supports.map(id => supports[id])
+  const supportEffect = (effect: SupportEffect) => {
+    const support = selectedSupports.find(item => item.effect === effect)
+    const endFrame = Math.round((support?.skill.duration ?? 0) * bossFps)
+    const value = support?.value ?? 0
+    return (frame: number) => frame < endFrame ? value : 0
+  }
+  const inspirationAt = supportEffect('inspiration')
+  const inspirationAttack = scenario.supportAttack ?? defaultSupportAttack
   const bondFragility = effects.find(effect => effect.fragility !== undefined)?.fragility ?? 0
-  const attackAt = (frame: number) => attack + (frame < supportEnd ? inspiration : 0)
+  const attackAt = (frame: number) => attack + inspirationAttack * inspirationAt(frame)
   const speed = clamp(op.speed + scenario.extraSpeed + (moduleStats.attack_speed ?? 0)
     + (irene ? 18 * (boss.seaMonster ? 2 : 1) : 0)
-    + (surtr && moduleId === 'uniequip_002_surtr' ? 8 : 0)
+    + (surtrEffects?.attackSpeed ?? 0)
+    + (basicAttack?.modifiers?.attackSpeed ?? 0)
+    + (basicAttack ? skill.params.attack_speed ?? 0 : 0)
     + effects.reduce((sum, effect) => sum + (effect.speed ?? 0), 0)
     + gear.reduce((sum, item) => sum + (item.speed ?? 0), 0), 20, 600)
   const interval = op.interval + (skill.params.base_attack_time ?? 0)
@@ -319,12 +356,18 @@ export function calculate(scenario: Scenario): Result | null {
   const timelineInput = { skill, profile: op, target: boss, moduleId, fps: bossFps }
   const timeline = irene ? ireneTimeline(timelineInput)
     : degenbrecher ? degenbrecherTimeline({ ...timelineInput, blocked: scenario.degenbrecherBlocked })
-    : surtr ? surtrTimeline({ ...timelineInput, frames, speed, blocked: scenario.surtrBlocked }) : undefined
-  const fixedResPenetration = (moduleStats.magic_resist_penetrate_fixed ?? 0) + (timeline?.resistanceIgnore ?? 0)
+    : surtr && !surtrS1 ? surtrTimeline({ ...timelineInput, frames, speed, module: modulePhase?.surtr })
+    : periodicSkillTimeline(skill, bossFps)
+  const fixedResPenetration = (moduleStats.magic_resist_penetrate_fixed ?? 0) + (surtrEffects?.resistanceIgnore ?? 0)
   const aftershockFrames = Math.round(wisdelTiming.aftershockDelay * bossFps)
-  const s1SpCost = Math.max(1, Math.ceil((skill.spCost ?? 1) * (effects.find(effect => effect.spRatio)?.spRatio ?? 1)))
-  let s1Sp = skill.initSp ?? 0
-  const lastAttackFrame = wisdel === 'S1' ? 30 * bossFps
+  const attackRecovery = (wisdel === 'S1' || basicAttack?.mode === 'recovery')
+    ? createAttackRecovery(skill, effects.find(effect => effect.spRatio)?.spRatio ?? 1, {
+      fps: bossFps,
+      naturalBonus: gear.reduce((sum, item) => sum + (item.naturalSpRate ?? 0), 0),
+      initialBonus: gear.reduce((sum, item) => sum + (item.deploymentSpEach ?? 0), 0) * (1 + scenario.sameBondAllies),
+    }) : undefined
+  const lastAttackFrame = attackRecovery || (basicAttack?.mode === 'skill-window' && skill.duration < 0)
+    ? recoveryWindowSeconds * bossFps
     : wisdel === 'S3' ? frames * skill.params['attack@trigger_time']
     : Math.floor(skill.duration * bossFps)
   const lastFrame = timeline?.lastFrame ?? lastAttackFrame + (wisdel === 'S3' ? aftershockFrames : 0)
@@ -338,82 +381,113 @@ export function calculate(scenario: Scenario): Result | null {
   }
 
   const damageMultiplier = gear.reduce((value, item) =>
-    value * (item.model === 'scope' ? item.multiplier ?? 1 : 1), 1)
+    value * (item.model === 'scope' && (scenario.targetDistance === null || scenario.targetDistance > (item.radius ?? 0))
+      ? item.multiplier ?? 1 : 1), 1)
     * effects.reduce((value, effect) => value * (effect.damage ?? 1), 1)
   const points: Point[] = [{ time: 0, total: 0 }]
-  const records = new Map<string, DamageRow>()
-  let total = 0
   let shots = 0
-  let resistanceLoss = 0
-  const initialHp = boss.hp * scenario.hp / 100
-  const trackHp = scenario.trackHp && boss.hp > 0
-  let remaining = initialHp
-  let phaseReduction = false
   let markProbability = 0
-  let burnGauge = 0
-  let burnUntil = 0
-  const add = (frame: number, label: string, type: DamageRow['type'], raw: number, weight = 1,
-    multiplier = damageMultiplier, hit?: HitModifiers): number => {
-    if (raw <= 0 || weight <= 0 || (trackHp && remaining <= 0)) return 0
-    const rawResistance = baseResistance - resistanceLoss - (frame < burnUntil ? burn.resistanceLoss : 0)
-    const resistance = rawResistance > 0 ? Math.max(0, rawResistance - fixedResPenetration) : rawResistance
-    const effective = pierce && resistance > 0 ? resistance * (1 - precise.power_magic_resist_penetrate) : resistance
-    const basic = type === '物理' ? physicalDamage(raw, boss.defense, preciseDefenseIgnore, hit)
-      : type === '法术' ? raw * Math.max(0.05, 1 - effective / 100) * (timeline?.magicVulnerability ?? 1) : raw
-    const fragility = type === '元素' ? 0 : Math.max(bondFragility, frame < supportEnd ? supportFragility : 0)
-    const artsVulnerability = type === '法术' && frame < supportEnd ? supportArtsVulnerability : 0
-    const reduced = boss.lowHp && (trackHp ? remaining : initialHp) < boss.hp * 0.2
-    phaseReduction ||= reduced
-    const damage = basic * multiplier * (1 + fragility) * (1 + artsVulnerability) * (reduced ? 0.5 : 1)
-    const applied = (trackHp ? Math.min(damage, remaining) : damage) * weight
-    const row = records.get(label) ?? { label, type, hits: 0, total: 0 }
-    row.hits += weight
-    row.total += applied
-    records.set(label, row)
-    total += applied
-    if (trackHp) remaining -= applied
-    if (arcanePower && type !== '元素') resistanceLoss = Math.min(arcanePower.cap, resistanceLoss + arcanePower.step * weight)
+  const elements = createElementalState(boss, bossFps)
+  const burnRatio = (talulah?.burnRatio ?? 0) + gear.reduce((sum, item) => sum + (item.burnRatio ?? 0), 0)
+  const reactionScale = gear.reduce((scale, item) => scale * (item.burstMultiplier ?? 1), elementSkill.burstDamageScale ?? 1)
+  const ledger = createDamageLedger({
+    target: boss, hp: scenario.hp, trackHp: scenario.trackHp && boss.hp > 0,
+    baseResistance, fixedResPenetration, resistancePenetration: pierce ? precise.power_magic_resist_penetrate : 0,
+    defenseIgnore: preciseDefenseIgnore, magicVulnerability: surtrEffects?.magicVulnerability ?? 1,
+    bondFragility, supportFragilityAt: supportEffect('fragility'), supportArtsVulnerabilityAt: supportEffect('arts'),
+    stackingResistanceLoss: arcanePower,
+  })
+  const { scheduleAttack: scheduleAttackStart, scheduleHit, run } = createCombatTimeline<CombatImpact>(lastFrame)
+
+  const add = (frame: number, label: string, type: DamageRow['type'], raw: number, weight: number,
+    multiplier: number, hit?: DamageHit, noSource = false) => {
+    const modifiers = basicAttack?.modifiers
+    const extraPierce = type === '物理' ? modifiers?.penetrationAt?.(frame) ?? 0 : 0
+    const burst = elements.activeAt(frame)
+    const vulnerability = type === '元素' ? Math.max(elementSkill.elementVulnerability ?? 1,
+      burst === 'necrosis' ? elementSkill.necrosisVulnerability ?? 1 : 1) : 1
+    const defenseProc = type === '物理' ? elementSkill.defenseProc : undefined
+    const proc = defenseProc ? { scale: defenseProc.scale,
+      chance: boss.defense > 0 && elements.defenseLoss > 0 ? defenseProc.loweredDefenseChance : defenseProc.chance,
+    } : hit?.proc
+    const applied = ledger.apply({ frame, label, type, raw, weight, proc,
+      multiplier: multiplier * vulnerability * (burst && !noSource ? reactionScale : 1),
+      hit: extraPierce === 0 ? hit : { ...hit, fixedDefenseIgnore: (hit?.fixedDefenseIgnore ?? 0) + extraPierce },
+      additionalResistanceLoss: elements.resistanceLossAt(frame), additionalDefenseLoss: elements.defenseLoss })
+    if (applied > 0 && !noSource) modifiers?.didDealDamage?.(frame, weight)
     return applied
   }
 
-  const scheduledHits = new Map<number, DamageHit[]>()
-  const scheduleHit = (frame: number, hit: DamageHit) => {
-    if (frame > lastFrame) return
-    const hits = scheduledHits.get(frame)
-    if (hits) hits.push(hit)
-    else scheduledHits.set(frame, [hit])
-  }
-
-  const accumulateBurn = (frame: number, damage: number) => {
-    if (!talulah || frame < burnUntil || (trackHp && remaining <= 0)) return
-    burnGauge += damage * talulah.burnRatio
-    if (burnGauge < (boss.kind === 'boss' ? burn.bossThreshold : burn.threshold)) return
-    burnGauge = 0
-    burnUntil = frame + burn.duration * bossFps
-    add(frame, '灼燃爆发', '元素', burn.damage, 1, 1)
-    if (!scenario.talulahTrail) return
+  const applyInjury = (frame: number, kind: ElementKind, amount: number) => {
+    if (ledger.defeated) return
+    const burst = elements.accumulate(frame, kind, amount)
+    if (!burst) return
+    const { label, rule, until } = burst
+    if ('damage' in rule) {
+      add(frame, label, '元素', rule.damage, 1, 1, undefined, true)
+    } else {
+      const extra = elementSkill.necrosisExtraTick ?? 0
+      add(frame, label, '元素', rule.damagePerSecond, 1, 1, undefined, true)
+      if (extra > 0) add(frame, '凋亡爆发 · 模组附伤', '元素', extra, 1, 1, undefined, true)
+      for (let tick = frame + bossFps; tick < until; tick += bossFps) {
+        scheduleHit(tick, { label, type: '元素', raw: rule.damagePerSecond, noSource: true })
+        if (extra > 0) scheduleHit(tick, { label: '凋亡爆发 · 模组附伤', type: '元素', raw: extra, noSource: true })
+      }
+    }
+    if (kind !== 'burn' || !talulah || !scenario.talulahTrail) return
     const tickFrames = Math.round(talulah.trailInterval * bossFps)
-    const trailEnd = Math.min(lastFrame, frame + (burn.trailRefresh + talulah.trailDuration) * bossFps)
+    const trailEnd = Math.min(lastFrame, frame + (talulahTrailRefresh + talulah.trailDuration) * bossFps)
     for (let tick = frame + tickFrames; tick <= trailEnd; tick += tickFrames) {
       scheduleHit(tick, { label: '足迹', type: '法术', raw: attackAt(tick) * talulah.trailScale })
     }
   }
 
+  const applyDamageInjuries = (frame: number, type: DamageHit['type'], applied: number, weight: number, skillHit?: boolean) => {
+    if (applied <= 0) return
+    const injury = elementSkill.injury
+    if (injury && (skillHit || !elementSkill.onlySkillHit)) {
+      const basis = injury.basis === 'dealt' ? applied : attackAt(frame) * weight
+      applyInjury(frame, injury.kind, basis * injury.ratio * (elementSkill.injuryScale ?? 1))
+    }
+    if (type === '法术' && burnRatio > 0) applyInjury(frame, 'burn', applied * burnRatio)
+  }
+
   const damageSegment = (frame: number, hit: DamageHit, weight = 1): boolean => {
     const { label, type, raw } = hit
+    if (hit.noSource) return add(frame, label, type, raw, weight, 1, undefined, true) > 0
+    const burstBonus = hit.skillHit && elementSkill.burstBonus?.kind === elements.activeAt(frame) ? elementSkill.burstBonus : undefined
     const rage = talulah ? Math.min(talulah.maxRage, Math.max(0,
       Math.floor((frame / bossFps - talulah.idleDelay) / talulah.rageInterval)) * talulah.rageStep) : 0
     const multiplier = damageMultiplier * (1 + rage)
     const applied = add(frame, label, type, raw, weight, multiplier * (hit.damageMultiplier ?? 1), hit)
     if (!applied) return false
-    if (type === '法术') accumulateBurn(frame, applied)
-    if (arcaneActive) accumulateBurn(frame, add(frame, '奥术附伤', '法术', attackAt(frame) * arcaneScale, weight, multiplier))
+    if (hit.refillsOnDefeat && ledger.defeated) attackRecovery?.refill()
+    applyDamageInjuries(frame, type, applied, weight, hit.skillHit)
+    if (burstBonus) damageSegment(frame, { label: `${label} · 神经附伤`, type: '元素', raw: attackAt(frame) * burstBonus.ratio }, weight)
+    if (arcaneActive) {
+      const arcane = add(frame, '奥术附伤', '法术', attackAt(frame) * arcaneScale, weight, multiplier)
+      applyDamageInjuries(frame, '法术', arcane, weight)
+    }
     return true
   }
 
-  const attackStarts = new Set(timeline?.attackFrames)
-  for (const { frame, scale, ...hit } of timeline?.hits ?? []) {
-    scheduleHit(frame, { ...hit, raw: attackAt(frame) * scale })
+  for (const frame of timeline?.attackFrames ?? []) scheduleAttackStart(frame)
+  if (!talulah && !timeline && basicAttack?.canAttack !== false) {
+    for (let frame = frames; frame <= lastAttackFrame; frame += frames) scheduleAttackStart(frame)
+  }
+  for (const { frame, scale, snapshotFrame = frame, ...hit } of timeline?.hits ?? []) {
+    scheduleHit(frame, { ...hit, raw: attackAt(snapshotFrame) * scale })
+  }
+  const opening = basicAttack?.modifiers?.opening
+  if (basicAttack?.canAttack && opening) {
+    for (let index = 0; index < opening.count; index += 1) {
+      scheduleHit(0, { label: opening.label, type: '真实', raw: attackAt(0) * opening.scale })
+    }
+  }
+  if (elementSkill.auraRatio) {
+    for (let frame = bossFps; frame <= lastFrame; frame += bossFps) {
+      scheduleHit(frame, { injuryKind: 'necrosis', amount: attackAt(frame) * elementSkill.auraRatio * (elementSkill.injuryScale ?? 1) })
+    }
   }
   if (talulah) {
     const half = skill.duration / 2
@@ -422,7 +496,7 @@ export function calculate(scenario: Scenario): Result | null {
       const count = Math.min(scenario.talulahWaveHits, width)
       for (let wave = 0; wave * seconds < half; wave += 1) {
         const frame = Math.round((phase * half + wave * seconds) * bossFps)
-        attackStarts.add(frame)
+        scheduleAttackStart(frame)
         const raw = attackAt(frame) * skill.params.heatwave_atk_scale
         for (let hit = 0; hit < count; hit += 1) {
           scheduleHit(frame + scenario.talulahFlightFrames, {
@@ -437,8 +511,7 @@ export function calculate(scenario: Scenario): Result | null {
   const overloadStart = skill.duration * bossFps / 2
   const scheduleWisdelAttack = (frame: number) => {
     const overload = wisdel === 'S2' && frame >= overloadStart
-    const charged = wisdel === 'S1' && s1Sp >= s1SpCost
-    if (wisdel === 'S1') s1Sp = charged ? 0 : s1Sp + 1
+    const charged = attackRecovery?.startAttack(frame) ?? false
     const count = overload ? scenario.overloadHits : 1
     const scale = wisdel === 'S3' ? skill.params['attack@atk_scale_3']
       : overload ? skill.params['attack@atk_scale_ol'] : 1
@@ -463,7 +536,19 @@ export function calculate(scenario: Scenario): Result | null {
   const scheduleAttack = (frame: number) => {
     if (wisdel) {
       scheduleWisdelAttack(frame)
-      return
+      return true
+    }
+    if (basicAttack) {
+      if (elementSkill.onlyWhenCharged && elements.activeAt(frame)) return false
+      const charged = attackRecovery?.startAttack(frame) ?? false
+      if (elementSkill.onlyWhenCharged && !charged) return false
+      const attack = basicAttack.attack(charged)
+      const hit = { label: attack.label, type: basicAttack.type, raw: attackAt(frame) * attack.scale,
+        refillsOnDefeat: attack.refillsOnDefeat, proc: basicAttack.modifiers?.damageProc, skillHit: attack.skillHit,
+        defenseIgnore: basicAttack.modifiers?.defenseIgnore }
+      // 多段按同一出手帧依次结算。连击弹体的独立飞行时间需要实测数据。
+      for (let index = 0; index < attack.count; index += 1) scheduleHit(frame, hit)
+      return true
     }
     const segmentCount = heyak ? 9 : 1
     const hitGap = heyak ? scenario.heyakHitGapFrames : 0
@@ -474,39 +559,39 @@ export function calculate(scenario: Scenario): Result | null {
       const hitFrame = frame + index * hitGap
       scheduleHit(hitFrame, { label, type, raw })
     }
+    return true
   }
 
-  for (let frame = talulah || timeline ? 0 : frames; frame <= lastFrame; frame += 1) {
-    if (trackHp && remaining <= 0) break
-    const startsAttack = talulah || timeline ? attackStarts.has(frame) : frame <= lastAttackFrame && frame % frames === 0
-    if (startsAttack) {
-      shots += 1
-      if (!talulah && !timeline) scheduleAttack(frame)
-    }
-    const hits = scheduledHits.get(frame)
-    if (hits) {
-      for (const hit of hits) {
-        const { label, wisdelEvent, convertsDuringBurn } = hit
-        const damage = convertsDuringBurn && frame < burnUntil ? { ...hit, label: `${label} · 元素`, type: '元素' as const } : hit
-        if (!damageSegment(frame, damage) || !wisdelTalent) continue
-        if (wisdelEvent === 'mark') markProbability = 1
-        if (wisdelEvent === 'aftershock' && markProbability > 0) {
-          const explosionProbability = markProbability * explosionChance
-          markProbability -= explosionProbability
-          damageSegment(frame, {
-            label: wisdel === 'S3' ? '残影爆炸' : '残影爆炸（期望）', type: '物理', raw: attackAt(frame) * wisdelTalent.explosionScale,
-          }, explosionProbability)
-        }
+  run({
+    ended: () => ledger.defeated,
+    onAttack(frame) {
+      if (talulah || timeline || scheduleAttack(frame)) shots += 1
+    },
+    onHit(frame, hit) {
+      if ('injuryKind' in hit) {
+        applyInjury(frame, hit.injuryKind, hit.amount)
+        return
       }
-      scheduledHits.delete(frame)
-    }
-    if (hits || (startsAttack && frame > 0)) points.push({ time: frame / bossFps, total })
-  }
+      const { label, wisdelEvent, convertsDuringBurn } = hit
+      const damage = convertsDuringBurn && elements.activeAt(frame) === 'burn' ? { ...hit, label: `${label} · 元素`, type: '元素' as const } : hit
+      if (!damageSegment(frame, damage) || !wisdelTalent) return
+      if (wisdelEvent === 'mark') markProbability = 1
+      if (wisdelEvent === 'aftershock' && markProbability > 0) {
+        const explosionProbability = markProbability * explosionChance
+        markProbability -= explosionProbability
+        damageSegment(frame, {
+          label: wisdel === 'S3' ? '残影爆炸' : '残影爆炸（期望）', type: '物理', raw: attackAt(frame) * wisdelTalent.explosionScale,
+        }, explosionProbability)
+      }
+    },
+    onFrame: frame => points.push({ time: frame / bossFps, total: ledger.total }),
+  })
+  const { total, phaseReduction, rows, events: damageEvents } = ledger
   if (points.at(-1)?.time !== window) points.push({ time: window, total })
   return {
     dps: total / window, total, window, shots, frames, speed, attack, phaseReduction,
     ...(talulah ? { waveIntervals: talulahWaveIntervals } : {}),
     ...(timeline?.fixedTiming ? { fixedTiming: true } : {}),
-    arcaneActive, nextSpeed, rows: Array.from(records.values()), points,
+    arcaneActive, nextSpeed, rows, points, damageEvents, elementalBursts: elements.bursts,
   }
 }

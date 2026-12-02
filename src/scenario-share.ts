@@ -8,8 +8,10 @@ const defaults: Partial<Scenario> = {
   arcaneMember: false, owned: false, eliteCount: 4, extraSpeed: 0, hp: 100,
   overloadHits: 4, heyakHitGapFrames: 0, trackHp: false,
   talulahWaveHits: 1, talulahFlightFrames: 0, talulahTrail: false, surtrBlocked: false, degenbrecherBlocked: false,
-  support: '', supportAttack: null,
-  carrionStacks: 0,
+  supports: [], supportAttack: null,
+  carrionStacks: 0, targetDistance: null, activeBondKinds: null, sameBondAllies: 0,
+  pallasHp: 100, pallasBlocked: false, pallasFrontAlly: false,
+  nearlBlocker: 'none', nearlDeploymentHits: 1, nearlSunHits: true,
 }
 const fields = Object.keys(defaults) as (keyof Scenario)[]
 const bondIds = ['skillfulShip', 'arcaneShip', 'preciShip', 'steadShip', 'raidShip', 'emptyShip', 'suntShip', 'lethaniaShip']
@@ -73,7 +75,8 @@ function packCompactValue(scenario: Scenario, field: keyof Scenario) {
       return id + '~' + (Number(stacks) * 9 + Number(count)).toString(36)
     }).join(',')
   }
-  if (field === 'hp') return compactText(String(value))
+  if (field === 'supports') return scenario.supports.map(compactText).join(',')
+  if (field === 'hp' || field === 'targetDistance') return compactText(String(value))
   if (typeof value === 'number') return value.toString(36)
   if (typeof value === 'boolean') return value ? '1' : '0'
   if (typeof value !== 'string') throw new Error('方案字段无效')
@@ -102,12 +105,13 @@ function unpackCompactValue(field: keyof Scenario, value: string, operator: stri
       return [id, total % 9, Math.floor(total / 9)]
     }) : [])
   }
-  if (field === 'hp') {
-    const hp = Number(decodeURIComponent(value))
-    if (!value || !Number.isFinite(hp)) throw new Error('血量无效')
-    return hp
+  if (field === 'supports') return value ? value.split(',').map(decodeURIComponent) : []
+  if (field === 'hp' || field === 'targetDistance') {
+    const number = Number(decodeURIComponent(value))
+    if (!value || !Number.isFinite(number)) throw new Error('方案数值无效')
+    return number
   }
-  if (field === 'supportAttack' || typeof defaults[field] === 'number') return integer36(value)
+  if (field === 'supportAttack' || field === 'activeBondKinds' || typeof defaults[field] === 'number') return integer36(value)
   if (typeof defaults[field] === 'boolean') {
     if (value !== '0' && value !== '1') throw new Error('方案开关无效')
     return value === '1'

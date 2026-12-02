@@ -1,15 +1,26 @@
 import seasonUrl from './data/season.json?url'
+import { basicAttackSkills } from './basic-attacks'
+import { periodicSkillIds } from './periodic-skills'
 
 export type Skill = {
   id: string; code: string; name: string; level: number; description: string; duration: number
-  spCost?: number; initSp?: number; params: Record<string, number>
+  skillType: string | number; durationType: string | number; rangeId: string | null
+  spCost?: number; initSp?: number; spType?: string | number; spIncrement?: number; maxCharges?: number
+  params: Record<string, number>
 }
 type WisdelTalent = { mainScale: number; explosionChance: number; explosionScale: number }
+export type SurtrModule = {
+  attackSpeedUnblocked?: number; blockedMagicVulnerability?: number; resistanceIgnore?: number
+  emberDuration?: number; emberSpeed?: number
+}
 export type Profile = {
   phase: number; level: number; bondIds: string[]; equipmentSlots: number
   position: string
+  instructorAttackScale?: number
   attack: number; defense: number; hp: number; resistance: number; interval: number; speed: number
-  attackMultiplier: number; trait: string; talents: { name: string; description: string }[]; skillOptions: Skill[]; defaultSkill: string
+  attackMultiplier: number; trait: string
+  talents: { id: string; name: string; description: string; params: Record<string, number | string> }[]
+  skillOptions: Skill[]; defaultSkill: string
   moduleLevel: number; defaultModule: string; moduleIds: string[]
   wisdelTalent?: WisdelTalent
   volcano?: { talentAttack: number; bonds: string[]; stacksPerBonus: number; attackPerBonus: number }
@@ -25,24 +36,35 @@ export type Target = {
   name: string; label: string; kind: 'boss' | 'enemy' | 'dummy'; mode?: string
   hp: number; defense: number; resistance: number; lowHp: boolean
   airborne?: boolean; levitateImmune?: boolean; trembleImmune?: boolean; weight?: number; seaMonster?: boolean
+  eliteEnemy?: boolean; epResistance?: number; epDamageResistance?: number
 }
 export type Gear = {
   name: string; label: string; description: string; kind: string; modeled: boolean
-  model?: 'stats' | 'hammer' | 'arcane' | 'scope' | 'morph'; bond?: string
+  model?: 'stats' | 'hammer' | 'arcane' | 'scope' | 'morph' | 'active-bonds' | 'sp-rate' | 'deployment-sp' | 'burn-hammer' | 'elemental-reaction'; bond?: string
   attack?: number; speed?: number; radius?: number; multiplier?: number
+  attackPerActiveBond?: number; maxBondKinds?: number
+  naturalSpRate?: number; deploymentSpEach?: number
+  burnRatio?: number; burstMultiplier?: number
 }
-type Module = { name: string; type: string; phases: Record<number, {
+type ModEffect = { id: string | null; params: Record<string, number | string> }
+export type ModulePhase = {
   stats: Record<string, number>; effects: string[]
+  traitEffects?: ModEffect[]; talentEffects?: ModEffect[]
   wisdel?: { aftershockScale: number; extraAftershock: boolean; talent?: WisdelTalent }
-}> }
+  surtr?: SurtrModule
+}
+type Module = { name: string; type: string; phases: Record<number, ModulePhase> }
 type Bond = { name: string; count: number; description: string; values?: Record<string, number> }
 type Strategy = { name: string; description: string; effectId: string }
+type DataVersion = { revision: string; clientVersion: string; dataVersion: string }
 type Catalog = {
-  version: { revision: string; clientVersion: string; dataVersion: string }
+  version: DataVersion
+  bossVersion?: DataVersion
   roman: string[]; operators: Record<string, Operator>; targets: Record<string, Target>
   targetGroups: Record<string, { name: string; targets: string[] }>
   gear: Record<string, Gear>; modules: Record<string, Module>; bonds: Record<string, Bond>
   strategies: Strategy[]; commands: Strategy[]; commandAttack: number
+  solidarityTiers: { count: number; attack: number }[]
 }
 
 async function loadSeason(): Promise<Catalog> {
@@ -66,6 +88,7 @@ export const strategies = Object.fromEntries(
 export const modeledSkills = new Set([
   'skchr_acrbot_1', 'skchr_wisdel_1', 'skchr_wisdel_2', 'skchr_wisdel_3', 'skchr_heyak_2', 'skchr_amgoat_3', 'skchr_oxi_3',
   'skchr_irene_2', 'skchr_irene_3', 'skchr_surtr_2', 'skchr_surtr_3', 'skchr_blkkgt_2', 'skchr_blkkgt_3',
+  ...basicAttackSkills, ...periodicSkillIds,
 ])
 export type BondTiers = { basicLabel: string; enhancedCount: number; enhancedLabel: string }
 
@@ -93,5 +116,6 @@ export const modeledBonds = new Map<string, {
   ['lethaniaShip', { stacks: 0 }],
 ])
 export const commandStrategy = 'aceffect_band_17'
+export const solidarityStrategy = 'aceffect_band_22'
 export const carrionStrategy = { id: 'aceffect_band_11', attackPerStack: 0.2, maxStacks: 10 }
-export const modeledStrategies = new Set([commandStrategy, carrionStrategy.id])
+export const modeledStrategies = new Set([commandStrategy, carrionStrategy.id, solidarityStrategy])

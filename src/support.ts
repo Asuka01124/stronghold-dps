@@ -17,7 +17,7 @@ export const defaultSupportAttack = Math.round(
   (civilight.profile.attack + (civilightModule?.stats.atk ?? 0)) * civilight.profile.attackMultiplier,
 )
 
-type SupportEffect = 'arts' | 'fragility' | 'inspiration'
+export type SupportEffect = 'arts' | 'fragility' | 'inspiration'
 
 export const supports = {
   saria: {

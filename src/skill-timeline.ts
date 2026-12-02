@@ -3,6 +3,7 @@ export type TimelineHit = {
   label: string
   type: '物理' | '法术'
   scale: number
+  snapshotFrame?: number
   defenseIgnore?: number
   defenseIgnoreChance?: number
   fixedDefenseIgnore?: number
@@ -14,6 +15,4 @@ export type SkillTimeline = {
   attackFrames: number[]
   hits: TimelineHit[]
   fixedTiming?: boolean
-  resistanceIgnore?: number
-  magicVulnerability?: number
 }

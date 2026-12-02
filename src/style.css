@@ -183,7 +183,7 @@ details[open] > .section-trigger > .section-highlight { visibility: visible; }
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   margin-block-end: 5px; padding-inline-start: 8px; color: var(--muted); font-size: var(--font-small);
 }
-:is(#picker-boss, #picker-support) .picker-row[aria-current="true"] { background: #f3f3f3; }
+#picker-boss .picker-row[aria-current="true"] { background: #f3f3f3; }
 .reference-item > p { padding: 4px 8px 12px; color: var(--muted); font-size: var(--font-small); white-space: pre-line; overflow-wrap: anywhere; }
 summary:hover, button:hover { color: #000; }
 .chevron { width: 7px; height: 7px; border-bottom: 1.5px solid #808080; border-right: 1.5px solid #808080; transform: translateY(-2px) rotate(45deg); margin-inline: 3px; flex-shrink: 0; }
@@ -213,8 +213,10 @@ details[open] > summary .chevron, button[aria-expanded="true"] .chevron { transf
 .target-stat-tip:hover { background: #f5f5f5; }
 .target-stat-tip:focus-visible { outline: 2px solid #8a8a8a; outline-offset: 1px; }
 .target-stat-tip svg { width: 13px; height: 13px; color: #858585; }
-details[open] > .section-trigger .section-selection, .section-selection:empty { display: none; }
+:is(details[open] > .section-trigger, .section-trigger[aria-expanded="true"]) .section-selection,
+.section-selection:empty { display: none; }
 .selection-tags { display: flex; flex-wrap: wrap; gap: 4px 7px; padding-block-start: 8px; }
+#picker-support .selection-tags { padding-block-start: 3px; }
 .selection-tag {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   min-height: calc(var(--control-height) - 10px); border-radius: 7px;
@@ -287,11 +289,11 @@ span.selection-tag--pending { cursor: help; }
   display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px;
   padding-inline-start: var(--section-dot-offset); color: #606060;
 }
-.effect-parameter input {
+.effect-parameter :is(input, select) {
   inline-size: 8ch; min-block-size: 44px; padding: 0 6px;
   background: #f5f5f5; border-radius: 7px; font-variant-numeric: tabular-nums;
 }
-.effect-parameter input:focus-visible { outline: 2px solid #8a8a8a; outline-offset: -2px; }
+.effect-parameter :is(input, select):focus-visible { outline: 2px solid #8a8a8a; outline-offset: -2px; }
 #carrion-parameters { padding-inline-start: var(--selection-tag-padding); padding-block-end: 14px; }
 .carrion-stack-input { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
 #carrion-stacks { inline-size: 5ch; text-align: center; appearance: textfield; }
@@ -431,6 +433,15 @@ th, td { text-align: right; font-weight: 450; padding-block: 7px; }
 th:first-child { text-align: left; }
 thead th, tbody td:nth-child(2) { color: var(--muted); }
 .result-note { margin-top: 9px; }
+#damage-events { margin-block-start: 8px; }
+.damage-event-scroll { max-height: min(24rem, 65vh); overflow: auto; }
+.damage-event-scroll thead { position: sticky; top: 0; background: white; }
+.damage-event-scroll :is(th, td) { padding-inline: 4px; }
+.damage-event-scroll :is(td:first-child, th:nth-child(2)) { text-align: left; }
+.damage-event-scroll td:first-child { white-space: nowrap; }
+.damage-event-scroll small { display: block; color: var(--muted); font-size: var(--font-small); }
+.blocked-option { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+.blocked-option input { width: 16px; height: 16px; margin: 0; accent-color: #333; cursor: pointer; }
 .comparison { margin: -8px 0 var(--section-gap); font-size: var(--font-control); }
 .comparison-head, .comparison-values { flex-wrap: wrap; }
 .comparison-values { margin-top: 6px; color: var(--muted); }
@@ -495,8 +506,7 @@ thead th, tbody td:nth-child(2) { color: var(--muted); }
 .share-error { color: #a12929; font-size: var(--font-small); }
 .share-error:empty { display: none; }
 .share-preview { display: grid; gap: 8px; }
-#import-summary { overflow-wrap: anywhere; }
-.rules dd { color: var(--muted); font-size: var(--font-base); }
+#import-summary { overflow-wrap: anywhere; }.rules dd { color: var(--muted); font-size: var(--font-base); }
 .rules dt:first-child { margin-top: 4px; }
 .rules dt { margin-top: 18px; }
 .rules dd { margin: 4px 0 0; }
