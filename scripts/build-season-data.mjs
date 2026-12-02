@@ -181,6 +181,8 @@ const preferredIds = {
   char_4027_heyak: ['heyak', '雅雅 海雅'],
   char_180_amgoat: ['chess_char_4_02_a', '小羊'],
   char_4152_morphs: ['char_4152_morphs', '墨菲丝'],
+  char_4078_bdhkgt: ['char_4078_bdhkgt', ''],
+  char_308_swire: ['char_308_swire', ''],
   char_1038_whitw2: ['chess_char_6_06_a', '异拉 狼拉 拉狗'],
   char_4133_logos: ['chess_char_6_08_a', '罗格斯 Logos'],
 }
