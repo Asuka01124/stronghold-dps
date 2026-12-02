@@ -20,7 +20,7 @@ const defaults: Partial<Scenario> = {
   coreBonds: defaultCoreBonds,
 }
 const fields = Object.keys(defaults) as (keyof Scenario)[]
-const bondIds = ['skillfulShip', 'arcaneShip', 'preciShip', 'steadShip', 'raidShip', 'emptyShip', 'suntShip', 'lethaniaShip', 'victoriaShip']
+const bondIds = ['skillfulShip', 'arcaneShip', 'preciShip', 'steadShip', 'raidShip', 'emptyShip', 'suntShip', 'lethaniaShip', 'victoriaShip', 'visiShip']
 const gearPrefix = 'chess_item_'
 const morphsFields = Object.keys(morphsLimits) as (keyof typeof morphsLimits)[]
 

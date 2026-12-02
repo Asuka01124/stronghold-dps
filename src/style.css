@@ -286,6 +286,7 @@ span.selection-tag--pending { cursor: help; }
 }
 .bond-value--stacks { --bond-value-width: 3ch; white-space: nowrap; }
 .bond-error { grid-column: 2; margin: 0; color: #a33131; font-size: var(--font-small); }
+.bond-economic-summary { grid-column: 2; }
 .bond-error:empty { position: absolute; }
 .bond-value > span { color: var(--muted); }
 .bond-value:focus-within { background: #eee; }

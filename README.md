@@ -63,6 +63,10 @@ npm run dev
 - 莱塔尼亚可指定在窗口起点参战的小节和乐部，按单 Boss 命中结算，并按客户端生命流失计时移除召唤物和乐部攻速。
 - 单 Boss 窗口按主输出存活并攻击同一目标计算。击倒后累积的盟约层数、复活、换人、弹射与物资奖励属于整场战斗效果。
 
+Ⅵ 阶逻各斯使用国服 2.8.01 的固定卡位、初始和精锐面板。一技能统计生效后的 30 秒，常规生命目标开启生命追踪时可触发斩杀。二技能每 0.5 秒命中一次，锁定后的第 5 秒达到最高倍率。三技能对单 Boss 每次只计一发主击。剜魂具辞在当次命中前施加法抗降低，并在计算法抗前为每次法伤加 150 点。语汇演化按概率计入伤害和凋亡损伤，概率伤害与损伤累积采用期望估算。Δ 模组包括 8% 凋亡损伤与爆发期元素附伤。Y 模组的重复天赋和对精英或领袖的回技用于结算期望伤害与预计首次开技时间。 [同版本客户端技能表](https://github.com/Kengxxiao/ArknightsGameData/blob/9a71210244df6a1db918b9637a43418c4727a5fd/zh_CN/gamedata/excel/skill_table.json) [同版本客户端模组表](https://github.com/Kengxxiao/ArknightsGameData/blob/9a71210244df6a1db918b9637a43418c4727a5fd/zh_CN/gamedata/excel/battle_equip_table.json)
+
+远见把输入作为累计层数，每满 10 层给 2 资金，80 层和 150 层各累计 1 点远见干员购买折扣。逻各斯把已启用的奥术、远见层数相加，每满 3 层分别为初始、精锐状态增加 1、2 攻速。获得干员已经带来的层数由当前输入体现。 [同版本活动表](https://github.com/Kengxxiao/ArknightsGameData/blob/9a71210244df6a1db918b9637a43418c4727a5fd/zh_CN/gamedata/excel/activity_table.json)
+
 ## 模型覆盖与验证
 
 - `npm run model:coverage` 查看赛季目录与现有计算入口的覆盖统计。运行 `node --experimental-vm-modules scripts/model-coverage.mjs --json` 可导出到具体条目、干员面板和技能等级。目录与入口统计用于排期，逐项机制覆盖仍需核验。

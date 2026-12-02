@@ -109,6 +109,9 @@ function profile(actorId, status, mode) {
   const lapplandDrones = actorId === 'char_1038_whitw2'
     ? params(actor.trait.candidates[0].blackboard) : undefined
   const traitsInMode = (mode.garrisonIds ?? []).map(id => traits[id])
+  const logosTrait = actorId === 'char_4133_logos'
+    ? (mode.garrisonIds ?? []).find(id => /^garrison_92_[ab]$/.test(id)) : undefined
+  const logos = logosTrait ? params(traits[logosTrait].blackboard) : undefined
   const garrisonMultiplier = traitsInMode.find(x => x.battleRuneKey === 'char_attribute_mul')
   const unlocked = condition => !condition || (Number(condition.phase.at(-1)) <= phase
     && (condition.phase !== status.evolvePhase || condition.level <= status.charLevel))
@@ -150,6 +153,7 @@ function profile(actorId, status, mode) {
     } : {}),
     ...(token ? { morphsToken: { attack: Math.round(tokenStat('atk')), interval: tokenStat('baseAttackTime') } } : {}),
     ...(lapplandDrones ? { lapplandDrones } : {}),
+    ...(logos ? { logos: { bondIds: logos.bond_id.split(','), stacksPerBonus: logos.divide_num, speedPerBonus: logos.attack_speed } } : {}),
     attack: Math.round(atLevel('atk')), defense: Math.round(atLevel('def')), hp: Math.round(atLevel('maxHp')),
     resistance: atLevel('magicResistance'), interval: atLevel('baseAttackTime'), speed: atLevel('attackSpeed'),
     attackMultiplier: garrisonMultiplier ? params(garrisonMultiplier.blackboard).atk ?? 1 : 1,
@@ -178,6 +182,7 @@ const preferredIds = {
   char_180_amgoat: ['chess_char_4_02_a', '小羊'],
   char_4152_morphs: ['char_4152_morphs', '墨菲丝'],
   char_1038_whitw2: ['chess_char_6_06_a', '异拉 狼拉 拉狗'],
+  char_4133_logos: ['chess_char_6_08_a', '罗格斯 Logos'],
 }
 for (const slot of Object.values(shop).filter(row => row.charId)) {
   const formId = slot.tmplId ?? slot.charId

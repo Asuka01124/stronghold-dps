@@ -1,7 +1,7 @@
 import './style.css'
 import { isAttackCycle } from './basic-attacks'
 import {
-  activeBondKinds, bondNumberFields, bossFps, calculate, clamp, defaultBond, example, maxActiveBondKinds, numberFields,
+  activeBondKinds, bondNumberFields, bossFps, calculate, clamp, defaultBond, example, foresightRewards, maxActiveBondKinds, numberFields,
   profile, selectedSkill, selectOperator, slotCount, sourceLinks, unavailable, updateProfile, worn,
   type BondSetting, type Result, type Scenario,
 } from './calculator'
@@ -318,6 +318,7 @@ function bondParameters(id: string, scenario: Scenario, setting?: BondSetting) {
       ${coreParameterIds.filter(key => coreBondSettings[key].bond === id).map(key => coreBondParameter(key, scenario, advanced)).join('')}
     </div>
     ${stacks !== undefined ? `<p id="bond-error-${id}" class="bond-error" role="status"></p>` : ''}
+    ${id === 'visiShip' ? '<p id="foresight-rewards" class="result-note bond-economic-summary" aria-live="polite"></p>' : ''}
   </div>`
 }
 
@@ -606,6 +607,11 @@ function updateResult() {
     const count = scenario.bondSettings[field.bond]?.count ?? 0
     element(`bond-condition-${key}`).hidden = count < bonds[field.bond].values!.power_bond_char_cnt
   }
+  const foresight = scenario.bondSettings.visiShip
+  if (foresight) {
+    const { funds, priceDiscount } = foresightRewards(foresight.stacks)
+    element('foresight-rewards').textContent = `累计资金 +${integer.format(funds)} · 远见干员购买折扣 ${integer.format(priceDiscount)} 资金/名`
+  }
   element('bond-selection-summary').textContent = enabledBonds.map(id => bonds[id].name).join(' · ')
   element('bond-parameters').hidden = !bondParameterIds.some(id => scenario.bondSettings[id])
   element('active-bond-parameter').hidden = scenario.strategy !== solidarityStrategy
@@ -663,7 +669,8 @@ function updateResult() {
     : result.fixedTiming ? '技能命中节奏固定'
     : result.changingSpeed ? '攻速随盟约计时变化'
     : result.nextSpeed === null ? '当前已达模型最快档' : `下个出手档还差 ${number.format(result.nextSpeed - result.speed)} 攻速`
-  element('result-note').textContent = `局内攻速 ${number.format(result.speed)} · ${next}${result.phaseReduction ? ' · 已计入低血量减伤' : ''}`
+  const opening = result.firstReadySeconds === undefined ? '' : ` · 预计首次开技 ${number.format(result.firstReadySeconds)} 秒`
+  element('result-note').textContent = `局内攻速 ${number.format(result.speed)} · ${next}${opening}${result.phaseReduction ? ' · 已计入低血量减伤' : ''}`
 }
 
 function renderResult(animate = false) {

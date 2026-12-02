@@ -9,6 +9,7 @@ import { createElementalState, type ElementBurst, type ElementKind } from './ele
 import { elementalSkill } from './elemental-skills'
 import { ireneTimeline } from './irene'
 import { createLapplandModel, defaultLappland, lapplandTimeline, readLappland } from './lappland'
+import { createLogosModel, logosTimeline } from './logos'
 import { createMorphsModel, defaultMorphs, readMorphs, type MorphsHit, type MorphsSettings } from './morphs'
 import { periodicSkillTimeline } from './periodic-skills'
 import { surtrModifiers, surtrTimeline } from './surtr'
@@ -145,6 +146,13 @@ export function defaultBond(id: string): BondSetting {
   return { count: model.toggle?.count ?? bonds[id].count, stacks: model.toggle?.stacks ?? model.stacks ?? 0 }
 }
 
+export function foresightRewards(stacks: number) {
+  const values = bonds.visiShip.values!
+  const priceDiscount = String(values.layer_list).split(',').map(Number)
+    .filter(threshold => stacks >= threshold).length * values.discount
+  return { funds: Math.floor(stacks / values.layer) * values.count, priceDiscount }
+}
+
 function readBond(defaults: BondSetting, count: unknown, stacks: unknown): BondSetting {
   return {
     count: typeof count === 'number' && Number.isFinite(count) ? Math.round(clamp(count, ...bondNumberFields.count)) : defaults.count,
@@ -219,7 +227,7 @@ type DamageHit = Pick<DamageRow, 'label' | 'type'> & HitModifiers & {
   skillHit?: boolean; noSource?: boolean; morphsHit?: MorphsHit; independentAttack?: boolean
 }
 type CombatImpact = DamageHit | { injuryKind: ElementKind; amount: number }
-  | { bondHit: CoreBondHit; independent?: boolean } | { iberiaTick: true }
+  | { bondHit: CoreBondHit; independent?: boolean } | { iberiaTick: true } | { logosEcho: true }
 export type Point = { time: number; total: number }
 export type Result = {
   dps: number; total: number; window: number; shots: number; frames: number; speed: number
@@ -227,6 +235,7 @@ export type Result = {
   waveIntervals?: readonly [number, number]
   fixedTiming?: boolean
   changingSpeed?: boolean
+  firstReadySeconds?: number
   rows: DamageRow[]; points: Point[]; damageEvents: DamageEvent[]; elementalBursts: ElementBurst[]
 }
 
@@ -320,6 +329,11 @@ export function calculate(scenario: Scenario): Result | null {
   const basicAttack = createBasicAttack(skill, op, boss, modulePhase, bossFps, scenario)
   const morphs = createMorphsModel(skill, op, boss, modulePhase, scenario.morphs, bossFps)
   const lappland = createLapplandModel(skill, op, modulePhase)
+  const activeStacks = (id: string) => {
+    const setting = scenario.bondSettings[id]
+    return setting && setting.count >= bonds[id].count ? setting.stacks : 0
+  }
+  const logos = createLogosModel(skill, op, modulePhase, boss, activeStacks, bossFps)
   const elementSkill = elementalSkill(skill, op, boss, modulePhase)
   const surtrEffects = surtr ? surtrModifiers(op, modulePhase?.surtr, scenario.surtrBlocked) : undefined
   const wisdelModule = modulePhase?.wisdel
@@ -331,8 +345,10 @@ export function calculate(scenario: Scenario): Result | null {
   const naturalBonus = gear.reduce((sum, item) => sum + (item.naturalSpRate ?? 0), 0)
   const initialBonus = gear.reduce((sum, item) => sum + (item.deploymentSpEach ?? 0), 0) * (1 + scenario.sameBondAllies)
   const deploymentWindow = wisdel === 'S1' || basicAttack?.mode === 'recovery' || morphs?.manualCycle
-  const readyIn = skill.spType === 'INCREASE_WITH_TIME' ? Math.max(0, Math.ceil((skill.spCost ?? 0) * costRatio)
-    - (skill.initSp ?? 0) - (lappland?.firstSp ?? 0) - initialBonus) / ((skill.spIncrement ?? 1) + naturalBonus) : 0
+  const naturalRate = (skill.spIncrement ?? 1) + naturalBonus
+  const missingSp = Math.max(0, Math.ceil((skill.spCost ?? 0) * costRatio)
+    - (skill.initSp ?? 0) - (lappland?.firstSp ?? 0) - initialBonus)
+  const readyIn = skill.spType === 'INCREASE_WITH_TIME' ? missingSp / naturalRate : 0
   const fieldSeconds = lappland ? scenario.lappland.fieldSeconds ?? readyIn : readyIn
   const core = createCoreBondModel({ settings: scenario.bondSettings, conditions: scenario.coreBonds,
     member: id => hasBond(scenario, id), age: deploymentWindow ? 0 : fieldSeconds, fps: bossFps })
@@ -343,10 +359,7 @@ export function calculate(scenario: Scenario): Result | null {
   const baseResistance = boss.resistance - (heyak && scenario.moduleId === 'uniequip_002_heyak' ? 10 : 0)
   const preciseDefenseIgnore = pierce ? precise.power_def_penetrate : 0
   const volcanoBonuses = volcano ? op.volcano : undefined
-  const volcanoStacks = volcanoBonuses?.bonds.reduce((total, id) => {
-    const setting = scenario.bondSettings[id]
-    return total + (setting && setting.count >= bonds[id].count ? setting.stacks : 0)
-  }, 0) ?? 0
+  const volcanoStacks = volcanoBonuses?.bonds.reduce((total, id) => total + activeStacks(id), 0) ?? 0
   const volcanoTraitAttack = volcanoBonuses ? Math.floor(volcanoStacks / volcanoBonuses.stacksPerBonus) * volcanoBonuses.attackPerBonus : 0
   const activeKinds = activeBondKinds(scenario)
   const solidarityAttack = scenario.strategy === solidarityStrategy
@@ -381,6 +394,7 @@ export function calculate(scenario: Scenario): Result | null {
     + (surtrEffects?.attackSpeed ?? 0)
     + (basicAttack?.modifiers?.attackSpeed ?? 0)
     + (lappland?.attackSpeed ?? 0)
+    + (logos?.attackSpeed ?? 0)
     + (basicAttack || morphs ? skill.params.attack_speed ?? 0 : 0)
     + effects.reduce((sum, effect) => sum + (effect.speed ?? 0), 0)
     + gear.reduce((sum, item) => sum + (item.speed ?? 0), 0)
@@ -394,6 +408,7 @@ export function calculate(scenario: Scenario): Result | null {
     : degenbrecher ? degenbrecherTimeline({ ...timelineInput, blocked: scenario.degenbrecherBlocked })
     : surtr && !surtrS1 ? surtrTimeline({ ...timelineInput, nextFrames, speedAt, module: modulePhase?.surtr })
     : lappland ? lapplandTimeline(skill, lappland, scenario.lappland, fieldSeconds, nextFrames, bossFps)
+    : logos ? logosTimeline(skill, nextFrames, bossFps)
     : periodicSkillTimeline(skill, bossFps)
   const fixedResPenetration = (moduleStats.magic_resist_penetrate_fixed ?? 0) + (surtrEffects?.resistanceIgnore ?? 0)
   const aftershockFrames = Math.round(wisdelTiming.aftershockDelay * bossFps)
@@ -458,7 +473,9 @@ export function calculate(scenario: Scenario): Result | null {
       hit: extraPierce === 0 ? hit : { ...hit, fixedDefenseIgnore: (hit?.fixedDefenseIgnore ?? 0) + extraPierce },
       independentAttack,
       extraResPenetration: noSource ? undefined : morphs?.penetration(),
-      additionalResistanceLoss: elements.resistanceLossAt(frame), additionalDefenseLoss: elements.defenseLoss })
+      flatArtsAttack: logos?.artsAddition(frame),
+      additionalResistanceLoss: elements.resistanceLossAt(frame) + (logos?.resistanceLoss(frame) ?? 0),
+      additionalDefenseLoss: elements.defenseLoss })
     if (applied > 0 && !noSource) modifiers?.didDealDamage?.(frame, weight)
     return applied
   }
@@ -495,6 +512,7 @@ export function calculate(scenario: Scenario): Result | null {
       applyInjury(frame, injury.kind, basis * injury.ratio * (elementSkill.injuryScale ?? 1))
     }
     if (type === '法术' && burnRatio > 0) applyInjury(frame, 'burn', applied * burnRatio)
+    if (type === '法术' && logos?.injuryRatio) applyInjury(frame, 'necrosis', applied * logos.injuryRatio)
   }
 
   let iberiaLayers: { until: number; raw: number }[] = []
@@ -681,11 +699,26 @@ export function calculate(scenario: Scenario): Result | null {
     }
   }
 
+  const execute = (frame: number) => {
+    const remaining = ledger.remainingHp
+    if (logos?.executeScale && remaining !== null && remaining > 0 && remaining < attackAt(frame) * logos.executeScale) {
+      add(frame, '殁亡 · 斩杀', '真实', skill.params['attack@kill_damage'], 1, 1, undefined, true)
+    }
+  }
+  if (logos?.executeScale) {
+    execute(0)
+    if (ledger.defeated) points.push({ time: 0, total: ledger.total })
+  }
+
   run({
     ended: () => ledger.defeated,
     onAttack(frame) {
       if (!(talulah || timeline || scheduleAttack(frame))) return
       shots += 1
+      if (logos) {
+        logos.applyHex(frame)
+        for (let index = 0; index < logos.echoCount; index += 1) scheduleHit(frame, { logosEcho: true })
+      }
       for (const bondHit of core.extraAttackHits(frame, attackAt(frame))) scheduleHit(frame, { bondHit })
       if (core.yanInjury) {
         const injuryKind = yanElements[(shots - 1) % yanElements.length]
@@ -711,6 +744,15 @@ export function calculate(scenario: Scenario): Result | null {
         if (iberiaLayers.some(layer => layer.until > frame)) queueIberiaTick(frame)
         return
       }
+      if ('logosEcho' in hit) {
+        if (!logos) return
+        const attack = attackAt(frame)
+        const element = logos.echoElementScale && elements.activeAt(frame) === 'necrosis'
+        if (damageSegment(frame, { label: '语汇演化 · 法术（期望）', type: '法术', raw: attack * logos.echoScale }, logos.echoChance) && element) {
+          damageSegment(frame, { label: '语汇演化 · 元素（期望）', type: '元素', raw: attack * logos.echoElementScale }, logos.echoChance)
+        }
+        return
+      }
       if (hit.morphsHit) {
         resolveMorphsHit(frame, hit, hit.morphsHit)
         return
@@ -727,7 +769,10 @@ export function calculate(scenario: Scenario): Result | null {
         }, explosionProbability)
       }
     },
-    onFrame: frame => points.push({ time: frame / bossFps, total: ledger.total }),
+    onFrame(frame) {
+      execute(frame)
+      points.push({ time: frame / bossFps, total: ledger.total })
+    },
   })
   const { total, phaseReduction, rows, events: damageEvents } = ledger
   if (points.at(-1)?.time !== window) points.push({ time: window, total })
@@ -736,6 +781,7 @@ export function calculate(scenario: Scenario): Result | null {
     ...(talulah ? { waveIntervals: talulahWaveIntervals } : {}),
     ...(timeline?.fixedTiming ? { fixedTiming: true } : {}),
     ...(changingSpeed ? { changingSpeed: true } : {}),
+    ...(logos ? { firstReadySeconds: logos.firstReadySeconds(missingSp, naturalRate, nextFrames(0)) } : {}),
     arcaneActive, nextSpeed, rows, points, damageEvents, elementalBursts: elements.bursts,
   }
 }
