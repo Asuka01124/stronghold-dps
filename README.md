@@ -13,9 +13,9 @@ npm run dev
 
 `npm run build` 输出 `dist/`，资源使用相对路径，适用于 GitHub Pages 项目站。
 
-在方案工具栏选择「从截图导入」，可从森空岛战绩图提取干员卡片、盟约名称和层数。点选卡片后确认干员名称、阶级和状态，再核对盟约人数。确认后将配置应用到打开弹窗时的方案。图片在浏览器内处理，识别模型按需加载。
+在方案工具栏选择「从截图导入」，可从森空岛战绩图识别干员和盟约。弹窗显示识别到的盟约名称和层数。点选识别出的干员，再点击「应用配置」，即可将干员、阶级、状态和识别出的盟约层数带入当前方案。盟约人数沿用方案设置，新导入的盟约使用默认人数。截图在浏览器内处理，识别资源按需加载。
 
-截图识别使用 [PaddlePaddle PP-OCRv6 Tiny ONNX](https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx)（Apache 2.0）。盟约匹配特征取自 [PRTS 盟约报告](https://prts.wiki/w/卫戍协议·规程/PRTS盟约记录/盟约报告)所收录的游戏图标。图标版权归原权利人所有。
+盟约数字识别使用 [PaddlePaddle PP-OCRv6 Tiny ONNX](https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx)（Apache 2.0）。盟约匹配特征取自 [PRTS 盟约报告](https://prts.wiki/w/卫戍协议·规程/PRTS盟约记录/盟约报告)所收录的游戏图标。干员头像来自 [罗德指数](https://asuka01124.github.io/RhodesIndex/) 采集的 PRTS 头像。游戏素材版权归原权利人所有。
 
 网站内置「卫戍协议·规程·序列Ⅰ」的固定与自选干员、技能、模组、装备、盟约、策略和敌人。支持「暴躁铁皮」一技能、维什戴尔三个技能、霍尔海雅二技能、艾雅法拉和塔露拉三技能，以及艾丽妮、史尔特尔和锏的二、三技能。其余技能和特殊效果可查看资料，页面会标出待建模项。
 
@@ -28,3 +28,5 @@ npm run dev
 艾丽妮和锏的二技能按单次释放的动画窗口估算。锏可在进阶参数中设置目标是否被我方阻挡，切换两段或三段斩击。史尔特尔二技能按全程面对一个目标结算，Y 模组的阻挡条件与三技能共用。
 
 更新数据时，将整理后的赛季 JSON 目录传给 `node scripts/build-season-data.mjs <数据目录>`，重新生成 `src/data/season.json`。
+
+更新识别用头像时，安装 Python 的 Pillow 库，然后运行 `python scripts/build-ocr-portraits.py <罗德指数的 public 目录>`。

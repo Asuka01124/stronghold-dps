@@ -12,6 +12,7 @@ export function mountHoverTooltips(root: HTMLElement, tooltip: HTMLElement) {
     }
     anchor = null
     tooltip.hidden = true
+    if (tooltip.parentElement !== root) root.append(tooltip)
   }
 
   function place() {
@@ -32,6 +33,8 @@ export function mountHoverTooltips(root: HTMLElement, tooltip: HTMLElement) {
     if (anchor === source) return
     hide()
     anchor = source
+    const dialog = source.closest('dialog[open]')
+    if (dialog) dialog.append(tooltip)
     tooltip.textContent = source.dataset.tooltip
     tooltip.hidden = false
     const describedBy = source.getAttribute('aria-describedby')
@@ -75,10 +78,10 @@ export function mountHoverTooltips(root: HTMLElement, tooltip: HTMLElement) {
   new MutationObserver(() => {
     if (!anchor) return
     const message = anchor.dataset.tooltip
-    if (!message || !anchor.isConnected || anchor.closest('[hidden], [inert]')) hide()
+    if (!message || !anchor.isConnected || anchor.closest('[hidden], [inert], dialog:not([open])')) hide()
     else if (message !== tooltip.textContent) {
       tooltip.textContent = message
       place()
     }
-  }).observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-tooltip', 'hidden', 'inert'] })
+  }).observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-tooltip', 'hidden', 'inert', 'open'] })
 }

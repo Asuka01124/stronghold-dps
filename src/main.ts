@@ -141,24 +141,6 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T
 }
 
-mountScreenshotImport(element<HTMLButtonElement>('screenshot-import-button'), () => ({
-  name: `方案 ${state.editing.toUpperCase()}`, scenario: current(),
-}), ({ scenario }, selection) => {
-  if (scenario !== state.a && scenario !== state.b) {
-    showNotice('原方案已更换，请重新导入截图')
-    return
-  }
-  const changed = scenario.operator !== selection.operator
-  const changedPhase = scenario.elite !== selection.elite
-  scenario.elite = selection.elite
-  if (changed) selectOperator(scenario, selection.operator)
-  scenario.tier = selection.tier
-  updateProfile(scenario, changed || changedPhase)
-  Object.assign(scenario.bondSettings, selection.bonds)
-  refresh()
-  showNotice('已应用截图配置')
-})
-
 const renderDamageChart = mountChart(element<HTMLCanvasElement>('damage-chart'), element('chart-tooltip'), element('chart-reading'), 'damage')
 const renderDpsChart = mountChart(element<HTMLCanvasElement>('dps-chart'), element('dps-chart-tooltip'), element('dps-chart-reading'), 'dps')
 mountHoverTooltips(app, element('hover-tooltip'))
@@ -186,7 +168,7 @@ function isPickerFilter(key: string): key is PickerFilter {
   return key === 'target-group' || key === 'reference-group'
 }
 
-function selectField(key: 'tier' | 'skill' | 'module' | PickerFilter, label: string, value: string, choices: FieldChoice[]) {
+function selectField(key: string, label: string, value: string, choices: FieldChoice[]) {
   const chosen = choices.find(item => item.id === value) ?? choices[0] ?? { id: '', name: '未选择' }
   const menuId = `field-options-${key}`
   const filter = isPickerFilter(key)
@@ -256,7 +238,7 @@ function pickerField(key: string, label: string, value: string) {
 function bondInput(id: string, key: keyof BondSetting, value: number) {
   const [min, max] = bondNumberFields[key]
   const isStack = key === 'stacks'
-  const label = `${bonds[id].name}${isStack ? `层数（上限 ${max} 层）` : '在场人数'}`
+  const label = `${bonds[id]?.name ?? '盟约'}${isStack ? `层数（上限 ${max} 层）` : '在场人数'}`
   const description = isStack ? ` aria-describedby="bond-error-${id}"` : ''
   return `<label class="bond-control bond-value bond-value--${key}">
     <input type="number" data-bond="${id}" data-bond-field="${key}" min="${min}" max="${max}" step="1" value="${value}" aria-label="${escape(label)}"${description} />
@@ -314,6 +296,13 @@ function bondParameters(id: string, setting?: BondSetting) {
   </div>`
 }
 
+function operatorPhase(elite: boolean) {
+  return `<div class="segments" aria-label="干员状态">
+    <button type="button" data-action="normal" aria-pressed="${!elite}">初始</button>
+    <button type="button" data-action="elite" aria-pressed="${elite}">精锐</button>
+  </div>`
+}
+
 function renderControls() {
   const scenario = current()
   const op = operators[scenario.operator]
@@ -337,10 +326,7 @@ function renderControls() {
     <section class="form-group">
       ${pickerField('operator', '干员', op.name)}
       <div class="state-row">
-        <div class="segments" aria-label="干员状态">
-          <button type="button" data-action="normal" aria-pressed="${!scenario.elite}">初始</button>
-          <button type="button" data-action="elite" aria-pressed="${scenario.elite}">精锐</button>
-        </div>
+        ${operatorPhase(scenario.elite)}
         <span class="state-meta">
           <span>${catalog.roman[scenario.tier]} 阶 · ${op.source}</span>
           ${bondNames ? `<span>${escape(bondNames)}</span>` : ''}
@@ -804,9 +790,9 @@ function toggleFieldSelect(trigger: HTMLButtonElement) {
 function chooseFieldOption(trigger: HTMLButtonElement, option: HTMLElement) {
   closeFieldSelect(trigger)
   trigger.focus({ preventScroll: true })
-  if (option.getAttribute('aria-selected') === 'true') return
   const key = trigger.dataset.selectField!
   const value = option.dataset.fieldOption!
+  if (option.getAttribute('aria-selected') === 'true') return
   if (isPickerFilter(key)) {
     const picker = pickerContaining(trigger)
     if (!picker) return
@@ -911,6 +897,14 @@ app.addEventListener('pointermove', event => {
   const option = event.target.closest<HTMLElement>('[data-field-option]')
   const field = option && openedFieldSelect()
   if (field && fieldMenu(field).contains(option)) highlightFieldOption(field, option)
+})
+
+app.addEventListener('mousedown', event => {
+  if (event.button !== 0 || !(event.target instanceof Element)) return
+  const option = event.target.closest('[data-field-option]')
+  const field = option && openedFieldSelect()
+  // 列表项用 aria-activedescendant 导航，点击时焦点仍留在触发按钮。
+  if (field && fieldMenu(field).contains(option)) event.preventDefault()
 })
 
 const importCode = element<HTMLInputElement>('import-code')
@@ -1220,12 +1214,14 @@ app.addEventListener('input', event => {
     if (picker) renderPicker(picker)
     return
   }
+  if (input.closest('.ocr-dialog')) return
   updateParameterInput(input)
 })
 
 app.addEventListener('change', event => {
   const input = event.target
   if (!(input instanceof HTMLInputElement)) return
+  if (input.closest('.ocr-dialog')) return
   const tierBond = input.dataset.bondTier
   if (tierBond) {
     const setting = current().bondSettings[tierBond]
@@ -1275,6 +1271,22 @@ window.addEventListener('hashchange', () => {
   if (!shared) return
   state = shared
   refresh()
+})
+
+mountScreenshotImport(app, element<HTMLButtonElement>('screenshot-import-button'), current, (scenario, selection) => {
+  if (scenario !== state.a && scenario !== state.b) {
+    showNotice('原方案已更换，请重新导入截图')
+    return
+  }
+  const changed = scenario.operator !== selection.operator
+  const changedPhase = scenario.elite !== selection.elite
+  scenario.elite = selection.elite
+  if (changed) selectOperator(scenario, selection.operator)
+  scenario.tier = selection.tier
+  updateProfile(scenario, changed || changedPhase)
+  Object.assign(scenario.bondSettings, selection.bonds)
+  refresh()
+  showNotice('已应用截图配置')
 })
 
 refresh()

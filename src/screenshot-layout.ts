@@ -2,8 +2,14 @@ import bondShapes from './data/ocr/bond-shapes.json'
 
 type Point = { x: number; y: number }
 type Frame = { width: number; height: number; data: Uint8ClampedArray }
-export type ScreenshotCard = { slot: number; preview: string; tier?: number; elite?: boolean }
-export type ScreenshotBond = { id: string | null; preview: string; digitPreview: string; stacks: number | null }
+export type ScreenshotCard = {
+  slot: number
+  origin: Point
+  tier?: number
+  elite?: boolean
+  match?: { id: string; index: number }
+}
+export type ScreenshotBond = { id: string | null; stacks: number | null; icon: string }
 export type ScreenshotReport = { cards: ScreenshotCard[]; bonds: ScreenshotBond[]; frame: CanvasRenderingContext2D; rings: Point[] }
 
 // 森空岛战绩图以同一组横向间距排版。纵向位置由盟约圆环定位。
@@ -24,12 +30,6 @@ function canvas(width: number, height: number) {
   canvas.width = width
   canvas.height = height
   return canvas.getContext('2d', { willReadFrequently: true })!
-}
-
-function thumbnail(source: HTMLCanvasElement, left: number, top: number, width: number, height: number) {
-  const ctx = canvas(width, height)
-  ctx.drawImage(source, left, top, width, height, 0, 0, width, height)
-  return ctx.canvas.toDataURL('image/jpeg', .87)
 }
 
 function locateRings({ data, width, height }: Frame): Point[] {
@@ -122,8 +122,10 @@ function inspectCards(frame: CanvasRenderingContext2D, start: Point): Screenshot
           if (g / r > .7) color[1]++
           else if (g / r < .65) color[0]++
         }
-        if (g > 87 && b > 80 && g - r > 35 && b - r > 35 && g - b < 28) color[2]++
-        if (g > 92 && g - r > 47 && g - b >= 28) color[3]++
+        // 用相对色差区分青蓝和青绿，减少缩放、JPEG 压缩对阶级判断的影响。
+        const hueBoundary = .12 * (g - r)
+        if (g > 87 && b > 80 && g - r > 35 && b - r > 35 && g - b < hueBoundary) color[2]++
+        if (g > 92 && g - r > 47 && g - b >= hueBoundary) color[3]++
       }
       const portrait = frame.getImageData((x + 15) * 2, (y + 12) * 2, 132, 162).data
       let pixels = 0
@@ -140,33 +142,54 @@ function inspectCards(frame: CanvasRenderingContext2D, start: Point): Screenshot
       }
       cards.push({
         slot: row * 5 + column + 1, tier, elite: tier ? gold > 130 : undefined,
-        preview: thumbnail(frame.canvas, (x - 10) * 2, (y - 10) * 2, 205, 307),
+        origin: { x: x * 2, y: y * 2 },
       })
     }
   }
   return cards
 }
 
-export async function readScreenshotLayout(file: File): Promise<ScreenshotReport> {
-  const bitmap = await createImageBitmap(file)
+async function decodeScreenshot(blob: Blob) {
+  if (typeof createImageBitmap === 'function') {
+    const bitmap = await createImageBitmap(blob).catch(() => null)
+    if (bitmap) return { source: bitmap, width: bitmap.width, height: bitmap.height, release: () => bitmap.close() }
+  }
+
+  const url = URL.createObjectURL(blob)
+  const image = new Image()
   try {
-    const height = Math.round(bitmap.height * layoutWidth / bitmap.width)
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve()
+      image.onerror = () => reject(new Error('文件已读取，但浏览器无法解码。请将图片另存为 JPG 或 PNG 后再试。'))
+      image.src = url
+    })
+    return { source: image, width: image.naturalWidth, height: image.naturalHeight, release: () => URL.revokeObjectURL(url) }
+  } catch (error) {
+    URL.revokeObjectURL(url)
+    throw error
+  }
+}
+
+export async function readScreenshotLayout(blob: Blob): Promise<ScreenshotReport> {
+  const image = await decodeScreenshot(blob)
+  try {
+    const height = Math.round(image.height * layoutWidth / image.width)
     if (height < 400 || height > 3200) throw new Error('请选择包含「通关干员」和「盟约数据」的森空岛战绩图。')
     const small = canvas(layoutWidth, height)
-    small.drawImage(bitmap, 0, 0, layoutWidth, height)
+    small.drawImage(image.source, 0, 0, layoutWidth, height)
     const frame = small.getImageData(0, 0, layoutWidth, height)
     const rings = locateRings(frame)
     if (!rings.length) throw new Error('没有找到盟约数据区。请换一张保留该区块的森空岛战绩图。')
     const large = canvas(layoutWidth * 2, height * 2)
-    large.drawImage(bitmap, 0, 0, large.canvas.width, large.canvas.height)
-    const bonds = rings.map(ring => ({
-      id: matchBond(frame, ring), stacks: null,
-      preview: thumbnail(large.canvas, ring.x * 2 - 68, ring.y * 2 - 67, 136, 136),
-      digitPreview: thumbnail(large.canvas, ring.x * 2 - 49, ring.y * 2 + 52, 98, 47),
-    }))
+    large.drawImage(image.source, 0, 0, large.canvas.width, large.canvas.height)
+    const icon = canvas(36, 36)
+    const bonds = rings.map(ring => {
+      icon.drawImage(small.canvas, ring.x - 36, ring.y - 36, 72, 72, 0, 0, 36, 36)
+      return { id: matchBond(frame, ring), stacks: null, icon: icon.canvas.toDataURL() }
+    })
     return { cards: inspectCards(large, rings[0]), bonds, frame: large, rings }
   } finally {
-    bitmap.close()
+    image.release()
   }
 }
 

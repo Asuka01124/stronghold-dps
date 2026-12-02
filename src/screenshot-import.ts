@@ -1,107 +1,106 @@
 import './screenshot-import.css'
-import { bondNumberFields, defaultBond, type BondSetting, type Scenario } from './calculator'
-import { bonds, catalog, modeledBonds, operators } from './catalog'
+import { defaultBond, type BondSetting, type Scenario } from './calculator'
+import { bonds, modeledBonds, operators } from './catalog'
 import type { ScreenshotBond, ScreenshotCard } from './screenshot-layout'
 
-type ImportTarget = { name: string; scenario: Scenario }
 export type ScreenshotSelection = {
   operator: string
   tier: number
   elite: boolean
   bonds: Record<string, BondSetting>
 }
-type ReviewRow = {
-  root: HTMLElement
-  bond: HTMLSelectElement
-  stacks: HTMLInputElement
-  count: HTMLInputElement
-  skip: HTMLInputElement
-  detail: HTMLElement
+type PortraitAtlas = typeof import('./screenshot-portraits').portraitAtlas
+type MatchedCard = ScreenshotCard & { match: NonNullable<ScreenshotCard['match']> }
+type SelectedCard = Omit<ScreenshotSelection, 'bonds'> & { slot: number }
+
+async function readImageBytes(file: File) {
+  if (file.size > 20 * 1024 * 1024) throw new Error('图片超过 20 MB，请缩小后再试。')
+  const bytes = await file.arrayBuffer().catch(() => {
+    throw new Error('浏览器读取不到选中的文件。若来自微信临时目录，请先另存到本机再重新选取。')
+  })
+  if (!bytes.byteLength) throw new Error('选中的文件内容为空。请先将图片另存到本机，再重新选取。')
+  return new Blob([bytes], { type: file.type })
 }
 
-const collator = new Intl.Collator('zh-CN')
-const bondOptions = Object.keys(bonds).sort((a, b) => collator.compare(bonds[a].name, bonds[b].name))
-const operatorOptions = Object.keys(operators).sort((a, b) => collator.compare(operators[a].name, operators[b].name))
-
-function options(select: HTMLSelectElement, ids: string[], name: (id: string) => string, selected: string, placeholder?: string) {
-  const values = ids.map(id => new Option(name(id), id))
-  if (placeholder) values.unshift(new Option(placeholder, ''))
-  select.replaceChildren(...values)
-  select.value = ids.includes(selected) ? selected : placeholder ? '' : ids[0] ?? ''
+function bondCount(id: string, previous: Scenario['bondSettings']) {
+  return previous[id]?.count ?? defaultBond(id).count
 }
 
-export function mountScreenshotImport(button: HTMLButtonElement, getTarget: () => ImportTarget, apply: (target: ImportTarget, value: ScreenshotSelection) => void) {
+function importedBonds(recognized: ScreenshotBond[], previous: Scenario['bondSettings']): Record<string, BondSetting> {
+  const stacksById = new Map<string, number | null>()
+  for (const { id, stacks } of recognized) {
+    if (id && modeledBonds.has(id)) stacksById.set(id, stacksById.has(id) ? null : stacks)
+  }
+
+  const settings: Record<string, BondSetting> = {}
+  for (const [id, stacks] of stacksById) {
+    if (stacks === null) continue
+    settings[id] = { stacks, count: bondCount(id, previous) }
+  }
+  return settings
+}
+
+export function mountScreenshotImport(host: HTMLElement, button: HTMLButtonElement, getTarget: () => Scenario,
+  apply: (target: Scenario, value: ScreenshotSelection) => void) {
   const dialog = document.createElement('dialog')
-  dialog.className = 'ocr-dialog'
+  dialog.className = 'ocr-dialog configuration'
   dialog.setAttribute('aria-labelledby', 'ocr-title')
   dialog.innerHTML = `
     <form class="ocr-form">
       <header class="ocr-header">
-        <div><h2 id="ocr-title">从截图导入</h2><span class="ocr-destination"></span></div>
+        <h2 id="ocr-title"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>从截图导入</h2>
         <div class="ocr-actions">
           <button class="ocr-button" type="button" data-ocr="upload" hidden>更换图片</button>
-          <button class="ocr-button" type="button" data-ocr="close">关闭</button>
+          <button class="ocr-button ocr-close" type="button" data-ocr="close" aria-label="关闭"><span aria-hidden="true">×</span></button>
         </div>
       </header>
       <div class="ocr-body">
         <input class="ocr-file" type="file" accept="image/*" aria-label="战绩截图" hidden>
         <button class="ocr-drop" type="button">
+          <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4m-4 4 4-4 4 4"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
           <strong>选择森空岛战绩图</strong>
-          <span>也可拖入或粘贴图片</span>
+          <span>拖入图片或 Ctrl + V 粘贴</span>
         </button>
         <p class="ocr-message" role="status" hidden></p>
-        <div class="ocr-columns" hidden>
+        <div class="ocr-results" hidden>
           <section aria-labelledby="ocr-operator-title">
             <h3 id="ocr-operator-title">选择主输出</h3>
             <div class="ocr-cards" role="group" aria-label="通关干员卡片"></div>
-            <div class="ocr-operator">
-              <p class="ocr-card-context"></p>
-              <label for="ocr-search">搜索干员</label>
-              <input id="ocr-search" type="search" autocomplete="off" placeholder="输入名称或简称">
-              <select class="ocr-operator-select" aria-label="确认干员名称" required></select>
-              <div class="ocr-profile" hidden>
-                <label>阶级<select class="ocr-tier"></select></label>
-                <label>干员状态<select class="ocr-phase"><option value="1">精锐</option><option value="0">初始</option></select></label>
-              </div>
+            <div class="ocr-profile" aria-live="polite" hidden>
+              <span><i class="dot" aria-hidden="true"></i><span class="ocr-phase"></span></span>
+              <span><i class="dot" aria-hidden="true"></i><span class="ocr-tier"></span></span>
             </div>
           </section>
           <section aria-labelledby="ocr-bond-title">
-            <h3 id="ocr-bond-title">校对盟约</h3>
-            <p class="ocr-hint">在场人数取当前方案或默认值，请按实际阵容核对。</p>
-            <div class="ocr-bond-head"><span>盟约</span><span>层数</span><span>人数</span><span>跳过</span></div>
-            <div class="ocr-bonds"></div>
+            <h3 id="ocr-bond-title">盟约</h3>
+            <dl class="ocr-bonds bond-parameters bond-parameter-list"></dl>
           </section>
         </div>
       </div>
       <footer class="ocr-footer" hidden>
-        <p class="ocr-summary" aria-live="polite"></p>
-        <button class="ocr-button ocr-primary" type="submit" disabled></button>
+        <button class="ocr-button ocr-primary" type="submit" disabled>应用配置</button>
       </footer>
     </form>`
-  document.body.append(dialog)
+  host.append(dialog)
 
   const form = dialog.querySelector<HTMLFormElement>('form')!
   const input = dialog.querySelector<HTMLInputElement>('.ocr-file')!
   const choose = dialog.querySelector<HTMLButtonElement>('.ocr-drop')!
   const change = dialog.querySelector<HTMLButtonElement>('[data-ocr="upload"]')!
   const message = dialog.querySelector<HTMLElement>('.ocr-message')!
-  const columns = dialog.querySelector<HTMLElement>('.ocr-columns')!
+  const results = dialog.querySelector<HTMLElement>('.ocr-results')!
   const cardList = dialog.querySelector<HTMLElement>('.ocr-cards')!
-  const cardContext = dialog.querySelector<HTMLElement>('.ocr-card-context')!
-  const search = dialog.querySelector<HTMLInputElement>('#ocr-search')!
-  const operator = dialog.querySelector<HTMLSelectElement>('.ocr-operator-select')!
-  const profile = dialog.querySelector<HTMLElement>('.ocr-profile')!
-  const tier = dialog.querySelector<HTMLSelectElement>('.ocr-tier')!
-  const phase = dialog.querySelector<HTMLSelectElement>('.ocr-phase')!
   const bondList = dialog.querySelector<HTMLElement>('.ocr-bonds')!
+  const profile = dialog.querySelector<HTMLElement>('.ocr-profile')!
+  const phaseLabel = profile.querySelector<HTMLElement>('.ocr-phase')!
+  const tierLabel = profile.querySelector<HTMLElement>('.ocr-tier')!
   const footer = dialog.querySelector<HTMLElement>('.ocr-footer')!
-  const summary = dialog.querySelector<HTMLElement>('.ocr-summary')!
   const submit = dialog.querySelector<HTMLButtonElement>('[type=submit]')!
   let sequence = 0
-  let target: ImportTarget
-  let cards: ScreenshotCard[] = []
-  let activeCard: ScreenshotCard | undefined
-  let rows: ReviewRow[] = []
+  let target: Scenario
+  let cards: MatchedCard[] = []
+  let activeCard: SelectedCard | undefined
+  let recognizedBonds: ScreenshotBond[] = []
 
   function showMessage(text: string, error = false) {
     message.textContent = text
@@ -109,164 +108,129 @@ export function mountScreenshotImport(button: HTMLButtonElement, getTarget: () =
     message.classList.toggle('ocr-error', error)
   }
 
-  function showProfile() {
-    const selected = operators[operator.value]
-    profile.hidden = !selected
-    if (!selected) return
-    const tiers = Object.keys(selected.tiers)
-    const suggested = activeCard?.tier ?? selected.defaultTier
-    options(tier, tiers, value => `${catalog.roman[Number(value)]} 阶`, String(selected.tiers[suggested] ? suggested : selected.defaultTier))
-    phase.value = String(Number(activeCard?.elite ?? target.scenario.elite))
+  function resetResults() {
+    results.hidden = footer.hidden = profile.hidden = submit.disabled = true
+    cardList.replaceChildren()
+    bondList.replaceChildren()
+    phaseLabel.textContent = tierLabel.textContent = ''
+    cards = []
+    activeCard = undefined
+    recognizedBonds = []
   }
 
-  function filterOperators() {
-    const query = search.value.trim().toLocaleLowerCase()
-    const matches = operatorOptions.filter(id => !query || [operators[id].name, operators[id].alias].some(name => name.toLocaleLowerCase().includes(query)))
-    const exact = matches.filter(id => query && [operators[id].name, operators[id].alias].some(name => name.toLocaleLowerCase() === query))
-    options(operator, matches, id => `${operators[id].name} · ${catalog.roman[operators[id].defaultTier]} 阶`, exact.length === 1 ? exact[0] : operator.value,
-      matches.length ? '请选择干员' : '没有匹配的干员')
-    showProfile()
-    updateReview()
-  }
-
-  function fillCount(row: ReviewRow) {
-    const id = row.bond.value
-    const current = target.scenario.bondSettings[id]
-    row.count.value = modeledBonds.has(id) ? String(current?.count ?? defaultBond(id).count) : ''
-  }
-
-  function updateReview() {
-    const selected = new Set<string>()
-    let pending = 0
-    let ready = 0
-    for (const row of rows) {
-      const id = row.bond.value
-      const skipped = row.skip.checked
-      const modeled = modeledBonds.has(id)
-      row.bond.disabled = skipped
-      row.stacks.disabled = skipped || Boolean(id && !modeled)
-      row.count.disabled = skipped || !modeled
-      row.count.hidden = !modeled
-      const duplicate = modeled && selected.has(id)
-      const needsAttention = !skipped && (!id || modeled && (duplicate || !row.stacks.validity.valid || !row.count.validity.valid))
-      row.root.classList.toggle('ocr-pending', needsAttention)
-      row.detail.textContent = skipped ? '已跳过' : !id ? '请选择盟约' : !modeled ? '待建模' : duplicate ? '盟约重复' :
-        !row.stacks.validity.valid ? '请核对层数' : !row.count.validity.valid ? '请核对人数' : ''
-      if (needsAttention) pending++
-      if (!skipped && modeled) {
-        selected.add(id)
-        if (!needsAttention) ready++
-      }
-    }
-    submit.disabled = !operator.value || pending > 0
-    summary.textContent = [operator.value ? operators[operator.value].name : '请选择主输出',
-      pending ? `${pending} 项待确认` : ready ? `${ready} 项盟约可应用` : '已选择干员时可应用'].join(' · ')
-  }
-
-  function drawRow(shot: ScreenshotBond, index: number): ReviewRow {
-    const root = document.createElement('div')
-    root.className = 'ocr-bond-row'
-    root.innerHTML = `
-      <div class="ocr-bond-name"><img alt=""><select aria-label="第 ${index + 1} 项盟约"></select></div>
-      <input class="ocr-stacks" type="number" inputmode="numeric" min="${bondNumberFields.stacks[0]}" max="${bondNumberFields.stacks[1]}" step="1" required placeholder="未读到" aria-label="第 ${index + 1} 项盟约层数">
-      <input class="ocr-count" type="number" inputmode="numeric" min="${bondNumberFields.count[0]}" max="${bondNumberFields.count[1]}" step="1" required aria-label="第 ${index + 1} 项在场人数">
-      <label class="ocr-skip"><input type="checkbox" aria-label="跳过第 ${index + 1} 项盟约"></label>
-      <div class="ocr-row-bottom"><span class="ocr-row-detail" role="status"></span><details><summary>原图</summary><img alt="截图中的层数"></details></div>`
-    const [icon, digit] = root.querySelectorAll<HTMLImageElement>('img')
-    icon.src = shot.preview
-    digit.src = shot.digitPreview
-    const row: ReviewRow = {
-      root, bond: root.querySelector('select')!, stacks: root.querySelector('.ocr-stacks')!,
-      count: root.querySelector('.ocr-count')!, skip: root.querySelector('[type=checkbox]')!, detail: root.querySelector('.ocr-row-detail')!,
-    }
-    options(row.bond, bondOptions, id => bonds[id].name, shot.id ?? '', '未匹配盟约')
-    row.stacks.value = shot.stacks === null ? '' : String(shot.stacks)
-    row.bond.addEventListener('change', () => { fillCount(row); updateReview() })
-    fillCount(row)
-    return row
-  }
-
-  function drawCards() {
-    cardList.replaceChildren(...cards.map(card => {
+  function drawCards(atlas: PortraitAtlas) {
+    cardList.replaceChildren(...cards.map(({ slot, match }) => {
       const choice = document.createElement('button')
       choice.className = 'ocr-card'
       choice.type = 'button'
-      choice.dataset.slot = String(card.slot)
+      choice.dataset.slot = String(slot)
       choice.setAttribute('aria-pressed', 'false')
-      const img = new Image()
-      img.src = card.preview
-      img.alt = ''
+      const portrait = document.createElement('div')
+      portrait.className = 'ocr-card-portrait'
+      const column = match.index % atlas.columns
+      const row = Math.floor(match.index / atlas.columns)
+      portrait.style.backgroundImage = `url("${atlas.url}")`
+      portrait.style.backgroundSize = `${atlas.columns * 100}% ${atlas.rows * 100}%`
+      portrait.style.backgroundPosition = `${100 * column / Math.max(1, atlas.columns - 1)}% ${100 * row / Math.max(1, atlas.rows - 1)}%`
       const label = document.createElement('span')
-      label.textContent = card.tier ? `第 ${card.slot} 张 · ${catalog.roman[card.tier]}` : `第 ${card.slot} 张`
-      choice.append(img, label)
+      label.className = 'ocr-card-name'
+      label.textContent = operators[match.id].name
+      choice.append(portrait, label)
       return choice
     }))
-    cardContext.textContent = cards.length ? '点选卡片后确认干员名称，也可直接搜索。' : '截图中未找到干员卡片，可直接搜索。'
+  }
+
+  function drawBonds() {
+    bondList.replaceChildren(...recognizedBonds.map(({ id, stacks, icon }) => {
+      const row = document.createElement('div')
+      row.className = 'ocr-bond-row bond-parameter'
+      const name = document.createElement('dt')
+      name.className = 'ocr-bond-name bond-name'
+      const image = new Image(24, 24)
+      image.src = icon
+      image.alt = ''
+      name.append(image, (id && bonds[id]?.name) || '未识别盟约')
+      const values = document.createElement('dd')
+      values.className = 'ocr-bond-values'
+      const layers = document.createElement('span')
+      layers.className = 'bond-control'
+      layers.textContent = stacks === null ? '未识别' : `${stacks} 层`
+      values.append(layers)
+      if (id && modeledBonds.has(id)) {
+        const count = document.createElement('span')
+        count.className = 'bond-control'
+        count.textContent = `${bondCount(id, target.bondSettings)} 人`
+        values.append(count)
+      }
+      row.append(name, values)
+      return row
+    }))
   }
 
   async function read(file: File) {
     const job = ++sequence
+    resetResults()
     choose.hidden = true
     change.hidden = false
-    columns.hidden = footer.hidden = true
-    showMessage('正在定位盟约和干员卡片…')
+    showMessage('正在读取图片…')
     try {
-      if (file.size > 20 * 1024 * 1024) throw new Error('图片超过 20 MB，请缩小后再试。')
-      const { readScreenshotLayout } = await import('./screenshot-layout')
-      const report = await readScreenshotLayout(file)
+      // 先拷贝文件内容，再等待识别模块加载。剪贴板和临时文件的引用可能失效。
+      const image = await readImageBytes(file)
       if (job !== sequence) return
-      showMessage('正在读取盟约层数…')
-      try {
-        const { readBondDigits } = await import('./screenshot-recognition')
-        await readBondDigits(report)
-        if (job !== sequence) return
-        showMessage('')
-      } catch {
-        if (job !== sequence) return
-        showMessage('数字模型未能加载，可以在下方按原图补填层数。', true)
-      }
-      cards = report.cards
-      activeCard = undefined
-      drawCards()
-      rows = report.bonds.map(drawRow)
-      bondList.replaceChildren(...rows.map(row => row.root))
-      search.value = ''
-      operator.value = ''
-      filterOperators()
-      columns.hidden = footer.hidden = false
+      showMessage('正在定位盟约和干员卡片…')
+      const { readScreenshotLayout } = await import('./screenshot-layout').catch(() => {
+        throw new Error('截图识别组件加载失败，请刷新页面后重试。')
+      })
+      const report = await readScreenshotLayout(image)
+      if (job !== sequence) return
+      if (!report.cards.length) throw new Error('未识别到可导入的干员，请更换截图。')
+      showMessage('正在识别干员和盟约层数…')
+      const [digits, portraits] = await Promise.allSettled([
+        import('./screenshot-recognition').then(({ readBondDigits }) => readBondDigits(report)),
+        import('./screenshot-portraits').then(async ({ matchScreenshotOperators, portraitAtlas }) => {
+          if (job === sequence) await matchScreenshotOperators(report)
+          return portraitAtlas
+        }),
+      ])
+      if (job !== sequence) return
+      if (portraits.status === 'rejected') throw new Error('干员头像加载失败，请刷新页面后重试。')
+      cards = report.cards.filter((card): card is MatchedCard => Boolean(card.match))
+      if (!cards.length) throw new Error('未识别到可导入的干员，请更换截图。')
+      recognizedBonds = report.bonds
+      drawCards(portraits.value)
+      drawBonds()
+      showMessage(digits.status === 'rejected' ? '部分盟约层数未能读取，应用时保留这些盟约的现有设置。' : '', digits.status === 'rejected')
+      results.hidden = footer.hidden = false
       dialog.querySelector('.ocr-body')?.scrollTo(0, 0)
     } catch (error) {
       if (job !== sequence) return
       choose.hidden = false
       change.hidden = true
-      showMessage(error instanceof Error && error.name === 'Error' ? error.message : '无法读取图片，请换一张战绩图。', true)
+      showMessage(error instanceof Error && error.name === 'Error' ? error.message : '处理图片时出错，请刷新页面后重试。', true)
     }
   }
 
   button.addEventListener('click', () => {
     target = getTarget()
-    dialog.querySelector('.ocr-destination')!.textContent = target.name
-    submit.textContent = `应用到${target.name}`
     dialog.showModal()
     choose.focus()
   })
   dialog.addEventListener('close', () => {
     sequence++
+    resetResults()
     input.value = ''
     choose.hidden = false
-    columns.hidden = footer.hidden = change.hidden = true
-    cardList.replaceChildren()
-    bondList.replaceChildren()
-    cards = rows = []
-    activeCard = undefined
+    change.hidden = true
     showMessage('')
     button.focus()
   })
   dialog.querySelector('[data-ocr=close]')!.addEventListener('click', () => dialog.close())
-  for (const picker of [choose, change]) picker.addEventListener('click', () => input.click())
+  for (const picker of [choose, change]) picker.addEventListener('click', () => {
+    input.value = ''
+    input.click()
+  })
   input.addEventListener('change', () => {
     const image = input.files?.[0]
-    input.value = ''
     if (image) void read(image)
   })
   dialog.addEventListener('dragover', event => { if (event.dataTransfer?.types.includes('Files')) event.preventDefault() })
@@ -277,7 +241,9 @@ export function mountScreenshotImport(button: HTMLButtonElement, getTarget: () =
     void read(file)
   })
   dialog.addEventListener('paste', event => {
-    const image = Array.from(event.clipboardData?.files ?? []).find(file => file.type.startsWith('image/'))
+    const clipboard = event.clipboardData
+    const image = Array.from(clipboard?.files ?? []).find(file => file.type.startsWith('image/'))
+      ?? Array.from(clipboard?.items ?? []).find(item => item.kind === 'file' && item.type.startsWith('image/'))?.getAsFile()
     if (!image) return
     event.preventDefault()
     void read(image)
@@ -286,29 +252,22 @@ export function mountScreenshotImport(button: HTMLButtonElement, getTarget: () =
     const selected = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-slot]')
     if (!selected) return
     const next = cards.find(card => card.slot === Number(selected.dataset.slot))
-    if (!next) return
-    const switched = activeCard && activeCard !== next
-    activeCard = next
-    if (switched) {
-      search.value = ''
-      operator.value = ''
-      filterOperators()
-    }
+    if (!next || activeCard?.slot === next.slot) return
+    const operator = next.match.id
+    const tier = next.tier ?? operators[operator].defaultTier
+    const elite = next.elite ?? target.elite
+    activeCard = { slot: next.slot, operator, tier, elite }
     for (const card of cardList.querySelectorAll('button')) card.setAttribute('aria-pressed', String(card === selected))
-    cardContext.textContent = `已选第 ${activeCard.slot} 张卡片，请确认干员名称。`
-    showProfile()
-    search.focus()
+    phaseLabel.textContent = elite ? '精锐' : '初始'
+    tierLabel.textContent = `${tier}阶`
+    profile.hidden = false
+    submit.disabled = false
   })
-  search.addEventListener('input', filterOperators)
-  operator.addEventListener('change', () => { showProfile(); updateReview() })
-  bondList.addEventListener('input', updateReview)
   form.addEventListener('submit', event => {
     event.preventDefault()
-    updateReview()
-    if (submit.disabled) return
-    const settings = Object.fromEntries(rows.filter(row => !row.skip.checked && modeledBonds.has(row.bond.value))
-      .map(row => [row.bond.value, { stacks: row.stacks.valueAsNumber, count: row.count.valueAsNumber }]))
-    apply(target, { operator: operator.value, tier: Number(tier.value), elite: phase.value === '1', bonds: settings })
+    if (submit.disabled || !activeCard) return
+    const { operator, tier, elite } = activeCard
+    apply(target, { operator, tier, elite, bonds: importedBonds(recognizedBonds, target.bondSettings) })
     dialog.close()
   })
 }
