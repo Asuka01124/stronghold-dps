@@ -47,7 +47,7 @@ const attackDefinitions = new Map<string, AttackDefinition>([
 ])
 export const basicAttackSkills = [...attackDefinitions.keys()]
 export function isAttackCycle(skillId: string) {
-  return skillId === 'skchr_wisdel_1' || attackDefinitions.get(skillId)?.mode === 'recovery'
+  return skillId === 'skchr_wisdel_1' || skillId === 'skchr_morphs_1' || attackDefinitions.get(skillId)?.mode === 'recovery'
 }
 
 const normalHit: Burst = { scale: 1, count: 1 }

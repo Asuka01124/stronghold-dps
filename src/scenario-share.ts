@@ -1,4 +1,6 @@
 import { readScenario, type BondSetting, type Scenario } from './calculator'
+import { defaultMorphs, morphsLimits } from './morphs'
+import { defaultLappland } from './lappland'
 
 // 分享格式使用固定的字段顺序、默认值和盟约编号，与网站的示例配置分开。
 const defaults: Partial<Scenario> = {
@@ -12,10 +14,13 @@ const defaults: Partial<Scenario> = {
   carrionStacks: 0, targetDistance: null, activeBondKinds: null, sameBondAllies: 0,
   pallasHp: 100, pallasBlocked: false, pallasFrontAlly: false,
   nearlBlocker: 'none', nearlDeploymentHits: 1, nearlSunHits: true,
+  morphs: defaultMorphs,
+  lappland: defaultLappland,
 }
 const fields = Object.keys(defaults) as (keyof Scenario)[]
-const bondIds = ['skillfulShip', 'arcaneShip', 'preciShip', 'steadShip', 'raidShip', 'emptyShip', 'suntShip', 'lethaniaShip']
+const bondIds = ['skillfulShip', 'arcaneShip', 'preciShip', 'steadShip', 'raidShip', 'emptyShip', 'suntShip', 'lethaniaShip', 'victoriaShip']
 const gearPrefix = 'chess_item_'
+const morphsFields = Object.keys(morphsLimits) as (keyof typeof morphsLimits)[]
 
 function packGear(gear: string[]) {
   const items = gear.map(id => id.startsWith(gearPrefix) ? id.slice(gearPrefix.length) : '!' + id)
@@ -76,6 +81,11 @@ function packCompactValue(scenario: Scenario, field: keyof Scenario) {
     }).join(',')
   }
   if (field === 'supports') return scenario.supports.map(compactText).join(',')
+  if (field === 'morphs') return morphsFields.map(key => scenario.morphs[key].toString(36)).join('') + Number(scenario.morphs.blocked)
+  if (field === 'lappland') {
+    const { fieldSeconds, travelSeconds, bodyHits } = scenario.lappland
+    return [fieldSeconds?.toString(36) ?? '!', Math.round(travelSeconds * 10).toString(36), Number(bodyHits)].join(',')
+  }
   if (field === 'hp' || field === 'targetDistance') return compactText(String(value))
   if (typeof value === 'number') return value.toString(36)
   if (typeof value === 'boolean') return value ? '1' : '0'
@@ -106,6 +116,15 @@ function unpackCompactValue(field: keyof Scenario, value: string, operator: stri
     }) : [])
   }
   if (field === 'supports') return value ? value.split(',').map(decodeURIComponent) : []
+  if (field === 'morphs') {
+    if (!/^[0-9a-z]{4}[01]$/.test(value)) throw new Error('莫菲丝参数无效')
+    return { ...Object.fromEntries(morphsFields.map((key, index) => [key, integer36(value[index])])), blocked: value[4] === '1' }
+  }
+  if (field === 'lappland') {
+    const [age, travel, body, extra] = value.split(',')
+    if (extra !== undefined || (body !== '0' && body !== '1')) throw new Error('荒芜拉普兰德参数无效')
+    return { fieldSeconds: age === '!' ? null : integer36(age), travelSeconds: integer36(travel) / 10, bodyHits: body === '1' }
+  }
   if (field === 'hp' || field === 'targetDistance') {
     const number = Number(decodeURIComponent(value))
     if (!value || !Number.isFinite(number)) throw new Error('方案数值无效')

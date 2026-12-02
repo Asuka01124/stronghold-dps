@@ -5,8 +5,10 @@ import {
   profile, selectedSkill, selectOperator, slotCount, sourceLinks, unavailable, updateProfile, worn,
   type BondSetting, type Result, type Scenario,
 } from './calculator'
-import { bonds, bosses, carrionStrategy, catalog, equipment, modeledBonds, modeledSkills, modeledStrategies, modules, operators, solidarityStrategy, strategies, type BondTiers } from './catalog'
+import { bonds, bosses, carrionStrategy, catalog, equipment, modeledBonds, modeledSkills, modeledStrategies, modules, operators, solidarityStrategy, strategies, type BondTiers, type Profile, type Skill } from './catalog'
 import { mountChart } from './chart'
+import { lapplandLimits, lapplandSkillIds } from './lappland'
+import { morphsLimits, morphsTokenLimit } from './morphs'
 import { mountHoverTooltips } from './tooltip'
 import { readScenarioCode, writeScenarioCode } from './scenario-share'
 import { defaultSupportAttack, isSupportId, supportAttackRange, supports } from './support'
@@ -311,6 +313,70 @@ function bondParameters(id: string, setting?: BondSetting) {
   </div>`
 }
 
+function morphsParameters(skill: Skill, stats: Profile, scenario: Scenario, sleepImmune?: boolean) {
+  const { morphs, moduleId } = scenario
+  const tokenLimit = morphsTokenLimit(skill, stats)
+  const field = (id: string, key: keyof typeof morphsLimits, label: string, unit: string, max: number = morphsLimits[key]) =>
+    `<label class="bond-parameter">
+      <span class="bond-name">${label}</span>
+      <span class="bond-controls"><span class="bond-control bond-value bond-value--stacks">
+        <input type="number" id="${id}" data-morphs-number="${key}" min="0" max="${max}" step="1"
+          inputmode="numeric" value="${Math.min(max, morphs[key])}">
+        <span aria-hidden="true">${unit}</span>
+      </span></span>
+    </label>`
+  return `<section class="bond-parameters" id="morphs-parameters" aria-labelledby="morphs-parameters-title">
+    <h4 id="morphs-parameters-title">可改参数</h4>
+    <div class="bond-parameter-list">
+      ${field('morphs-attackers', 'attackers', '参战卡尔顿', '只', tokenLimit)}
+      ${field('morphs-penetration', 'penetrationStacks', '初始法穿', '层')}
+      ${skill.code !== 'S2' ? field('morphs-defeats', 'defeats', '每次击倒卡尔顿', '只', tokenLimit) : ''}
+      ${skill.code === 'S1' ? field('morphs-first-stacks', 'firstCastStacks', '首发增伤', '层') : ''}
+      ${moduleId ? `<div class="bond-parameter">
+        <span class="bond-name">阻挡条件</span>
+        <div class="bond-controls"><label class="bond-tier">
+          <input type="checkbox" id="morphs-blocked"${morphs.blocked ? ' checked' : ''}>
+          <span class="bond-control"><span class="bond-tier-mark" aria-hidden="true">✓</span>目标被卡尔顿阻挡</span>
+        </label></div>
+      </div>` : ''}
+    </div>
+    ${skill.code === 'S2' && sleepImmune ? '<p class="result-note">当前目标免疫沉睡。</p>' : ''}
+  </section>`
+}
+
+function lapplandParameters(skill: Skill, { lappland }: Scenario, open: boolean) {
+  return `<details class="bond-parameters" id="lappland-parameters" aria-labelledby="lappland-parameters-title"${open ? ' open' : ''}>
+    <summary id="lappland-parameters-title">可改参数<i class="chevron" aria-hidden="true"></i></summary>
+    <div class="bond-parameter-list">
+      <label class="bond-parameter">
+        <span class="bond-name">开技前在场</span>
+        <span class="bond-controls"><span class="bond-control bond-value bond-value--stacks">
+          <input type="number" id="lappland-field-seconds" min="0" max="${lapplandLimits.fieldSeconds}" step="1"
+            inputmode="numeric" placeholder="自动" value="${lappland.fieldSeconds ?? ''}"
+            aria-describedby="lappland-parameters-note">
+          <span aria-hidden="true">秒</span>
+        </span></span>
+      </label>
+      ${skill.code === 'S3' ? `<label class="bond-parameter">
+        <span class="bond-name">散开后追敌</span>
+        <span class="bond-controls"><span class="bond-control bond-value bond-value--stacks">
+          <input type="number" id="lappland-travel-seconds" min="0" max="${lapplandLimits.travelSeconds}" step="0.1"
+            inputmode="decimal" value="${lappland.travelSeconds}" aria-describedby="lappland-parameters-note">
+          <span aria-hidden="true">秒</span>
+        </span></span>
+      </label>` : ''}
+      <div class="bond-parameter">
+        <span class="bond-name">攻击范围</span>
+        <div class="bond-controls"><label class="bond-tier">
+          <input type="checkbox" id="lappland-body-hits"${lappland.bodyHits ? ' checked' : ''}>
+          <span class="bond-control"><span class="bond-tier-mark" aria-hidden="true">✓</span>本体能打到 Boss</span>
+        </label></div>
+      </div>
+    </div>
+    <p class="result-note" id="lappland-parameters-note">留空按首次技力充满估算。${skill.code === 'S3' ? '狼群先散开 1.3 秒，再按填入的时间追到 Boss。' : ''}</p>
+  </details>`
+}
+
 function renderControls() {
   const scenario = current()
   const op = operators[scenario.operator]
@@ -324,11 +390,14 @@ function renderControls() {
   const nearl = scenario.skill.startsWith('skchr_nearl2_')
   const nearlS3 = scenario.skill === 'skchr_nearl2_3'
   const nearlBlockedBySun = nearlS3 && scenario.nearlBlocker === 'sun'
+  const morphsSkill = stats.morphsToken ? selectedSkill(scenario) : undefined
+  const lapplandSkill = stats.lapplandDrones ? selectedSkill(scenario) : undefined
   const items = worn(scenario)
   const hasScope = items.some(item => item.model === 'scope')
   const hasRations = items.some(item => item.model === 'deployment-sp')
   const controls = element('form-controls')
   const bondsOpen = controls.querySelector<HTMLDetailsElement>('#bond-group')?.open ?? true
+  const lapplandParametersOpen = controls.querySelector<HTMLDetailsElement>('#lappland-parameters')?.open ?? false
   const openGroups = Array.from(controls.querySelectorAll('details[open]'), group => group.id)
   const strategyScroll = controls.querySelector('#strategy-tags')?.scrollTop ?? 0
   element('scenario-tabs').innerHTML = state.b
@@ -382,6 +451,8 @@ function renderControls() {
         </label>` : ''}
       ${nearlS3 ? `
         <label class="blocked-option"><input type="checkbox" id="nearl-sun-hits" ${nearlBlockedBySun || scenario.nearlSunHits ? 'checked' : ''} ${nearlBlockedBySun ? 'disabled' : ''}>耀阳召唤时命中目标</label>` : ''}
+      ${morphsSkill ? morphsParameters(morphsSkill, stats, scenario, boss.sleepImmune) : ''}
+      ${lapplandSkill ? lapplandParameters(lapplandSkill, scenario, lapplandParametersOpen) : ''}
     </section>
     <section class="form-group">
       ${pickerField('boss', '目标', boss.label)}
@@ -491,7 +562,7 @@ function renderDamageEvents() {
       <thead><tr><th scope="col">时点</th><th scope="col">来源</th><th scope="col">原始</th><th scope="col">防抗后</th><th scope="col">计入</th></tr></thead>
       <tbody>${damageEvents.map(event => `<tr>
         <td>${number.format(event.frame / bossFps)} 秒</td>
-        <th scope="row">${escape(event.label)}<small>${event.type}${event.weight < 1 ? ` · 权重 ${number.format(event.weight * 100)}%` : ''}</small></th>
+        <th scope="row">${escape(event.label)}<small>${event.type}${event.weight < 1 ? ` · 权重 ${number.format(event.weight * 100)}%` : ''}${event.fixedResPenetration ? ` · 无视法抗 ${number.format(event.fixedResPenetration)}` : ''}</small></th>
         <td>${number.format(event.raw)}</td><td>${number.format(event.afterMitigation)}</td><td>${number.format(event.applied)}</td>
       </tr>`).join('')}</tbody>
     </table>
@@ -555,7 +626,8 @@ function updateResult() {
     <div class="metrics">
       ${metric(skill && isAttackCycle(skill.id)
         ? `${number.format(result.window)} 秒总伤` : '技能总伤', integer.format(result.total))}
-      ${result.waveIntervals ? metric('簇火波次', integer.format(result.shots), '波') : metric('出手次数', integer.format(result.shots), '次')}
+      ${result.waveIntervals ? metric('簇火波次', integer.format(result.shots), '波')
+        : metric(skill && lapplandSkillIds.includes(skill.id) ? '本体出手' : '出手次数', integer.format(result.shots), '次')}
       ${result.waveIntervals ? metric('常态 / 过载间隔', result.waveIntervals.map(time => number.format(time)).join(' / '), '秒')
         : result.fixedTiming ? metric('技能时长', number.format(result.window), '秒')
         : metric('出手间隔', `${result.frames} 帧`, `${(result.frames / bossFps).toFixed(2)}s`)}
@@ -943,7 +1015,13 @@ function dismissOutsideDropdowns(event: Event) {
   if (!element('share-panel').hidden) setHeaderPanel('share', false)
 }
 
-document.addEventListener('pointerdown', dismissOutsideDropdowns)
+document.addEventListener('pointerdown', event => {
+  app.classList.remove('keyboard-navigation')
+  dismissOutsideDropdowns(event)
+})
+document.addEventListener('keydown', event => {
+  if (event.key === 'Tab') app.classList.add('keyboard-navigation')
+}, true)
 document.addEventListener('focusin', dismissOutsideDropdowns)
 app.addEventListener('scroll', event => {
   const list = event.target
@@ -1281,6 +1359,26 @@ function updateBondInput(input: HTMLInputElement, commit = false) {
 function updateParameterInput(input: HTMLInputElement, commit = false) {
   if (updateBondInput(input, commit)) return
   const scenario = current()
+  const morphsKey = input.dataset.morphsNumber as keyof typeof morphsLimits | undefined
+  if (morphsKey && Object.hasOwn(morphsLimits, morphsKey)) {
+    if (input.validity.valid && Number.isFinite(input.valueAsNumber)) {
+      scenario.morphs[morphsKey] = input.valueAsNumber
+      renderResult()
+    }
+    if (commit) input.value = String(Math.min(Number(input.max), scenario.morphs[morphsKey]))
+    return
+  }
+  if (input.id === 'lappland-field-seconds' || input.id === 'lappland-travel-seconds') {
+    const settings = scenario.lappland
+    const field = input.id === 'lappland-field-seconds'
+    if (input.validity.valid && (field || Number.isFinite(input.valueAsNumber))) {
+      if (field) settings.fieldSeconds = input.value === '' ? null : input.valueAsNumber
+      else settings.travelSeconds = input.valueAsNumber
+      renderResult()
+    }
+    if (commit) input.value = String((field ? settings.fieldSeconds : settings.travelSeconds) ?? '')
+    return
+  }
   if (input.id === 'target-distance') {
     if (input.validity.valid) {
       scenario.targetDistance = input.value === '' ? null : input.valueAsNumber
@@ -1358,6 +1456,16 @@ app.addEventListener('change', event => {
     return
   }
   if (!(input instanceof HTMLInputElement)) return
+  if (input.id === 'lappland-body-hits') {
+    current().lappland.bodyHits = input.checked
+    renderResult()
+    return
+  }
+  if (input.id === 'morphs-blocked') {
+    current().morphs.blocked = input.checked
+    renderResult()
+    return
+  }
   const condition = input.id === 'surtr-blocked' ? 'surtrBlocked'
     : input.id === 'pallas-blocked' ? 'pallasBlocked'
     : input.id === 'pallas-front-ally' ? 'pallasFrontAlly'

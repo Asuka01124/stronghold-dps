@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const [, , input, mode] = process.argv
+const [, , input, mode, operatorId] = process.argv
 assert(input, '请提供卫戍赛季整理数据目录')
-assert(mode === undefined || mode === '--boss-only', `无法识别的更新选项 ${mode}`)
+assert(mode === undefined || mode === '--boss-only' || mode === '--operator-only', `无法识别的更新选项 ${mode}`)
+if (mode === '--operator-only') assert(operatorId, '请提供干员 ID')
 const read = name => JSON.parse(readFileSync(join(input, name + '.json'), 'utf8'))
 const outputPath = new URL('../src/data/season.json', import.meta.url)
 const version = read('manifest').source
@@ -75,6 +76,10 @@ function profile(actorId, status, mode) {
   const phase = Number(status.evolvePhase.at(-1))
   const frames = actor.phases[phase].attributesKeyFrames
   const atLevel = name => interpolate(frames, status.charLevel, name)
+  const token = actorId === 'char_4152_morphs' ? characters.token_10073_morphs_ghost : undefined
+  const tokenStat = key => interpolate(token.phases[phase].attributesKeyFrames, status.charLevel, key)
+  const lapplandDrones = actorId === 'char_1038_whitw2'
+    ? params(actor.trait.candidates[0].blackboard) : undefined
   const traitsInMode = (mode.garrisonIds ?? []).map(id => traits[id])
   const garrisonMultiplier = traitsInMode.find(x => x.battleRuneKey === 'char_attribute_mul')
   const unlocked = condition => !condition || (Number(condition.phase.at(-1)) <= phase
@@ -115,6 +120,8 @@ function profile(actorId, status, mode) {
     ...(actor.subProfessionId === 'instructor' ? {
       instructorAttackScale: params(actor.trait?.candidates.find(candidate => unlocked(candidate.unlockCondition))?.blackboard).atk_scale,
     } : {}),
+    ...(token ? { morphsToken: { attack: Math.round(tokenStat('atk')), interval: tokenStat('baseAttackTime') } } : {}),
+    ...(lapplandDrones ? { lapplandDrones } : {}),
     attack: Math.round(atLevel('atk')), defense: Math.round(atLevel('def')), hp: Math.round(atLevel('maxHp')),
     resistance: atLevel('magicResistance'), interval: atLevel('baseAttackTime'), speed: atLevel('attackSpeed'),
     attackMultiplier: garrisonMultiplier ? params(garrisonMultiplier.blackboard).atk ?? 1 : 1,
@@ -141,6 +148,8 @@ const preferredIds = {
   char_1035_wisdel: ['wisdel', '维神 EW'],
   char_4027_heyak: ['heyak', '雅雅 海雅'],
   char_180_amgoat: ['chess_char_4_02_a', '小羊'],
+  char_4152_morphs: ['char_4152_morphs', '墨菲丝'],
+  char_1038_whitw2: ['chess_char_6_06_a', '异拉 狼拉 拉狗'],
 }
 for (const slot of Object.values(shop).filter(row => row.charId)) {
   const formId = slot.tmplId ?? slot.charId
@@ -161,7 +170,8 @@ for (const [actorId, row] of Object.entries(diy.operators)) {
   for (const tier of row.tiers) {
     tiers[tier] = ['initial', 'elite'].map(state => {
       const info = diy.tiers[tier][state]
-      const defaultSkill = actorId === 'char_1035_wisdel' ? 'skchr_wisdel_2' : row.skillIds[0]
+      const defaultSkill = actorId === 'char_1035_wisdel' ? 'skchr_wisdel_2'
+        : actorId === 'char_4152_morphs' ? 'skchr_morphs_3' : row.skillIds[0]
       return profile(actorId, info, {
         ...row, equipSlotNum: info.equipSlotNum, defaultSkill, allowedSkills: row.skillIds,
         defaultModule: row.source === 'system' || actorId === 'char_1035_wisdel' ? row.standardAdvancedModuleIds[0] : '',
@@ -170,7 +180,8 @@ for (const [actorId, row] of Object.entries(diy.operators)) {
     })
   }
   operators[id] = {
-    name: row.name, alias, source: row.source === 'system' ? '系统原型' : '自选卡池', defaultTier: row.tiers[0], tiers,
+    name: row.name, alias, source: row.source === 'system' ? '系统原型' : '自选卡池',
+    defaultTier: actorId === 'char_4152_morphs' ? Math.max(...row.tiers) : row.tiers[0], tiers,
   }
 }
 
@@ -203,6 +214,7 @@ function targetCombatData(entry, base, override = {}) {
   return {
     ...(motion === 'FLY' ? { airborne: true } : {}),
     ...(enemyAttribute('levitateImmune') ? { levitateImmune: true } : {}),
+    ...(enemyAttribute('sleepImmune') ? { sleepImmune: true } : {}),
     ...(enemyAttribute('disarmedCombatImmune') ? { trembleImmune: true } : {}),
     ...(weight === null ? {} : { weight }),
     ...(tags?.includes('seamonster') ? { seaMonster: true } : {}),
@@ -278,7 +290,7 @@ for (const row of Object.values(equipment.cards)) {
     description: model === 'scope'
       ? `目标中心距离超过 ${values.radius} 格时，伤害提高 ${fmt((values.damage_scale - 1) * 100)}%，多件独立乘算。`
       : clean(effect.effectDesc),
-    kind: row.itemType,
+    kind: row.itemType, ...(row.isGolden ? { advanced: true } : {}),
     modeled: Boolean(model), model, bond: row.giveBondId || undefined,
     ...(model === 'hammer' || model === 'stats' ? { speed, attack: values.atk } : {}),
     ...(model === 'active-bonds' ? { attackPerActiveBond: values.atk, maxBondKinds: values.max_layer } : {}),
@@ -350,6 +362,22 @@ function strategy(row, text) {
 const command = params(buffs.aceffect_band_17[0].blackboard)
 const solidarity = params(buffs.aceffect_band_22[0].blackboard)
 const solidarityTiers = [1, 2, 3].map(index => ({ count: solidarity[`value_${index}`], attack: solidarity[`atk_${index}`] }))
+if (mode === '--operator-only') {
+  const current = JSON.parse(readFileSync(outputPath, 'utf8'))
+  const operator = Object.hasOwn(operators, operatorId) && operators[operatorId]
+  assert(operator, `找不到干员 ${operatorId}`)
+  const selectableModules = new Set(Object.values(operator.tiers).flat(1).flatMap(row => row.moduleIds))
+  const importedModules = Object.fromEntries([...selectableModules].map(id => {
+    assert(seasonModules[id], `找不到干员模组 ${id}`)
+    return [id, seasonModules[id]]
+  }))
+  save({
+    ...current, operators: { ...current.operators, [operatorId]: operator },
+    modules: { ...current.modules, ...importedModules },
+  })
+  console.log(`已更新干员 ${operator.name} 与 ${selectableModules.size} 件可选模组`)
+  process.exit(0)
+}
 assert(Object.keys(operators).length === 218 && Object.keys(gear).length === 117)
 const output = {
   version, roman, operators, targets, targetGroups, gear, modules: seasonModules, bonds: seasonBonds,

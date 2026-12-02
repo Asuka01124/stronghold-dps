@@ -9,6 +9,7 @@ export type DamageEvent = {
   frame: number; label: string; type: DamageType; raw: number; weight: number
   afterMitigation: number; multiplier: number; fragility: number; artsVulnerability: number; phaseReduction: boolean
   moduleArtsVulnerability: number; fixedDefenseIgnore: number
+  fixedResPenetration: number
   damage: number; applied: number; remainingHp: number | null
 }
 
@@ -37,14 +38,17 @@ export function createDamageLedger(config: {
   const records = new Map<string, DamageRow>()
   const events: DamageEvent[] = []
 
-  function apply({ frame, label, type, raw, multiplier, weight = 1, additionalResistanceLoss = 0, additionalDefenseLoss = 0, hit, proc }: {
+  function apply({ frame, label, type, raw, multiplier, weight = 1, additionalResistanceLoss = 0, additionalDefenseLoss = 0,
+    extraResPenetration = 0, independentAttack = false, hit, proc }: {
     frame: number; label: string; type: DamageType; raw: number; multiplier: number
     weight?: number; additionalResistanceLoss?: number; additionalDefenseLoss?: number; hit?: HitModifiers; proc?: RawDamageProc
+    extraResPenetration?: number; independentAttack?: boolean
   }) {
     if (raw <= 0 || weight <= 0 || (trackHp && remaining <= 0)) return 0
     const rawResistance = config.baseResistance - resistanceLoss - additionalResistanceLoss
-    const resistance = rawResistance > 0 ? Math.max(0, rawResistance - config.fixedResPenetration) : rawResistance
-    const effective = resistance > 0 ? resistance * (1 - config.resistancePenetration) : resistance
+    const fixedResPenetration = independentAttack ? 0 : config.fixedResPenetration + extraResPenetration
+    const resistance = rawResistance > 0 ? Math.max(0, rawResistance - fixedResPenetration) : rawResistance
+    const effective = resistance > 0 && !independentAttack ? resistance * (1 - config.resistancePenetration) : resistance
     const mitigate = (amount: number) => type === '物理' ? physicalDamage(amount, target.defense - additionalDefenseLoss, config.defenseIgnore, hit)
       : type === '法术' ? amount * Math.max(0.05, 1 - effective / 100)
       : type === '元素' ? amount * Math.max(0, 1 - (target.epDamageResistance ?? 0) / 100) : amount
@@ -74,6 +78,7 @@ export function createDamageLedger(config: {
     if (stacking && type !== '元素') resistanceLoss = Math.min(stacking.cap, resistanceLoss + stacking.step * weight)
     events.push({ frame, label, type, raw: expected(raw, boostedRaw), weight, afterMitigation, multiplier, fragility, artsVulnerability, moduleArtsVulnerability,
       fixedDefenseIgnore: type === '物理' ? hit?.fixedDefenseIgnore ?? 0 : 0,
+      fixedResPenetration: type === '法术' ? fixedResPenetration : 0,
       phaseReduction: reduced, damage, applied, remainingHp: trackHp ? remaining : null })
     return applied
   }

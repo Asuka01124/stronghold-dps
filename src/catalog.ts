@@ -1,6 +1,8 @@
 import seasonUrl from './data/season.json?url'
 import { basicAttackSkills } from './basic-attacks'
 import { periodicSkillIds } from './periodic-skills'
+import { morphsSkillIds } from './morphs'
+import { lapplandSkillIds } from './lappland'
 
 export type Skill = {
   id: string; code: string; name: string; level: number; description: string; duration: number
@@ -17,6 +19,8 @@ export type Profile = {
   phase: number; level: number; bondIds: string[]; equipmentSlots: number
   position: string
   instructorAttackScale?: number
+  morphsToken?: { attack: number; interval: number }
+  lapplandDrones?: Record<string, number>
   attack: number; defense: number; hp: number; resistance: number; interval: number; speed: number
   attackMultiplier: number; trait: string
   talents: { id: string; name: string; description: string; params: Record<string, number | string> }[]
@@ -35,11 +39,12 @@ export type Operator = {
 export type Target = {
   name: string; label: string; kind: 'boss' | 'enemy' | 'dummy'; mode?: string
   hp: number; defense: number; resistance: number; lowHp: boolean
-  airborne?: boolean; levitateImmune?: boolean; trembleImmune?: boolean; weight?: number; seaMonster?: boolean
+  airborne?: boolean; levitateImmune?: boolean; sleepImmune?: boolean; trembleImmune?: boolean; weight?: number; seaMonster?: boolean
   eliteEnemy?: boolean; epResistance?: number; epDamageResistance?: number
 }
 export type Gear = {
   name: string; label: string; description: string; kind: string; modeled: boolean
+  advanced?: boolean
   model?: 'stats' | 'hammer' | 'arcane' | 'scope' | 'morph' | 'active-bonds' | 'sp-rate' | 'deployment-sp' | 'burn-hammer' | 'elemental-reaction'; bond?: string
   attack?: number; speed?: number; radius?: number; multiplier?: number
   attackPerActiveBond?: number; maxBondKinds?: number
@@ -88,7 +93,7 @@ export const strategies = Object.fromEntries(
 export const modeledSkills = new Set([
   'skchr_acrbot_1', 'skchr_wisdel_1', 'skchr_wisdel_2', 'skchr_wisdel_3', 'skchr_heyak_2', 'skchr_amgoat_3', 'skchr_oxi_3',
   'skchr_irene_2', 'skchr_irene_3', 'skchr_surtr_2', 'skchr_surtr_3', 'skchr_blkkgt_2', 'skchr_blkkgt_3',
-  ...basicAttackSkills, ...periodicSkillIds,
+  ...basicAttackSkills, ...periodicSkillIds, ...morphsSkillIds, ...lapplandSkillIds,
 ])
 export type BondTiers = { basicLabel: string; enhancedCount: number; enhancedLabel: string }
 
@@ -101,6 +106,7 @@ export const modeledBonds = new Map<string, {
   ['skillfulShip', { stacks: 270 }],
   ['arcaneShip', { stacks: 200 }],
   ['preciShip', { stacks: 0 }],
+  ['victoriaShip', { stacks: 0 }],
   ['steadShip', {
     count: stead.power_bond_char_cnt,
     toggle: { tooltip: `选中按 ${stead.power_bond_char_cnt} 人档计算，目标持续受到 ${Math.round((stead.damage_scale - 1) * 100)}% 脆弱。` },
@@ -117,5 +123,6 @@ export const modeledBonds = new Map<string, {
 ])
 export const commandStrategy = 'aceffect_band_17'
 export const solidarityStrategy = 'aceffect_band_22'
+export const victoriaStrategy = 'aceffect_band_66'
 export const carrionStrategy = { id: 'aceffect_band_11', attackPerStack: 0.2, maxStacks: 10 }
-export const modeledStrategies = new Set([commandStrategy, carrionStrategy.id, solidarityStrategy])
+export const modeledStrategies = new Set([commandStrategy, carrionStrategy.id, solidarityStrategy, victoriaStrategy])

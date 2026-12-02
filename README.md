@@ -45,6 +45,16 @@ npm run dev
 
 Ⅵ 阶耀骑士临光的一技能统计永久强化启动后的 30 秒。二技能可指定部署造成的真实伤害次数，三技能可指定耀阳是否命中及谁在阻挡目标。常规首击按一个理论出手间隔估算，部署和耀阳伤害计在窗口起始时点。Y 模组的倒地、复起附伤和复起后攻速暂未计入。
 
+莫菲丝采用国服 2.8.01 卫戍自选 Ⅴ、Ⅵ 阶配置。群星高高挂统计部署后 30 秒，按自然回技在技力满足时施放，击倒卡尔顿后的增伤计入下一发。闹钟静悄悄对可沉睡的目标按噩梦和惊醒的期望计伤，噩梦持续内的重复触发暂按不刷新估算。美梦无尽时按单个 Boss 承受一份本体主击统计。 [同版本客户端技能表](https://github.com/Kengxxiao/ArknightsGameData/blob/9a71210244df6a1db918b9637a43418c4727a5fd/zh_CN/gamedata/excel/skill_table.json)
+
+卡尔顿默认从零只参战起算。可填写持续攻击同一个 Boss 的未堆叠数量、开场法穿层数、每次一或三技能击倒的数量以及阻挡条件。卡尔顿普攻按独立面板计伤并为莫菲丝叠法穿，碰撞按五跳估算，同一目标同时只结算一次碰撞。低语时光按阶位模组等级取值，对被卡尔顿阻挡的目标按 115% 计本体普攻及二三技能主击。攻击伤害按理论间隔估算，施法不重置普攻，召唤、堆叠、重生和碰撞命中条件通过输入指定。
+
+维多利亚在场达到 3 人时，已装备物品的维多利亚干员伤害乘以 `1.25 + 层数 × 0.008`。达到 6 人时，每件普通装备再提供 40% 攻击力，进阶装备提供 80%。莫菲丝本体和按其攻击力结算的碰撞享受该效果，卡尔顿的独立攻击使用自己的数值。选用「自发制造」会把 6 人加攻换成共享方向。单干员窗口只结算已配置装备，队友装备共享和每 25 层的随机重锤由实际配装决定。 [同版本客户端活动表](https://github.com/Kengxxiao/ArknightsGameData/blob/9a71210244df6a1db918b9637a43418c4727a5fd/zh_CN/gamedata/excel/activity_table.json)
+
+Ⅵ 阶荒芜拉普兰德按国服 2.8.01 卫戍固定卡位建模。一技能统计切换开启后的 30 秒，假定 Boss 可被一技能持续锁定。二、三技能统计完整技能时间。默认按首次技力充满估算开技前在场时间，计入自身初始技力，开技后计入「狼时」的加攻速。也可指定开技前在场时间、本体能否打到目标，以及三技能散开后的追敌时间。 [同版本客户端技能表](https://github.com/Kengxxiao/ArknightsGameData/blob/9a71210244df6a1db918b9637a43418c4727a5fd/zh_CN/gamedata/excel/skill_table.json)
+
+浮游单元按零叠层锁定同一个 Boss，各自按连续命中叠加倍率。在场满 20 秒时倍率上限升至 121%，满 60 秒时加一只浮游单元。三技能先散开 1.3 秒，再按设定的追敌时间命中，范围法伤按抵达后每秒一跳统计。同一 Boss 只吃一份范围法伤。锁定、追击与伤害时点使用理论间隔，恐惧、沉默和击倒触发的卫戍叠层尚未进入伤害结算。 [同版本客户端干员表](https://github.com/Kengxxiao/ArknightsGameData/blob/9a71210244df6a1db918b9637a43418c4727a5fd/zh_CN/gamedata/excel/character_table.json)
+
 ## 模型覆盖与验证
 
 - `npm run model:coverage` 查看赛季目录与现有计算入口的覆盖统计。运行 `node --experimental-vm-modules scripts/model-coverage.mjs --json` 可导出到具体条目、干员面板和技能等级。目录与入口统计用于排期，逐项机制覆盖仍需核验。
@@ -53,3 +63,5 @@ npm run dev
 更新数据时，将整理后的赛季 JSON 目录传给 `node scripts/build-season-data.mjs <数据目录>`，重新生成 `src/data/season.json`。
 
 单独更新领袖时，运行 `node scripts/build-season-data.mjs <数据目录> --boss-only`。页面参考资料会显示领袖配置对应的独立数据版本。
+
+单独导入干员和其可选模组时，运行 `node scripts/build-season-data.mjs <数据目录> --operator-only <干员 ID>`。
