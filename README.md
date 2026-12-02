@@ -19,6 +19,12 @@ npm run dev
 
 盟约数字识别使用 [PaddlePaddle PP-OCRv6 Tiny ONNX](https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx)（Apache 2.0）。盟约匹配特征和展示图标取自 [PRTS 盟约报告](https://prts.wiki/w/卫戍协议·规程/PRTS盟约记录/盟约报告)所收录的游戏图标。干员头像来自 [罗德指数](https://asuka01124.github.io/RhodesIndex/) 采集的 PRTS 头像。导入结果只加载识别出的全尺寸展示素材。游戏素材版权归原权利人所有。
 
+### 本地导出战绩
+
+`node scripts/fetch-garrison-records.mjs --uid <游戏UID>` 可将战绩导出到本地的 `data-snapshots/garrison/`。游戏 UID 也可通过 `SKLAND_UID` 提供。脚本从 `SKLAND_CRED` 或 `.workbuddy/skland-cred.txt` 读取森空岛登录凭据。凭据和导出的真实数据均在 Git 忽略范围内。
+
+CSV 和归一化 JSON 只收录接口本次返回的对局。归一化 JSON 的 `historyCoverage.returnedRecords` 记录返回条数，`historyCoverage.careerTotalBattles` 记录生涯单人和多人对局合计，缺少任一项时显示为 `null`。
+
 维什戴尔一技能按 30 秒内的普攻与攻击回复循环计算，二技能按 25 秒窗口计算，三技能按六发弹药加末发余震计算。首轮按一个理论出手间隔起算，一、三技能的主弹按出手即命中。三个技能统计单目标本体伤害，概率触发的残影爆炸按期望计入，盟约增益和奥术归属取自当前方案。
 
 塔露拉三技能按 36 秒窗口结算。默认每波簇火立即命中一次，从零怒火与零灼燃损伤起算，目标按可被引爆且可积累灼燃损伤处理。进阶参数可指定单波命中数、飞行延迟和足迹停留条件。
