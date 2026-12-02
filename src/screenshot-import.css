@@ -25,6 +25,28 @@
 }
 
 .ocr-dialog::backdrop { background: rgb(20 20 20 / 22%); }
+
+.ocr-drop-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  color: #444;
+  font-size: var(--font-control);
+  background: rgb(255 255 255 / 86%);
+  pointer-events: none;
+}
+
+.ocr-drop-veil::after {
+  content: '';
+  position: absolute;
+  inset: 16px;
+  border: 1.5px dashed #c9c9c9;
+  border-radius: 16px;
+}
+
 .ocr-form { display: flex; flex-direction: column; max-height: var(--ocr-height-limit); }
 .ocr-header, .ocr-footer {
   display: flex;

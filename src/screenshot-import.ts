@@ -41,7 +41,7 @@ function importedBonds(recognized: ScreenshotBond[], previous: Scenario['bondSet
   return settings
 }
 
-export function mountScreenshotImport(host: HTMLElement, button: HTMLButtonElement, getTarget: () => Scenario,
+export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[], getTarget: () => Scenario,
   apply: (target: Scenario, value: ScreenshotSelection) => void) {
   const dialog = document.createElement('dialog')
   dialog.className = 'ocr-dialog configuration'
@@ -84,6 +84,13 @@ export function mountScreenshotImport(host: HTMLElement, button: HTMLButtonEleme
     </form>`
   host.append(dialog)
 
+  // 整页拖拽提示层：把战绩图拖到页面任何位置都能触发识别。
+  const veil = document.createElement('div')
+  veil.className = 'ocr-drop-veil'
+  veil.hidden = true
+  veil.textContent = '松开即可识别战绩图'
+  host.append(veil)
+
   const form = dialog.querySelector<HTMLFormElement>('form')!
   const input = dialog.querySelector<HTMLInputElement>('.ocr-file')!
   const choose = dialog.querySelector<HTMLButtonElement>('.ocr-drop')!
@@ -98,6 +105,7 @@ export function mountScreenshotImport(host: HTMLElement, button: HTMLButtonEleme
   const footer = dialog.querySelector<HTMLElement>('.ocr-footer')!
   const submit = dialog.querySelector<HTMLButtonElement>('[type=submit]')!
   let sequence = 0
+  let lastTrigger: HTMLElement | undefined
   let target: Scenario
   let cards: MatchedCard[] = []
   let activeCard: SelectedCard | undefined
@@ -213,11 +221,19 @@ export function mountScreenshotImport(host: HTMLElement, button: HTMLButtonEleme
     }
   }
 
-  button.addEventListener('click', () => {
+  function open(file?: File) {
+    if (dialog.open) {
+      if (file) void read(file)
+      return
+    }
+    if (document.activeElement instanceof HTMLElement) lastTrigger = document.activeElement
     target = getTarget()
     dialog.showModal()
-    choose.focus()
-  })
+    if (file) void read(file)
+    else choose.focus()
+  }
+
+  for (const trigger of triggers) trigger.addEventListener('click', () => open())
   dialog.addEventListener('close', () => {
     sequence++
     resetResults()
@@ -225,7 +241,7 @@ export function mountScreenshotImport(host: HTMLElement, button: HTMLButtonEleme
     choose.hidden = false
     change.hidden = true
     showMessage('')
-    button.focus()
+    lastTrigger?.focus()
   })
   dialog.querySelector('[data-ocr=close]')!.addEventListener('click', () => dialog.close())
   for (const picker of [choose, change]) picker.addEventListener('click', () => {
@@ -273,4 +289,51 @@ export function mountScreenshotImport(host: HTMLElement, button: HTMLButtonEleme
     apply(target, { operator, tier, elite, bonds: importedBonds(recognizedBonds, target.bondSettings) })
     dialog.close()
   })
+
+  function hideVeil() {
+    veil.hidden = true
+  }
+
+  function droppedImage(transfer: DataTransfer | null) {
+    return Array.from(transfer?.files ?? []).find(file => file.type.startsWith('image/'))
+  }
+
+  // 页面级的拖拽与粘贴入口：弹窗没开时，任何位置丢进一张战绩图都会直接开始识别。
+  document.addEventListener('dragenter', event => {
+    if (dialog.open || !event.dataTransfer?.types.includes('Files')) return
+    veil.hidden = false
+  })
+  document.addEventListener('dragover', event => {
+    if (dialog.open || !event.dataTransfer?.types.includes('Files')) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'copy'
+    veil.hidden = false
+  })
+  document.addEventListener('dragleave', event => {
+    if (veil.hidden) return
+    const outside = event.clientX <= 0 || event.clientY <= 0
+      || event.clientX >= innerWidth || event.clientY >= innerHeight
+    if (outside) hideVeil()
+  })
+  document.addEventListener('drop', event => {
+    if (dialog.open) return
+    const file = droppedImage(event.dataTransfer)
+    hideVeil()
+    if (!file) return
+    event.preventDefault()
+    open(file)
+  })
+  document.addEventListener('paste', event => {
+    if (dialog.open) return
+    const source = event.target
+    if (source instanceof HTMLElement && source.closest('input, textarea, [contenteditable=""], [contenteditable="true"]')) return
+    const clipboard = event.clipboardData
+    const file = Array.from(clipboard?.files ?? []).find(item => item.type.startsWith('image/'))
+      ?? Array.from(clipboard?.items ?? []).find(item => item.kind === 'file' && item.type.startsWith('image/'))?.getAsFile()
+    if (!file) return
+    event.preventDefault()
+    open(file)
+  })
+  window.addEventListener('dragend', hideVeil)
+  window.addEventListener('blur', hideVeil)
 }

@@ -75,6 +75,12 @@ app.innerHTML = `
             <button class="share-button" id="import-compare" type="button" data-action="import-compare">作为对比方案</button>
           </div>
         </div>
+        <div class="share-row share-scan">
+          <button class="share-scan-button" type="button" id="screenshot-import-button" aria-haspopup="dialog">
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+            从战绩截图识别<span class="share-scan-hint">拖入图片或 Ctrl + V</span>
+          </button>
+        </div>
       </div>
       <button id="rules-toggle" class="header-action" type="button" data-action="rules" aria-expanded="false" aria-controls="rules-panel">计算说明与来源</button>
       <dl id="rules-panel" class="rules header-detail" hidden>
@@ -92,7 +98,7 @@ app.innerHTML = `
     </div>
   </header>
   <main id="workbench" class="page">
-    <div class="toolbar"><div id="scenario-tabs"></div><button id="screenshot-import-button" type="button" aria-haspopup="dialog">从截图导入</button><button id="compare-button" data-action="compare"></button></div>
+    <div class="toolbar"><div id="scenario-tabs"></div><button id="compare-button" data-action="compare"></button></div>
     <div class="workbench">
       <section class="configuration" aria-label="作战配置">
         <div id="form-controls"></div>
@@ -1273,7 +1279,11 @@ window.addEventListener('hashchange', () => {
   refresh()
 })
 
-mountScreenshotImport(app, element<HTMLButtonElement>('screenshot-import-button'), current, (scenario, selection) => {
+const screenshotTrigger = element<HTMLButtonElement>('screenshot-import-button')
+// 入口在分享面板里，先收起面板再弹对话框，关闭时焦点才不会被带进隐藏区域。
+screenshotTrigger.addEventListener('click', () => setHeaderPanel('share', false))
+
+mountScreenshotImport(app, [screenshotTrigger], current, (scenario, selection) => {
   if (scenario !== state.a && scenario !== state.b) {
     showNotice('原方案已更换，请重新导入截图')
     return
