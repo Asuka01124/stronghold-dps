@@ -35,6 +35,7 @@ export type SkillTimeline = {
   lastFrame: number
   expectedLastFrame?: number
   attackFrames: number[]
+  skillStarts?: number[]
   hits: TimelineHit[]
   fixedTiming?: boolean
 }

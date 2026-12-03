@@ -29,10 +29,10 @@ export function createThorn2Model(skill: Skill, profile: Profile, module: Module
   const tickFrames = Math.round((area ? params.interval : 1) * fps)
   const ramp = (frame: number) => Math.min(params.max_stack_cnt, Math.max(0, Math.ceil(frame / tickFrames) - 1))
 
-  function timeline(nextAttackFrames: (frame: number) => number): SkillTimeline {
+  function timeline(nextAttackFrames: (frame: number, attacks?: number) => number): SkillTimeline {
     const attackFrames: number[] = []
     const hits: TimelineHit[] = []
-    for (let frame = nextAttackFrames(0); frame <= lastFrame; frame += nextAttackFrames(frame)) {
+    for (let frame = nextAttackFrames(0); frame <= lastFrame; frame += nextAttackFrames(frame, attackFrames.length)) {
       attackFrames.push(frame)
       hits.push({ frame, label: '普通攻击', type: '物理', scale: 1 })
     }

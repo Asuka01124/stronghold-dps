@@ -40,13 +40,13 @@ export function createLogosModel(skill: Skill, profile: Profile, module: ModuleP
   }
 }
 
-export function logosTimeline(skill: Skill, nextFrames: (frame: number) => number, fps: number): SkillTimeline {
+export function logosTimeline(skill: Skill, nextFrames: (frame: number, attacks?: number) => number, fps: number): SkillTimeline {
   const lastFrame = Math.round((skill.code === 'S1' ? 30 : skill.duration) * fps)
   const lock = skill.code === 'S2'
   const lockFrames = Math.max(1, Math.round((skill.params['attack@cooldown'] ?? 0) * fps))
   const hits: TimelineHit[] = []
   const interval = lock ? () => lockFrames : nextFrames
-  for (let frame = interval(0), index = 0; frame <= lastFrame; frame += interval(frame), index += 1) {
+  for (let frame = interval(0), index = 0; frame <= lastFrame; frame += interval(frame, ++index)) {
     const scale = lock ? skill.params['attack@atk_scale_base']
       + skill.params['attack@atk_scale_delta'] * Math.min(index, skill.params['attack@max_stack_cnt']) : 1
     hits.push({ frame, label: skill.name, type: '法术', scale })

@@ -50,14 +50,27 @@ export type Target = {
   airborne?: boolean; levitateImmune?: boolean; sleepImmune?: boolean; trembleImmune?: boolean; weight?: number; seaMonster?: boolean
   eliteEnemy?: boolean; epResistance?: number; epDamageResistance?: number
 }
+export type HammerKind = 'burn' | 'sturdy' | 'speed' | 'tremble' | 'electric'
 export type Gear = {
   name: string; label: string; description: string; kind: string; modeled: boolean
   advanced?: boolean
-  model?: 'stats' | 'hammer' | 'arcane' | 'scope' | 'morph' | 'active-bonds' | 'sp-rate' | 'deployment-sp' | 'burn-hammer' | 'elemental-reaction'; bond?: string
+  model?: 'stats' | 'hammer' | 'arcane' | 'scope' | 'morph' | 'active-bonds' | 'sp-rate' | 'deployment-sp' | 'burn-hammer'
+    | 'elemental-reaction' | 'skill-casts' | 'weakness' | 'component' | 'on-damage' | 'redeployments' | 'paralysis'
+    | 'kinetic' | 'damage-proc' | 'during-skill' | 'ultimate-hammer' | 'deployment-damage'
+  bond?: string
   attack?: number; speed?: number; radius?: number; multiplier?: number
   attackPerActiveBond?: number; maxBondKinds?: number
   naturalSpRate?: number; deploymentSpEach?: number
   burnRatio?: number; burstMultiplier?: number
+  hammer?: HammerKind
+  castAttack?: { step: number; cap: number }; redeployAttack?: { step: number; cap: number }
+  skillStats?: { attack: number; speed: number }
+  extraDamage?: { type: '法术' | '真实'; scale: number; count: number }
+  paralysis?: { chance: number; defense: number; resistance: number }
+  ultimateHammer?: { attack: number; speed: number; burnRatio: number }
+  kinetic?: { step: number; cap: number; splash?: { chance: number; scale: number; cooldown: number } }
+  damageProc?: { chance: number; scale: number }
+  deploymentDamage?: { multiplier: number; fullSeconds: number; decayInterval: number; decay: number }
 }
 type ModEffect = { id: string | null; params: Record<string, number | string> }
 export type ModulePhase = {
@@ -69,12 +82,13 @@ export type ModulePhase = {
 type Module = { name: string; type: string; phases: Record<number, ModulePhase> }
 type Bond = { name: string; count: number; description: string; values?: Record<string, number> }
 type Strategy = { name: string; description: string; effectId: string }
-type DataVersion = { revision: string; clientVersion: string; dataVersion: string }
+type DataVersion = { revision: string; clientVersion: string; dataVersion: string; releaseNotice?: string }
 type Catalog = {
   version: DataVersion
   bossVersion?: DataVersion
   bondVersion?: DataVersion
   tierSixVersion?: DataVersion
+  equipmentVersion?: DataVersion
   roman: string[]; operators: Record<string, Operator>; targets: Record<string, Target>
   targetGroups: Record<string, { name: string; targets: string[] }>
   gear: Record<string, Gear>; modules: Record<string, Module>; bonds: Record<string, Bond>

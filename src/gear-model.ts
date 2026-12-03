@@ -1,0 +1,132 @@
+import type { Gear, HammerKind } from './catalog'
+
+export const defaultGearConditions = {
+  gearPriorCasts: 0, gearRedeploys: 0, gearKineticStacks: 0, gearHammerMask: 0, gearPalsy: false, gearBossAttackInterval: 0,
+  gearFlagFieldSeconds: null as number | null,
+}
+export type GearConditions = typeof defaultGearConditions
+
+export const hammerOptions: readonly { kind: HammerKind; label: string }[] = [
+  { kind: 'burn', label: '灼燃' }, { kind: 'sturdy', label: '坚固' }, { kind: 'speed', label: '加速' },
+  { kind: 'tremble', label: '战栗' }, { kind: 'electric', label: '电流' },
+]
+
+const recipes = [
+  ['chess_item_6_01_e_a', 'chess_item_5_05_e_a', 'chess_item_6_12_e_a'],
+  ['chess_item_6_07_e_a', 'chess_item_4_13_e_a', 'chess_item_6_08_e_a'],
+  ['chess_item_6_09_e_a', 'chess_item_4_14_e_a', 'chess_item_6_10_e_a'],
+] as const
+
+export function combineEquipment(ids: string[]) {
+  const result = [...ids]
+  const combinedIds: string[] = []
+  for (const [partA, partB, combined] of recipes) {
+    let a = result.indexOf(partA)
+    let b = result.indexOf(partB)
+    while (a >= 0 && b >= 0) {
+      result[Math.min(a, b)] = combined
+      result.splice(Math.max(a, b), 1)
+      combinedIds.push(combined)
+      a = result.indexOf(partA)
+      b = result.indexOf(partB)
+    }
+  }
+  return { wornIds: result, combinedIds }
+}
+
+export function gearHammerKinds(gear: Gear[], mask = 0) {
+  return new Set(hammerOptions.filter(({ kind }, index) => (mask & (1 << index)) !== 0
+    || gear.some(item => item.hammer === kind)).map(({ kind }) => kind))
+}
+
+export function createGearModel(gear: Gear[], scenario: GearConditions, fps: number) {
+  const hammerKinds = gearHammerKinds(gear, scenario.gearHammerMask)
+  const ultimates = gear.flatMap(item => item.ultimateHammer ? [item.ultimateHammer] : [])
+  const casts = gear.flatMap(item => item.castAttack ? [item.castAttack] : [])
+  const skillStats = gear.flatMap(item => item.skillStats ? [item.skillStats] : [])
+  const deploymentDamage = gear.flatMap(item => item.deploymentDamage ? [item.deploymentDamage] : [])
+  const kinetic = gear.flatMap(item => item.kinetic ? [{ label: item.name, ...item.kinetic }] : [])
+  const splashes = kinetic.flatMap(item => item.splash ? [{ ...item.splash, label: `${item.label} · 溅射（期望）`, cap: item.cap, next: 0 }] : [])
+  const paralysis = gear.flatMap(item => item.paralysis && (item.hammer === 'electric' || hammerKinds.has('electric')) ? [item.paralysis] : [])
+  const penetration = paralysis.length > 0 ? {
+    defense: Math.max(...paralysis.map(item => item.defense)), resistance: Math.max(...paralysis.map(item => item.resistance)),
+  } : undefined
+  const noPalsyChance = paralysis.reduce((chance, item) => chance * (1 - item.chance), 1)
+  const bossActionFrames = scenario.gearBossAttackInterval > 0 ? Math.max(1, Math.round(scenario.gearBossAttackInterval * fps)) : 0
+  // 用麻痹层数的概率分布计算穿透。设置 Boss 行动间隔时，每次行动消耗一层。
+  let palsyLayers = scenario.gearPalsy ? [0, 1] : [1]
+  let bossActions = 0
+  let castFrames: number[] = []
+  const baseAttack = gear.reduce((sum, item) => sum + (item.attack ?? 0) + (item.redeployAttack
+    ? item.redeployAttack.step * Math.min(item.redeployAttack.cap, 1 + scenario.gearRedeploys) : 0), 0)
+    + ultimates.reduce((sum, item) => sum + item.attack * hammerKinds.size, 0)
+  const skillAttack = skillStats.reduce((sum, item) => sum + item.attack, 0)
+  const skillSpeed = skillStats.reduce((sum, item) => sum + item.speed, 0)
+  return {
+    baseAttack,
+    baseSpeed: gear.reduce((sum, item) => sum + (item.speed ?? 0), 0)
+      + (hammerKinds.has('speed') ? ultimates.reduce((sum, item) => sum + item.speed, 0) : 0),
+    burnRatio: gear.reduce((sum, item) => sum + (item.burnRatio ?? 0), 0)
+      + (hammerKinds.has('burn') ? ultimates.reduce((sum, item) => sum + item.burnRatio, 0) : 0),
+    weakness: gear.some(item => item.model === 'weakness'),
+    procs: gear.flatMap(item => item.damageProc ? [item.damageProc] : []),
+    extraDamage: gear.flatMap(item => item.extraDamage ? [{ label: item.label, ...item.extraDamage }] : []),
+    changingSpeed: kinetic.some(item => scenario.gearKineticStacks < item.cap) || skillSpeed > 0,
+    setCasts(frames: number[]) { castFrames = frames },
+    cast(frame: number) { if (casts.length > 0) castFrames.push(frame) },
+    attackAt(frame: number, skillActive: boolean) {
+      const used = casts.length > 0 ? scenario.gearPriorCasts + castFrames.filter(cast => cast <= frame).length : 0
+      return casts.reduce((sum, item) => sum + item.step * Math.min(item.cap, used), 0) + (skillActive ? skillAttack : 0)
+    },
+    speedAt(attacks: number, skillActive: boolean) {
+      return kinetic.reduce((sum, item) => sum + item.step * Math.min(item.cap, scenario.gearKineticStacks + attacks), 0)
+        + (skillActive ? skillSpeed : 0)
+    },
+    deploymentDamageAt(deployedFrames: number) {
+      return deploymentDamage.reduce((multiplier, item) => {
+        const decayStart = Math.round(item.fullSeconds * fps)
+        const decayFrames = Math.max(1, Math.round(item.decayInterval * fps))
+        const steps = Math.max(0, Math.floor((deployedFrames - decayStart) / decayFrames))
+        return multiplier * Math.max(1, item.multiplier - steps * item.decay)
+      }, 1)
+    },
+    penetrationAt(frame: number) {
+      if (!penetration) return undefined
+      if (bossActionFrames > 0) {
+        const actions = Math.floor(frame / bossActionFrames)
+        const consumed = Math.min(palsyLayers.length - 1, actions - bossActions)
+        bossActions = actions
+        if (consumed > 0) {
+          const depleted = palsyLayers.slice(0, consumed + 1).reduce((sum, layer) => sum + layer, 0)
+          palsyLayers = [depleted, ...palsyLayers.slice(consumed + 1)]
+        }
+      }
+      return { ...penetration, chance: Math.max(0, Math.min(1, 1 - palsyLayers[0])) }
+    },
+    applyPalsy(weight: number) {
+      if (paralysis.length === 0) return
+      const hitChance = Math.min(1, weight)
+      if (bossActionFrames === 0) {
+        palsyLayers[0] *= 1 - (1 - noPalsyChance) * hitChance
+        return
+      }
+      let whenHit = palsyLayers
+      for (const { chance } of paralysis) {
+        const next = Array.from({ length: whenHit.length + 1 }, () => 0)
+        whenHit.forEach((probability, layer) => {
+          next[layer] += probability * (1 - chance)
+          next[layer + 1] += probability * chance
+        })
+        whenHit = next
+      }
+      palsyLayers = whenHit.map((probability, layer) => probability * hitChance + (palsyLayers[layer] ?? 0) * (1 - hitChance))
+    },
+    splashAt(frame: number, attacks: number) {
+      return splashes.filter(item => {
+        if (scenario.gearKineticStacks + attacks < item.cap || frame < item.next) return false
+        item.next = frame + Math.round(item.cooldown * fps)
+        return true
+      })
+    },
+  }
+}

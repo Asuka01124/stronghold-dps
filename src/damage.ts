@@ -3,6 +3,7 @@ import type { TimelineHit } from './skill-timeline'
 
 export type DamageType = '物理' | '法术' | '真实' | '元素'
 export type RawDamageProc = { chance: number; scale: number }
+export type ConditionalPenetration = { chance: number; defense: number; resistance: number }
 export type HitModifiers = Pick<TimelineHit, 'defenseIgnore' | 'defenseIgnoreChance' | 'fixedDefenseIgnore' | 'damageMultiplier'>
 export type DamageRow = { label: string; type: DamageType; hits: number; total: number }
 export type DamageEvent = {
@@ -38,31 +39,44 @@ export function createDamageLedger(config: {
   const records = new Map<string, DamageRow>()
   const events: DamageEvent[] = []
 
-  function mitigatedArts(raw: number, additionalResistanceLoss: number, fixedPenetration: number, independentAttack: boolean) {
+  function mitigatedArts(raw: number, additionalResistanceLoss: number, fixedPenetration: number, independentAttack: boolean,
+    extraPenetration = 0) {
     const rawResistance = config.baseResistance - resistanceLoss - additionalResistanceLoss
     const resistance = rawResistance > 0 ? Math.max(0, rawResistance - fixedPenetration) : rawResistance
-    const effective = resistance > 0 && !independentAttack ? resistance * (1 - config.resistancePenetration) : resistance
+    const effective = resistance > 0 && !independentAttack
+      ? resistance * Math.max(0, 1 - config.resistancePenetration - extraPenetration) : resistance
     return raw * Math.max(0.05, 1 - effective / 100)
   }
 
   function apply({ frame, label, type, raw, multiplier, weight = 1, additionalResistanceLoss = 0, additionalDefenseLoss = 0,
-    extraResPenetration = 0, independentAttack = false, flatArtsAttack = 0, hit, proc }: {
+    extraResPenetration = 0, independentAttack = false, flatArtsAttack = 0, hit, proc, gearProcs = [], penetration }: {
     frame: number; label: string; type: DamageType; raw: number; multiplier: number
     weight?: number; additionalResistanceLoss?: number; additionalDefenseLoss?: number; hit?: HitModifiers; proc?: RawDamageProc
     extraResPenetration?: number; independentAttack?: boolean; flatArtsAttack?: number
+    gearProcs?: RawDamageProc[]; penetration?: ConditionalPenetration
   }) {
     const addition = type === '法术' ? flatArtsAttack : 0
     if (raw + addition <= 0 || weight <= 0 || (trackHp && remaining <= 0)) return 0
     const fixedResPenetration = independentAttack ? 0 : config.fixedResPenetration + extraResPenetration
-    const mitigate = (amount: number) => type === '物理' ? physicalDamage(amount, target.defense - additionalDefenseLoss, independentAttack ? 0 : config.defenseIgnore, hit)
-      : type === '法术' ? mitigatedArts(amount, additionalResistanceLoss, fixedResPenetration, independentAttack)
+    const mitigate = (amount: number, extra?: ConditionalPenetration) => type === '物理'
+      ? physicalDamage(amount, target.defense - additionalDefenseLoss, independentAttack ? 0 : config.defenseIgnore + (extra?.defense ?? 0), hit)
+      : type === '法术' ? mitigatedArts(amount, additionalResistanceLoss, fixedResPenetration, independentAttack, extra?.resistance)
       : type === '元素' ? amount * Math.max(0, 1 - (target.epDamageResistance ?? 0) / 100) : amount
-    const normal = mitigate(raw + addition)
-    const chance = proc?.chance ?? 0
-    const boostedRaw = chance > 0 ? raw * (proc?.scale ?? 1) : raw
-    const boosted = chance > 0 ? mitigate(boostedRaw + addition) : normal
-    const expected = (base: number, enhanced: number) => chance > 0 ? base * (1 - chance) + enhanced * chance : base
-    const afterMitigation = expected(normal, boosted)
+    let rawOutcomes = [{ raw, chance: 1 }]
+    for (const boost of proc ? [proc, ...gearProcs] : gearProcs) {
+      if (boost.chance > 0) rawOutcomes = rawOutcomes.flatMap(outcome => [
+        { raw: outcome.raw, chance: outcome.chance * (1 - boost.chance) },
+        { raw: outcome.raw * boost.scale, chance: outcome.chance * boost.chance },
+      ])
+    }
+    const outcomes = rawOutcomes.flatMap(({ raw, chance }) => {
+      const amount = raw + addition
+      return penetration && penetration.chance > 0 && (type === '物理' || type === '法术') ? [
+        { amount, chance: chance * (1 - penetration.chance), mitigated: mitigate(amount) },
+        { amount, chance: chance * penetration.chance, mitigated: mitigate(amount, penetration) },
+      ] : [{ amount, chance, mitigated: mitigate(amount) }]
+    })
+    const afterMitigation = outcomes.reduce((sum, outcome) => sum + outcome.mitigated * outcome.chance, 0)
     const moduleArtsVulnerability = type === '法术' ? config.magicVulnerability : 1
     const fragility = type === '元素' ? 0 : Math.max(config.bondFragility, config.supportFragilityAt?.(frame) ?? 0)
     const artsVulnerability = type === '法术' ? config.supportArtsVulnerabilityAt?.(frame) ?? 0 : 0
@@ -71,7 +85,8 @@ export function createDamageLedger(config: {
     const finalDamage = (amount: number) => amount * moduleArtsVulnerability * multiplier * (1 + fragility)
       * (1 + artsVulnerability) * (reduced ? 0.5 : 1)
     const damage = finalDamage(afterMitigation)
-    const applied = (trackHp ? expected(Math.min(finalDamage(normal), remaining), Math.min(finalDamage(boosted), remaining)) : damage) * weight
+    const applied = (trackHp ? outcomes.reduce((sum, outcome) => sum
+      + Math.min(finalDamage(outcome.mitigated), remaining) * outcome.chance, 0) : damage) * weight
     const key = `${type}\0${label}`
     const row = records.get(key) ?? { label, type, hits: 0, total: 0 }
     row.hits += weight
@@ -81,7 +96,8 @@ export function createDamageLedger(config: {
     if (trackHp) remaining -= applied
     const stacking = config.stackingResistanceLoss
     if (stacking && type !== '元素') resistanceLoss = Math.min(stacking.cap, resistanceLoss + stacking.step * weight)
-    events.push({ frame, label, type, raw: expected(raw, boostedRaw) + addition, weight, afterMitigation, multiplier, fragility, artsVulnerability, moduleArtsVulnerability,
+    const expectedRaw = outcomes.reduce((sum, outcome) => sum + outcome.amount * outcome.chance, 0)
+    events.push({ frame, label, type, raw: expectedRaw, weight, afterMitigation, multiplier, fragility, artsVulnerability, moduleArtsVulnerability,
       fixedDefenseIgnore: type === '物理' ? hit?.fixedDefenseIgnore ?? 0 : 0,
       fixedResPenetration: type === '法术' ? fixedResPenetration : 0,
       phaseReduction: reduced, damage, applied, remainingHp: trackHp ? remaining : null })
@@ -90,9 +106,12 @@ export function createDamageLedger(config: {
 
   return {
     apply, events,
-    weakerType(raw: number, defenseLoss: number, resistanceLoss: number, hit: HitModifiers): DamageType {
-      return physicalDamage(raw, target.defense - defenseLoss, config.defenseIgnore, hit)
-        >= mitigatedArts(raw, resistanceLoss, config.fixedResPenetration, false) ? '物理' : '法术'
+    weakerType(raw: number, defenseLoss: number, resistanceLoss: number, hit: HitModifiers, penetration?: ConditionalPenetration): DamageType {
+      const chance = penetration?.chance ?? 0
+      const physical = (extra = 0) => physicalDamage(raw, target.defense - defenseLoss, config.defenseIgnore + extra, hit)
+      const arts = (extra = 0) => mitigatedArts(raw, resistanceLoss, config.fixedResPenetration, false, extra)
+      return physical() * (1 - chance) + physical(penetration?.defense) * chance
+        >= arts() * (1 - chance) + arts(penetration?.resistance) * chance ? '物理' : '法术'
     },
     get defeated() { return trackHp && remaining <= 0 },
     get remainingHp() { return trackHp ? remaining : null },

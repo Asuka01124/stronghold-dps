@@ -88,6 +88,10 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement, read
     if (canvas.height !== bufferHeight) canvas.height = bufferHeight
     ctx.setTransform(dpi, 0, 0, dpi, 0, 0)
     ctx.clearRect(0, 0, width, height)
+    if (!displayedSeries.length) {
+      layout = null
+      return
+    }
     ctx.lineWidth = 1
     const { fontSize, fontFamily } = getComputedStyle(canvas)
     const labelSize = parseFloat(fontSize)

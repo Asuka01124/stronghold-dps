@@ -1,13 +1,14 @@
 import './style.css'
 import { isAttackCycle } from './basic-attacks'
 import {
-  activeBondKinds, bondNumberFields, bossFps, calculate, clamp, defaultBond, example, foresightRewards, hasBond, maxActiveBondKinds, numberFields,
+  activeBondKinds, bondNumberFields, bossFps, calculate, clamp, createScenario, defaultBond, foresightRewards, hasBond, maxActiveBondKinds, numberFields,
   profile, selectedSkill, selectOperator, slotCount, sourceLinks, unavailable, updateProfile, worn,
   type BondSetting, type Result, type Scenario,
 } from './calculator'
 import { bonds, bosses, carrionStrategy, catalog, equipment, hasOutputModel, modeledBonds, modeledStrategies, modules, operators, solidarityStrategy, strategies, type Profile, type Skill } from './catalog'
 import { mountChart } from './chart'
 import { coreBondSettings, type CoreBondSetting } from './core-bonds'
+import { combineEquipment, gearHammerKinds, hammerOptions } from './gear-model'
 import { lapplandLimits, lapplandSkillIds } from './lappland'
 import { lemuenLimits, lemuenSkillIds } from './lemuen'
 import { morphsLimits, morphsTokenLimit } from './morphs'
@@ -17,16 +18,46 @@ import { readScenarioCode, writeScenarioCode } from './scenario-share'
 import { hasTierSixModel } from './tier-six'
 import { mountScreenshotImport } from './screenshot-import'
 import { defaultSupportAttack, isSupportId, supportAttackRange, supports } from './support'
+import { readWorkspaceState, type WorkspaceState } from './workspace-state'
 
-type State = { a: Scenario; b: Scenario | null; editing: 'a' | 'b' }
+const workspaceStorageKey = 'stronghold-dps:workspace:v1'
+const firstWorkspace = (scenario: Scenario): WorkspaceState => ({ a: scenario, b: null, editing: 'a' })
 
-function restoreState(): State | null {
+function readSharedWorkspace(): WorkspaceState | null {
   const code = new URLSearchParams(location.hash.slice(1)).get('s')
   const scenario = code ? readScenarioCode(code) : null
-  return scenario ? { a: scenario, b: null, editing: 'a' } : null
+  return scenario ? firstWorkspace(scenario) : null
 }
 
-let state: State = restoreState() ?? { a: example(), b: null, editing: 'a' }
+function readSavedWorkspace(): WorkspaceState | null {
+  try {
+    return readWorkspaceState(localStorage.getItem(workspaceStorageKey))
+  } catch {
+    return null
+  }
+}
+
+let state = readSharedWorkspace() ?? readSavedWorkspace() ?? firstWorkspace(createScenario())
+let lastWorkspace = JSON.stringify(state)
+function saveWorkspace() {
+  const serialized = JSON.stringify(state)
+  if (serialized === lastWorkspace) return
+  try {
+    localStorage.setItem(workspaceStorageKey, serialized)
+    lastWorkspace = serialized
+    const hash = new URLSearchParams(location.hash.slice(1))
+    if (hash.has('s')) {
+      // 分享方案编辑后转为本地方案，刷新时即可恢复这一版。
+      hash.delete('s')
+      const url = new URL(location.href)
+      url.hash = hash.toString()
+      history.replaceState(history.state, '', url)
+    }
+  } catch {
+    // 浏览器关闭本地存储时，当前页面仍可计算。
+  }
+}
+
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 const bondErrorTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>()
 const current = () => state.editing === 'b' && state.b ? state.b : state.a
@@ -54,11 +85,10 @@ app.innerHTML = `
   <header class="site-header">
     <h1 class="heading"><a class="brand" href="./">${icon('mark')}卫戍伤害实验室</a></h1>
     <div class="header-actions" role="group" aria-label="页眉操作">
-      ${inlinePicker('examples', '示例', '载入示例', 'header-action')}
       ${inlinePicker('reference', '赛季资料', '赛季资料', 'header-action')}
       <button id="share-toggle" class="header-action" type="button" data-action="share" aria-expanded="false" aria-controls="share-panel">分享与导入</button>
       <div id="share-panel" class="share-panel header-detail" role="region" aria-labelledby="share-toggle" hidden inert>
-        <div class="share-row share-copy-actions" role="group" aria-labelledby="share-copy-title">
+        <div class="share-row share-copy-actions" id="share-copy-actions" role="group" aria-labelledby="share-copy-title">
           <span id="share-copy-title">方案分享</span>
           <button class="share-icon-button" type="button" data-action="copy-scenario-link" aria-label="复制链接" data-tooltip="复制链接">${icon('link')}</button>
           <button class="share-icon-button" type="button" data-action="copy-scenario-code" aria-label="复制方案码" data-tooltip="复制方案码">${icon('copy')}</button>
@@ -91,22 +121,28 @@ app.innerHTML = `
       </div>
       <button id="rules-toggle" class="header-action" type="button" data-action="rules" aria-expanded="false" aria-controls="rules-panel">计算说明与来源</button>
       <dl id="rules-panel" class="rules header-detail" hidden>
-        <dt>伤害窗口</dt><dd>本页按 ${bossFps} 逻辑帧/秒估算出手和命中。火山每轮对单个目标计一发，霍尔海雅二技能每轮九发，默认同帧结算。</dd>
-        <dt>维什戴尔</dt><dd>一技能统计 30 秒内的普攻和技力充满后的强化攻击，二技能统计 25 秒内命中的伤害，三技能打完六发并计入末发余震。首轮按一个理论出手间隔起算。一、三技能的主弹按出手即命中，二技能主弹在发射后 0.10 秒命中。结果统计本体伤害，概率触发的残影爆炸按期望结算。</dd>
-        <dt>塔露拉 · 日冕重烈</dt><dd>开场和过载开始时各立即生成一波簇火，随后按固定节奏生成。同波首发按完整倍率，后续每发按 15% 倍率。默认每波一发命中、飞行 0 帧，从零怒火和零灼燃损伤起算。</dd>
-        <dt>判决、归于宁静与黄昏</dt><dd>艾丽妮和锏的斩击、轰击时间按固定动画和段间隔估算。判决按目标的浮空状态和重量结算防御穿透。黄昏从满血启动算至余烬结束，生命变化按技能自身流失结算。Y 模组的法术脆弱取决于目标是否被史尔特尔阻挡。</dd>
-        <dt>裂潮、无声的嘲笑与熔核巨影</dt><dd>裂潮和无声的嘲笑按单次释放的动画窗口估算。无声的嘲笑对被阻挡的目标斩击三段，其他情况两段。熔核巨影按全程攻击当前一个目标计算。</dd>
-        <dt>目标血量</dt><dd>默认固定目标血量。逐段扣血的方案中，胄按当前血量应用减伤。DPS 用完整计算窗口作分母。其他领袖采用面板防抗。</dd>
-        <dt>烈焰魔剑</dt><dd>史尔特尔一技能统计 30 秒内的普攻与强化攻击。普攻回复技力，技力满后的下一次攻击触发技能。X 模组仅未阻挡目标时提供攻速，Y 模组仅阻挡目标时提供法术脆弱。</dd>
-        <dt>能天使与海沫</dt><dd>一技能统计 30 秒内的普攻与强化攻击。其余已接入技能从开技开始统计。单目标连射和多段攻击在同一帧依次结算，尚需实测各段延迟。</dd>
-        <dt>自然回技与充能</dt><dd>灰喉、复奏、历阵锐枪芬、瑕光的一技能按 30 秒内的自然回技与出手结算。萨尔贡浓茶提高自然回技，迅捷作战粮在部署时补充技力。</dd>
-        <dt>直到终曲</dt><dd>统计复奏开场命中与随后 6 秒内的持续伤害。持续伤害使用开场缓存的攻击力，逐跳读取目标法抗和易伤。</dd>
-        <dt>元素损伤</dt><dd>灼燃、凋亡、神经和侵蚀分别积累。普通及精英目标达到 1000 点、领袖达到 2000 点时爆发。爆发冷却期间停止累计，爆发时点可在伤害明细中查看。</dd>
-        <dt>计算范围</dt><dd>技能选择器会标注待建模技能。伤害按当前面板、已选模组和盟约结算。装备精准狙击镜后可输入目标中心距离，留空沿用默认触发。莱塔尼亚计入干员的加攻和乐部在场时获得的攻速。</dd>
-        <dt>食腐之蝶</dt><dd>按主输出开技能时已经获得的层数计算，加攻覆盖整个计算窗口。</dd>
-        <dt>激活盟约种数</dt><dd>众志合一和佣兵名牌可按当前方案自动统计，也可以手动指定总种数，纳入队友激活的盟约。</dd>
-        <dt>辅助干员</dt><dd>可同时选择多位辅助干员，各自按赛季精锐技能的持续时间结算。默认辅助与主输出同时开技能，站位满足生效条件。鼓舞按主输出取攻击力时的技能覆盖结算，易伤按命中时的覆盖结算。铃兰和坚守的通用脆弱取较高值，作用于物理、法术和真实伤害。</dd>
-        <dt>参考资料</dt><dd class="source-list">${sourceLinks.map(([label, href]) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('')}</dd>
+        <dt>计算范围</dt>
+        <dd>计算所选干员对单个 Boss 或测试目标的理论输出。总伤害计入干员本体、归属于该干员的技能召唤物与附伤，以及方案触发的元素爆发。队友和独立战场单位的伤害各归其来源。</dd>
+        <dt>DPS 与统计窗口</dt>
+        <dd>
+          <p><strong>DPS = 窗口内计入的总伤害 ÷ 窗口时长</strong>。窗口随技能机制确定。</p>
+          <ul>
+            <li>持续爆发通常从开技算起，使用技能生效的时段。</li>
+            <li>回技、充能和永续技能常用 30 秒观察窗口，按技能从部署或生效开始，逐次结算普攻与技能。</li>
+            <li>弹药和短连击按出手次数与命中时点结算，计入模型覆盖的尾伤。</li>
+          </ul>
+        </dd>
+        <dt>逐击结算</dt>
+        <dd>按 ${bossFps} 逻辑帧/秒安排出手和命中，逐段处理防御、法抗、血线与生效中的增减伤。元素损伤独立累计，达到阈值后结算爆发。概率伤害按期望估算，部分动画和弹道使用估计时点。</dd>
+        <dt>方案条件</dt>
+        <dd>初始或精锐面板、模组、装备、盟约档位与层数、策略和辅助都取当前方案。距离、阻挡、已在场时间和预叠层等条件可在对应的「可改参数」中设置。辅助默认在统计窗口开始时开技，按各自的持续时间提供增益。</dd>
+        <dt>读图与对比</dt>
+        <dd>累计伤害图显示窗口内的伤害进度，DPS 曲线显示最近一秒的平滑输出。展开「伤害明细」中的「逐击记录」可核对命中时点和计入值。对比时先核对目标、方案条件、起算时点和窗口时长。计算暂未覆盖的项目会标注「待建模」。</dd>
+        <dt>数据版本与来源</dt>
+        <dd class="source-list">
+          <p>各类数据分别随国服客户端快照更新，链接对应本站实际使用的版本。</p>
+          ${sourceLinks.map(([label, href]) => `<a href="${escape(href)}" target="_blank" rel="noopener noreferrer">${escape(label)}</a>`).join('')}
+        </dd>
       </dl>
     </div>
   </header>
@@ -224,7 +260,7 @@ function isPickerFilter(key: string): key is PickerFilter {
   return key === 'target-group' || key === 'reference-group'
 }
 
-function selectField(key: string, label: string, value: string, choices: FieldChoice[]) {
+function selectField(key: string, label: string, value: string, choices: FieldChoice[], disabled = key === 'skill' && !value) {
   const chosen = choices.find(item => item.id === value) ?? choices[0] ?? { id: '', name: '未选择' }
   const menuId = `field-options-${key}`
   const filter = isPickerFilter(key)
@@ -233,7 +269,7 @@ function selectField(key: string, label: string, value: string, choices: FieldCh
     ${filter ? '' : `<span id="field-label-${key}">${escape(label)}</span>`}
     <div class="field-select-control">
       <button class="field-select-trigger" type="button" data-action="field-select" data-select-field="${key}" role="combobox"
-        ${name} aria-controls="${menuId}" aria-expanded="false" aria-haspopup="listbox"${key === 'skill' && !value ? ' disabled' : ''}>
+        ${name} aria-controls="${menuId}" aria-expanded="false" aria-haspopup="listbox"${disabled ? ' disabled' : ''}>
         ${fieldChoiceText(chosen)}<i class="chevron" aria-hidden="true"></i>
       </button>
       <div class="field-select-options" id="${menuId}" role="listbox" ${name} hidden inert>
@@ -436,10 +472,11 @@ function lapplandParameters(skill: Skill, { lappland }: Scenario, open: boolean)
   </details>`
 }
 
-function operatorPhase(elite: boolean) {
+function operatorPhase(elite: boolean | null) {
+  const disabled = elite === null ? ' disabled' : ''
   return `<div class="segments" aria-label="干员状态">
-    <button type="button" data-action="normal" aria-pressed="${!elite}">初始</button>
-    <button type="button" data-action="elite" aria-pressed="${elite}">精锐</button>
+    <button type="button" data-action="normal" aria-pressed="${elite === false}"${disabled}>初始</button>
+    <button type="button" data-action="elite" aria-pressed="${elite === true}"${disabled}>精锐</button>
   </div>`
 }
 
@@ -449,6 +486,38 @@ function conditionField(id: string, label: string, checked: boolean) {
     <span class="bond-control"><span class="bond-tier-mark" aria-hidden="true">✓</span>${label}</span>
   </label>`
 }
+
+function gearParameters(scenario: Scenario, items: ReturnType<typeof worn>) {
+  const number = (key: keyof typeof gearNumbers, label: string, max: number | null, unit: string, step: number | 'any' = 1) => `
+    <label class="bond-parameter"><span class="bond-name">${label}</span>
+      <span class="bond-control bond-value gear-parameter-value"><input type="number" data-gear-number="${key}" min="0"
+        ${max === null ? 'placeholder="自动"' : `max="${max}"`} step="${step}" inputmode="${step === 1 ? 'numeric' : 'decimal'}"
+        value="${scenario[key] ?? ''}"><span aria-hidden="true">${unit}</span></span>
+    </label>`
+  const hasUltimate = items.some(item => item.ultimateHammer)
+  const equippedHammers = gearHammerKinds(items)
+  const hasElectric = equippedHammers.has('electric') || hasUltimate && gearHammerKinds(items, scenario.gearHammerMask).has('electric')
+  const fields = [
+    items.some(item => item.castAttack) ? number('gearPriorCasts', '此前已开技能', numberFields.gearPriorCasts[1], '次') : '',
+    items.some(item => item.redeployAttack) ? number('gearRedeploys', '此前已再部署', numberFields.gearRedeploys[1], '次') : '',
+    items.some(item => item.kinetic) ? number('gearKineticStacks', '已有动能层数', numberFields.gearKineticStacks[1], '层') : '',
+    items.some(item => item.deploymentDamage) ? number('gearFlagFieldSeconds', '开算时已在场', null, '秒', 'any') : '',
+    hasUltimate && equippedHammers.size < hammerOptions.length ? `<div class="bond-parameter"><span class="bond-name">队友携带的重锤</span>
+      <div class="bond-controls">${hammerOptions.map(({ kind, label }, index) =>
+        equippedHammers.has(kind) ? '' : conditionField(`gear-hammer-${index}`, label, (scenario.gearHammerMask & (1 << index)) !== 0)).join('')}
+      </div></div>` : '',
+    hasElectric ? conditionField('gear-palsy', '开场时 Boss 已有 1 层麻痹', scenario.gearPalsy) : '',
+    hasElectric ? number('gearBossAttackInterval', 'Boss 攻击间隔（0 为不攻击）', 60, '秒', 0.1) : '',
+  ].filter(Boolean)
+  return fields.length ? `<details class="bond-parameters" id="gear-parameters">
+    <summary>可改参数<i class="chevron" aria-hidden="true"></i></summary>
+    <div class="bond-parameter-list">${fields.join('')}</div>
+  </details>` : ''
+}
+
+const gearNumbers = {
+  gearPriorCasts: true, gearRedeploys: true, gearKineticStacks: true, gearBossAttackInterval: true, gearFlagFieldSeconds: true,
+} as const
 
 function thorn2Parameters(scenario: Scenario) {
   return `<details class="bond-parameters" id="thorn2-parameters">
@@ -604,25 +673,26 @@ function combatConditionParameters(scenario: Scenario) {
 
 function renderControls() {
   const scenario = current()
+  const controls = element('form-controls')
   const op = operators[scenario.operator]
-  const stats = profile(scenario)
-  const bondNames = stats.bondIds.map(id => bonds[id]?.name).filter(Boolean).join(' / ')
+  const stats = op ? profile(scenario) : undefined
+  const bondNames = stats?.bondIds.map(id => bonds[id]?.name).filter(Boolean).join(' / ')
   const boss = bosses[scenario.boss]
   const slots = slotCount(scenario)
   const equipped = scenario.gear.slice(0, slots).filter(id => id && id !== 'none').length
-  const surtrModule = modules[scenario.moduleId]?.phases[stats.moduleLevel]?.surtr
+  const surtrModule = stats ? modules[scenario.moduleId]?.phases[stats.moduleLevel]?.surtr : undefined
   const pallas = scenario.skill.startsWith('skchr_pallas_')
   const nearl = scenario.skill.startsWith('skchr_nearl2_')
   const nearlS3 = scenario.skill === 'skchr_nearl2_3'
   const nearlBlockedBySun = nearlS3 && scenario.nearlBlocker === 'sun'
-  const morphsSkill = stats.morphsToken ? selectedSkill(scenario) : undefined
-  const lapplandSkill = stats.lapplandDrones ? selectedSkill(scenario) : undefined
+  const morphsSkill = stats?.morphsToken ? selectedSkill(scenario) : undefined
+  const lapplandSkill = stats?.lapplandDrones ? selectedSkill(scenario) : undefined
   const items = worn(scenario)
+  const combinations = [...new Set(combineEquipment(scenario.gear.slice(0, slots)).combinedIds.map(id => equipment[id].name))]
   const hasScope = items.some(item => item.model === 'scope')
   const lemuenDistance = scenario.moduleId === 'uniequip_003_lemuen' && scenario.skill !== 'skchr_lemuen_3'
-  const moduleDistance = scenario.tier === 6 && !!modules[scenario.moduleId]?.phases[stats.moduleLevel]?.traitEffects?.[0]?.params.max_dist
+  const moduleDistance = stats && scenario.tier === 6 && !!modules[scenario.moduleId]?.phases[stats.moduleLevel]?.traitEffects?.[0]?.params.max_dist
   const hasRations = items.some(item => item.model === 'deployment-sp')
-  const controls = element('form-controls')
   const bondsOpen = controls.querySelector<HTMLDetailsElement>('#bond-group')?.open ?? true
   const showBondParameters = bondParameterIds.some(id => scenario.bondSettings[id])
   const lapplandParametersOpen = controls.querySelector<HTMLDetailsElement>('#lappland-parameters')?.open ?? false
@@ -633,25 +703,30 @@ function renderControls() {
         <button type="button" data-action="scenario-a" aria-pressed="${state.editing === 'a'}">方案 A</button>
         <button type="button" data-action="scenario-b" aria-pressed="${state.editing === 'b'}">方案 B</button>
       </div>` : '<span class="current-plan">方案 A</span>'
-  element('compare-button').innerHTML = state.b ? '结束对比' : '<span aria-hidden="true">＋</span> 对比方案'
+  const compare = element<HTMLButtonElement>('compare-button')
+  compare.disabled = !op
+  compare.innerHTML = state.b ? '结束对比' : '<span aria-hidden="true">＋</span> 对比方案'
+  element('share-copy-actions').hidden = !op
   controls.innerHTML = `
     <section class="form-group">
-      ${pickerField('operator', '干员', op.name)}
+      ${op ? pickerField('operator', '干员', op.name)
+        : inlinePicker('operator', '干员', sectionHeading('选择干员'), 'picker-trigger section-trigger')}
       <div class="state-row">
-        ${operatorPhase(scenario.elite)}
-        <span class="state-meta">
+        ${operatorPhase(op ? scenario.elite : null)}
+        ${op ? `<span class="state-meta">
           <span>${catalog.roman[scenario.tier]} 阶 · ${op.source}</span>
           ${bondNames ? `<span>${escape(bondNames)}</span>` : ''}
-        </span>
+        </span>` : ''}
       </div>
-      ${Object.keys(op.tiers).length > 1 ? selectField('tier', '自选阶级', String(scenario.tier),
+      ${op && Object.keys(op.tiers).length > 1 ? selectField('tier', '自选阶级', String(scenario.tier),
         Object.keys(op.tiers).map(tier => ({ id: tier, name: `${catalog.roman[Number(tier)]} 阶` }))) : ''}
-      ${selectField('skill', '技能', scenario.skill, stats.skillOptions.length ? stats.skillOptions.map(item => ({
+      ${selectField('skill', '技能', scenario.skill, stats?.skillOptions.length ? stats.skillOptions.map(item => ({
         id: item.id, name: item.name, code: item.code,
         detail: `${item.level} 级${hasOutputModel(scenario.operator, item.id, scenario.tier) ? '' : ' · 待建模'}`,
-      })) : [{ id: '', name: '无可用技能' }])}
-      ${stats.moduleIds.length ? selectField('module', '模组', scenario.moduleId,
-        [...stats.moduleIds.map(id => ({ id, name: modules[id].name, detail: `${stats.moduleLevel} 级` })), { id: '', name: '未装备' }]) : ''}
+      })) : [{ id: '', name: op ? '无可用技能' : '—' }])}
+      ${stats ? (stats.moduleIds.length ? selectField('module', '模组', scenario.moduleId,
+        [...stats.moduleIds.map(id => ({ id, name: modules[id].name, detail: `${stats.moduleLevel} 级` })), { id: '', name: '未装备' }]) : '')
+        : selectField('module', '模组', '', [{ id: '', name: '—' }], true)}
       ${surtrModule ? `<label class="blocked-option"><input type="checkbox" id="surtr-blocked" ${scenario.surtrBlocked ? 'checked' : ''}>目标正被史尔特尔阻挡</label>` : ''}
       ${pallas ? `
         <label class="effect-parameter">帕拉斯生命
@@ -676,7 +751,7 @@ function renderControls() {
         </label>` : ''}
       ${nearlS3 ? `
         <label class="blocked-option"><input type="checkbox" id="nearl-sun-hits" ${nearlBlockedBySun || scenario.nearlSunHits ? 'checked' : ''} ${nearlBlockedBySun ? 'disabled' : ''}>耀阳召唤时命中目标</label>` : ''}
-      ${morphsSkill ? morphsParameters(morphsSkill, stats, scenario, boss.sleepImmune) : ''}
+      ${morphsSkill && stats ? morphsParameters(morphsSkill, stats, scenario, boss.sleepImmune) : ''}
       ${lapplandSkill ? lapplandParameters(lapplandSkill, scenario, lapplandParametersOpen) : ''}
       ${scenario.skill.startsWith('skchr_thorn2_') ? thorn2Parameters(scenario) : ''}
       ${combatConditionParameters(scenario)}
@@ -715,10 +790,12 @@ function renderControls() {
       </div>
     </details>
     <details class="gear-group" id="gear">
-      <summary class="section-trigger">${sectionHeading('装备', `${equipped} / ${slots} 件`)}<i class="chevron"></i></summary>
-      <div class="gear-grid">
+      <summary class="section-trigger">${sectionHeading('装备', op ? `${equipped} / ${slots} 件` : '')}<i class="chevron"></i></summary>
+      ${op ? `<div class="gear-grid">
         ${Array.from({ length: slots }, (_, i) => pickerField(`gear-${i}`, `装备栏 ${i + 1}`, equipment[scenario.gear[i] ?? 'none'].label)).join('')}
-      </div>
+      </div>` : '<p class="gear-note">选择干员后可配置装备。</p>'}
+      ${combinations.length ? `<p class="gear-note">已合成 ${combinations.map(escape).join('、')}</p>` : ''}
+      ${gearParameters(scenario, items)}
       ${hasRations ? `<label class="effect-parameter">
         <span>同盟约的其他干员数</span>
         <input id="same-bond-allies" type="number" min="${numberFields.sameBondAllies[0]}" max="${numberFields.sameBondAllies[1]}"
@@ -865,10 +942,11 @@ function readOutput(scenario: Scenario) {
   const a = calculate(state.a)
   const b = state.b ? calculate(state.b) : null
   const result = state.editing === 'b' ? b : a
+  const empty = !scenario.operator
   const skill = selectedSkill(scenario)
   const approximation = skill && scenario.tier === 6 && hasTierSixModel(scenario.operator, skill.id)
     ? ' · 部分命中间隔和概率按模型估算' : ''
-  return { a, b, result, skill, approximation, reasons: result ? '' : unavailable(scenario).join('、') }
+  return { a, b, result, empty, skill, approximation, reasons: !result && !empty ? unavailable(scenario).join('、') : '' }
 }
 
 function updateResultControls(scenario: Scenario) {
@@ -908,28 +986,35 @@ function updateResultControls(scenario: Scenario) {
   }
 }
 
-function updateResult({ a, b, result, skill, approximation, reasons }: ReturnType<typeof readOutput>, transition?: ResultTransition) {
+function updateResult({ a, b, result, empty, skill, approximation, reasons }: ReturnType<typeof readOutput>, transition?: ResultTransition) {
   const burstNote = element('element-bursts')
   burstNote.hidden = !result?.elementalBursts.length
   burstNote.textContent = result?.elementalBursts.map(burst => `${burst.label} ${number.format(burst.frame / bossFps)} 秒`).join(' · ') ?? ''
   damageEventDetails.hidden = !damageEvents.length
   renderDamageEvents()
   const breakdown = element('damage-caption').closest('details')!
-  element('result-charts').hidden = breakdown.hidden = result === null
+  element('result-charts').hidden = breakdown.hidden = !result && !empty
+  for (const id of ['damage-chart', 'dps-chart']) element(id).tabIndex = result ? 0 : -1
   const unavailableNote = element('result-unavailable')
   unavailableNote.hidden = result !== null
   const metrics = element('result-metrics')
   const dataMotion = metrics.hidden ? undefined : transition
-  metrics.hidden = result === null
+  metrics.hidden = !result && !empty
+  element('damage-summary-empty').textContent = empty ? '暂无伤害记录。' : '这个窗口没有计入伤害。'
   if (!result) {
-    unavailableNote.textContent = `${reasons}的伤害机制待建模。`
+    unavailableNote.textContent = empty ? '选择干员后查看理论输出。' : `${reasons || '所选技能'}的伤害机制待建模。`
     updateDps(null)
+    if (empty) {
+      updateMetric('total', '总伤害', '—', integer.format, '')
+      updateMetric('shots', '出手次数', '—', integer.format, '')
+      updateMetric('cadence', '出手间隔', '—', integer.format, '')
+    }
     updateComparison(null, null)
     element('legend').textContent = ''
     element('dps-legend').hidden = true
     renderDamageChart([])
     renderDpsChart([])
-    element('damage-caption').textContent = '待建模'
+    element('damage-caption').textContent = empty ? '' : '待建模'
     updateDamageRows([])
     element('result-note').textContent = ''
     return
@@ -972,15 +1057,16 @@ function updateResult({ a, b, result, skill, approximation, reasons }: ReturnTyp
 }
 
 function renderResult() {
+  saveWorkspace()
   const scenario = current()
   updateResultControls(scenario)
   const output = readOutput(scenario)
-  const { a, b, result, skill, approximation, reasons } = output
+  const { a, b, result, empty, skill, approximation, reasons } = output
   const { damageEvents: nextEvents = [], attack: _attack, arcaneActive: _arcaneActive, ...summary } = result ?? {}
   const comparison = a && b ? [a.dps, a.shots, a.window, a.points, b.dps, b.shots, b.window, b.points] : null
   const captions = skill ? [isAttackCycle(skill.id), lapplandSkillIds.includes(skill.id), skill.id === 'skchr_lemuen_2'] : null
   // 输入提交时可能重复计算同一结果，保留这种情况下正在播放的动画。
-  const key = JSON.stringify([summary, comparison, captions, approximation, reasons])
+  const key = JSON.stringify([summary, comparison, empty, captions, approximation, reasons])
   const sameOutput = lastOutputKey === key
     && Boolean(nextEvents.length) === Boolean(damageEvents.length)
     && (!damageEventDetails.open || JSON.stringify(nextEvents) === JSON.stringify(damageEvents))
@@ -1042,7 +1128,8 @@ function collapseModuleField(field: HTMLElement, height: number, marginBlockStar
 
 function refresh({ animateModuleExit = false } = {}) {
   moduleExitAnimation?.cancel()
-  const moduleField = animateModuleExit && allowMotion.matches && !profile(current()).moduleIds.length
+  const scenario = current()
+  const moduleField = animateModuleExit && allowMotion.matches && scenario.operator && !profile(scenario).moduleIds.length
     ? app.querySelector('[data-select-field="module"]')?.closest<HTMLElement>('.field-select') : undefined
   const moduleHeight = moduleField?.getBoundingClientRect().height ?? 0
   const moduleMargin = moduleField ? getComputedStyle(moduleField).marginBlockStart : '0px'
@@ -1112,8 +1199,6 @@ function pickerRows(key: string, group: string): PickerRow[] {
       description: `${skill.name} · ${description} · ${skill.duration} 秒`,
     }
   })
-  if (key === 'examples') return ['acrbot', 'wisdel', 'heyak', 'chess_char_4_02_a', 'chess_char_6_16_a',
-    'chess_char_5_03_a', 'chess_char_6_13_a', 'chess_char_6_14_a'].map(operatorRow)
   if (key === 'boss') {
     const ids = group === 'enemy' ? enemyIds : catalog.targetGroups[group]?.targets ?? []
     return ['trainingDummy', ...ids].map(id => {
@@ -1342,6 +1427,7 @@ function chooseFieldOption(trigger: HTMLButtonElement, option: HTMLElement) {
     return
   }
   const scenario = current()
+  if (!scenario.operator) return
   if (key === 'tier') scenario.tier = Number(value)
   else if (key === 'skill') scenario.skill = value
   else scenario.moduleId = value
@@ -1434,7 +1520,7 @@ window.addEventListener('resize', () => {
     if (panelIsGear(picker)) placeGearPicker(picker)
     updatePickerScrollHint(picker.list)
   }
-  if (element<HTMLDetailsElement>('strategy-group').open) updatePickerScrollHint(element('strategy-tags'))
+  if (document.querySelector<HTMLDetailsElement>('#strategy-group')?.open) updatePickerScrollHint(element('strategy-tags'))
 })
 
 app.addEventListener('pointermove', event => {
@@ -1477,7 +1563,7 @@ function renderImportPreview() {
   const boss = bosses[imported.boss]
   element('import-summary').textContent = [operator.name, skill, boss.label, boss.mode].filter(Boolean).join(' · ')
   const comparison = element('import-compare')
-  comparison.hidden = state.editing === 'b'
+  comparison.hidden = !state.a.operator || state.editing === 'b'
   comparison.textContent = state.b ? '替换方案 B 对比' : '作为对比方案'
 }
 
@@ -1488,7 +1574,9 @@ element('import-form').addEventListener('submit', event => {
 })
 
 async function copyScenario(asCode: boolean) {
-  const code = writeScenarioCode(current())
+  const scenario = current()
+  if (!scenario.operator) return
+  const code = writeScenarioCode(scenario)
   const label = asCode ? '方案码' : '配置链接'
   let value = code
   if (!asCode) {
@@ -1516,7 +1604,7 @@ async function copyScenario(asCode: boolean) {
 function importScenario(asComparison: boolean) {
   const imported = readScenarioCode(importCode.value)
   if (!imported) return
-  const slot = asComparison ? 'b' : state.editing
+  const slot = asComparison && state.a.operator ? 'b' : state.editing
   state[slot] = imported
   state.editing = slot
   importCode.value = ''
@@ -1587,8 +1675,27 @@ app.addEventListener('click', event => {
     return
   }
   const scenario = current()
+  if (action === 'pick') {
+    const picker = pickerContaining(button)
+    if (!picker?.list.contains(button)) return
+    const { key } = picker
+    const id = button.dataset.id!
+    if (key === 'operator') {
+      if (id === scenario.operator) {
+        closePicker(picker, true)
+        return
+      }
+      selectOperator(scenario, id)
+    } else if (key === 'boss') scenario.boss = id
+    else if (scenario.operator) scenario.gear[Number(key.slice(5))] = id
+    closePicker(picker)
+    refresh()
+    app.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus({ preventScroll: true })
+    return
+  }
   switch (action) {
     case 'compare':
+      if (!scenario.operator) return
       state = state.b ? { ...state, b: null, editing: 'a' }
         : { ...state, b: structuredClone(state.a), editing: 'b' }
       break
@@ -1647,31 +1754,11 @@ app.addEventListener('click', event => {
     }
     case 'normal':
     case 'elite':
+      if (!scenario.operator) return
       if (scenario.elite === (action === 'elite')) return
       scenario.elite = action === 'elite'
       updateProfile(scenario, scenario.elite)
       break
-    case 'pick': {
-      const picker = pickerContaining(button)
-      if (!picker?.list.contains(button)) return
-      const { key } = picker
-      const id = button.dataset.id!
-      if (key === 'operator' && id === scenario.operator) {
-        closePicker(picker, true)
-        return
-      }
-      if (key === 'examples') {
-        if (state.editing === 'b') state.b = example(id)
-        else state.a = example(id)
-        showNotice('已载入示例')
-      } else if (key === 'operator') selectOperator(scenario, id)
-      else if (key === 'boss') scenario.boss = id
-      else scenario.gear[Number(key.slice(5))] = id
-      closePicker(picker)
-      refresh()
-      app.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus({ preventScroll: true })
-      return
-    }
     default: return
   }
   const switchingOperatorState = action === 'normal' || action === 'elite'
@@ -1705,10 +1792,10 @@ function setBondError(error: HTMLElement, message: string) {
   }
 }
 
-function updateBondInput(input: HTMLInputElement, commit = false) {
+function updateBondInput(scenario: Scenario, input: HTMLInputElement, commit: boolean) {
   const id = input.dataset.bond
   if (!id) return false
-  const setting = current().bondSettings[id]
+  const setting = scenario.bondSettings[id]
   if (!setting) return true
   const [min, max] = bondNumberFields.stacks
   const value = input.valueAsNumber
@@ -1739,8 +1826,19 @@ function updateBondInput(input: HTMLInputElement, commit = false) {
 }
 
 function updateParameterInput(input: HTMLInputElement, commit = false) {
-  if (updateBondInput(input, commit)) return
   const scenario = current()
+  if (updateBondInput(scenario, input, commit)) return
+  const gearKey = input.dataset.gearNumber as keyof typeof gearNumbers | undefined
+  if (gearKey && Object.hasOwn(gearNumbers, gearKey)) {
+    const auto = gearKey === 'gearFlagFieldSeconds' && input.value === ''
+    if (input.validity.valid && (auto || Number.isFinite(input.valueAsNumber))) {
+      if (gearKey === 'gearFlagFieldSeconds' && auto) scenario[gearKey] = null
+      else scenario[gearKey] = input.valueAsNumber
+      renderResult()
+    }
+    if (commit) input.value = String(scenario[gearKey] ?? '')
+    return
+  }
   const coreKey = input.dataset.coreBond as CoreBondSetting | undefined
   if (coreKey && Object.hasOwn(coreBondSettings, coreKey)) {
     const field = coreBondSettings[coreKey]
@@ -1861,10 +1959,10 @@ app.addEventListener('input', event => {
 
 app.addEventListener('change', event => {
   const input = event.target
+  const scenario = current()
   if (input instanceof HTMLSelectElement && input.id === 'nearl-blocker') {
     const blocker = input.value
     if (blocker !== 'none' && blocker !== 'self' && blocker !== 'sun' && blocker !== 'ally') return
-    const scenario = current()
     scenario.nearlBlocker = blocker
     const sunHits = document.querySelector<HTMLInputElement>('#nearl-sun-hits')
     if (sunHits) {
@@ -1877,17 +1975,17 @@ app.addEventListener('change', event => {
   if (!(input instanceof HTMLInputElement)) return
   if (input.closest('.ocr-dialog')) return
   if (input.id === 'lappland-body-hits') {
-    current().lappland.bodyHits = input.checked
+    scenario.lappland.bodyHits = input.checked
     renderResult()
     return
   }
   if (input.id === 'morphs-blocked') {
-    current().morphs.blocked = input.checked
+    scenario.morphs.blocked = input.checked
     renderResult()
     return
   }
   if (input.id === 'six-contact') {
-    current().sixContacts = input.checked ? 1 : 0
+    scenario.sixContacts = input.checked ? 1 : 0
     renderResult()
     return
   }
@@ -1906,15 +2004,23 @@ app.addEventListener('change', event => {
     : input.id === 'six-blocked' ? 'sixBlocked'
     : input.id === 'six-companion' ? 'sixCompanion'
     : input.id === 'six-special' ? 'sixSpecial'
-    : input.id === 'six-flow-arts' ? 'sixFlowArts' : undefined
+    : input.id === 'six-flow-arts' ? 'sixFlowArts' : input.id === 'gear-palsy' ? 'gearPalsy' : undefined
   if (condition) {
-    current()[condition] = input.checked
+    scenario[condition] = input.checked
     renderResult()
+    return
+  }
+  if (input.id.startsWith('gear-hammer-')) {
+    const bit = 1 << Number(input.id.slice('gear-hammer-'.length))
+    scenario.gearHammerMask = input.checked ? scenario.gearHammerMask | bit : scenario.gearHammerMask & ~bit
+    const id = input.id
+    refresh()
+    document.getElementById(id)?.focus({ preventScroll: true })
     return
   }
   const upgradeId = input.dataset.bondUpgrade
   if (upgradeId) {
-    const setting = current().bondSettings[upgradeId]
+    const setting = scenario.bondSettings[upgradeId]
     const upgrade = modeledBonds.get(upgradeId)?.upgrade
     if (setting && upgrade) {
       setting.count = input.checked ? upgrade.count : bonds[upgradeId].count
@@ -1958,9 +2064,10 @@ app.addEventListener('keydown', event => {
 })
 
 window.addEventListener('hashchange', () => {
-  const shared = restoreState()
+  const shared = readSharedWorkspace()
   if (!shared) return
   state = shared
+  lastWorkspace = JSON.stringify(shared)
   refresh()
 })
 

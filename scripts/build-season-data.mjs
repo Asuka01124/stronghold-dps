@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 const [, , input, mode, operatorId] = process.argv
 assert(input, '请提供卫戍赛季整理数据目录')
-assert(mode === undefined || ['--boss-only', '--operator-only', '--core-bonds-only', '--tier-six-only'].includes(mode),
+assert(mode === undefined || ['--boss-only', '--operator-only', '--core-bonds-only', '--tier-six-only', '--equipment-only'].includes(mode),
   `无法识别的更新选项 ${mode}`)
 if (mode === '--operator-only') assert(operatorId, '请提供干员 ID')
 const read = name => JSON.parse(readFileSync(join(input, name + '.json'), 'utf8'))
@@ -251,7 +251,12 @@ function save(data) {
   const temporary = new URL(outputPath.href + '.' + process.pid + '.local')
   try {
     writeFileSync(temporary, JSON.stringify(data) + '\n')
-    renameSync(temporary, outputPath)
+    try {
+      renameSync(temporary, outputPath)
+    } catch (error) {
+      if (error.code !== 'EPERM' || process.platform !== 'win32' || mode !== '--equipment-only') throw error
+      writeFileSync(outputPath, readFileSync(temporary))
+    }
   } finally {
     rmSync(temporary, { force: true })
   }
@@ -329,15 +334,23 @@ for (const [key, entries] of Object.entries(enemies.database)) {
 }
 
 const gear = { none: { name: '未装备', label: '未装备', description: '', kind: 'none', modeled: true } }
+const specialHammers = { '042': 'burn', '043': 'sturdy', '044': 'speed', '045': 'tremble', '140': 'electric' }
 for (const row of Object.values(equipment.cards)) {
   const effect = effects[row.effectId]
   if (!effect) continue
   const effectBuffs = buffs[row.effectId] ?? []
   const values = Object.assign({}, ...effectBuffs.map(buff => params(buff.blackboard)))
   const number = row.effectId.match(/(\d{3})$/)?.[1]
-  const model = { '041': 'stats', '042': 'burn-hammer', '044': 'hammer', '046': 'stats', '047': 'stats', '048': 'arcane',
+  const proc = ['150', '151'].includes(number)
+    ? effectBuffs.map(buff => params(buff.blackboard)).find(p => p.atk_scale > 1) : undefined
+  const acceleration = params(effectBuffs.find(buff => buff.blackboard.some(param => param.key === 'layer_max'))?.blackboard)
+  const model = { '040': 'skill-casts', '041': 'stats', '042': 'burn-hammer', '043': 'stats', '044': 'hammer',
+    '045': 'stats', '046': 'stats', '047': 'stats', '048': 'arcane',
     '050': 'sp-rate', '051': 'deployment-sp', '063': 'scope', '073': 'morph',
-    '121': 'stats', '141': 'active-bonds', '158': 'elemental-reaction' }[number]
+    '067': 'weakness', '117': 'stats', '118': 'component', '119': 'deployment-damage', '121': 'stats', '125': 'stats', '133': 'on-damage',
+    '138': 'redeployments', '140': 'paralysis', '141': 'active-bonds', '149': 'kinetic', '150': 'damage-proc',
+    '151': 'kinetic', '152': 'component', '153': 'stats', '154': 'during-skill', '155': 'ultimate-hammer',
+    '156': 'on-damage', '158': 'elemental-reaction' }[number]
   const speed = number === '121'
     ? params(effectBuffs.find(buff => buff.key === 'env_gbuff_new_with_verify')?.blackboard).attack_speed
     : values.attack_speed
@@ -349,14 +362,41 @@ for (const row of Object.values(equipment.cards)) {
       : clean(effect.effectDesc),
     kind: row.itemType, ...(row.isGolden ? { advanced: true } : {}),
     modeled: Boolean(model), model, bond: row.giveBondId || undefined,
-    ...(model === 'hammer' || model === 'stats' ? { speed, attack: values.atk } : {}),
+    ...(['hammer', 'stats', 'weakness', 'paralysis', 'during-skill', 'on-damage'].includes(model)
+      ? { speed, attack: values.atk } : {}),
+    ...(specialHammers[number] ? { hammer: specialHammers[number] } : {}),
+    ...(model === 'skill-casts' ? { castAttack: { step: values.atk, cap: values.atk_buff_cnt } } : {}),
+    ...(model === 'redeployments' ? { redeployAttack: { step: values.atk_cell, cap: values.layer_max } } : {}),
+    ...(model === 'during-skill' ? { skillStats: { attack: values.atk, speed: values.attack_speed } } : {}),
+    ...(model === 'on-damage' ? { extraDamage: { type: number === '156' ? '真实' : '法术',
+      scale: values.atk_scale, count: 1 + (values.double_damage ?? 0) } } : {}),
+    ...(['paralysis', 'ultimate-hammer'].includes(model) ? { paralysis: {
+      chance: values.palsy_prob, defense: values.def_penetrate, resistance: values.magic_resist_penetrate,
+    } } : {}),
+    ...(model === 'ultimate-hammer' ? { ultimateHammer: { attack: values.atk_per_hammer, speed: values.attack_speed,
+      burnRatio: values.damage_scale } } : {}),
+    ...(model === 'kinetic' ? { kinetic: { step: acceleration.attack_speed, cap: acceleration.layer_max,
+      ...(acceleration.have_splash_damage ? { splash: { chance: acceleration.prob, scale: acceleration.atk_scale,
+        cooldown: acceleration.splash_cd } } : {}),
+    } } : {}),
+    ...(proc ? { damageProc: { chance: proc.prob, scale: proc.atk_scale } } : {}),
     ...(model === 'active-bonds' ? { attackPerActiveBond: values.atk, maxBondKinds: values.max_layer } : {}),
     ...(model === 'sp-rate' ? { naturalSpRate: values.sp_recovery_per_sec } : {}),
     ...(model === 'deployment-sp' ? { deploymentSpEach: values.sp_each_person } : {}),
     ...(model === 'burn-hammer' ? { attack: values.atk, burnRatio: values.damage_scale } : {}),
     ...(model === 'elemental-reaction' ? { burstMultiplier: values.damage_scale } : {}),
     ...(model === 'scope' ? { radius: values.radius, multiplier: values.damage_scale } : {}),
+    ...(model === 'deployment-damage' ? { deploymentDamage: { multiplier: values.damage_scale, fullSeconds: values.interval,
+      decayInterval: values.ex_interval, decay: -values.damage_scale_minus } } : {}),
   }
+}
+
+if (mode === '--equipment-only') {
+  const current = JSON.parse(readFileSync(outputPath, 'utf8'))
+  assert.deepEqual(Object.keys(gear).sort(), Object.keys(current.gear).sort(), '装备 ID 已变化，需先核对方案码迁移')
+  save({ ...current, gear, equipmentVersion: version })
+  console.log(`已更新 ${Object.keys(gear).length - 1} 条装备及法术，国服 ${version.clientVersion}`)
+  process.exit(0)
 }
 
 const seasonModules = Object.fromEntries(Object.entries(moduleData).filter(([id]) => modules[id]).map(([id, value]) => {

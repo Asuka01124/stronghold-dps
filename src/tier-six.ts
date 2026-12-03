@@ -95,12 +95,14 @@ export function createTierSixModel(operator: string, context: Context) {
   const settings = registered(context)
   const { skill, target, fps } = context
   const duration = settings.duration ?? (settings.recovery || skill.duration <= 0 ? 30 : skill.duration)
-  function timeline(nextFrames: (frame: number, extraSpeed?: number) => number, costRatio: number, naturalBonus: number, initialBonus: number): SkillTimeline {
+  function timeline(nextFrames: (frame: number, extraSpeed?: number, attacks?: number) => number,
+    costRatio: number, naturalBonus: number, initialBonus: number): SkillTimeline {
     const recovery = settings.recovery ? createAttackRecovery(skill, costRatio, {
       fps, naturalBonus: naturalBonus + (settings.naturalSp ?? 0), initialBonus: initialBonus + (settings.initialSp ?? 0),
       periodicSp: settings.periodicSp,
     }) : undefined
     const attackFrames: number[] = []
+    const skillStarts: number[] = []
     const attacks: TimelineHit[] = []
     const pulses = settings.pulses ?? []
     const ammo = settings.ammo ?? 0
@@ -116,6 +118,7 @@ export function createTierSixModel(operator: string, context: Context) {
       for (let index = 0; ammo ? index < expectedRounded : frame <= fixedEnd; index++) {
         attackFrames.push(frame)
         const charged = recovery?.startAttack(frame) ?? !settings.recovery
+        if (recovery && charged) skillStarts.push(frame)
         if (recovery && settings.attackSp) recovery.restore(settings.attackSp)
         if (charged && settings.refreshLabels) {
           // 持续伤害在下一次命中时刷新，从新命中时点重新安排跳数。
@@ -131,13 +134,15 @@ export function createTierSixModel(operator: string, context: Context) {
           if (ammo) lastFrame = Math.max(frame, time)
           if (time <= lastFrame) attacks.push({ ...hit, frame: time,
             weight: fraction === 1 ? hit.weight : (hit.weight ?? 1) * fraction,
-            label: label ?? (charged ? skill.name : '普通攻击'), type: type ?? settings.type ?? '物理', skillHit: charged })
+            label: label ?? (charged ? skill.name : '普通攻击'), type: type ?? settings.type ?? '物理', skillHit: charged,
+            snapshotFrame: hit.snapshotFrame ?? (recovery && charged ? frame : undefined) })
         }
         const extraSpeed = settings.speedAt?.(index + 1) ?? 0
-        frame += nextFrames(frame, extraSpeed) + Math.round((settings.gapAfterAttack?.(index + 1) ?? 0) * fps)
+        frame += nextFrames(frame, extraSpeed, index + 1) + Math.round((settings.gapAfterAttack?.(index + 1) ?? 0) * fps)
       }
     }
-    return { lastFrame, expectedLastFrame, attackFrames, hits: [...attacks, ...pulses, ...(settings.afterAttacks?.() ?? [])],
+    return { lastFrame, expectedLastFrame, attackFrames, ...(recovery ? { skillStarts } : {}),
+      hits: [...attacks, ...pulses, ...(settings.afterAttacks?.() ?? [])],
       fixedTiming: settings.noAttacks && pulses.length > 0 }
   }
   return { ...settings, timeline }

@@ -36,13 +36,13 @@ export function createLapplandModel(skill: Skill, profile: Profile, module: Modu
 }
 
 export function lapplandTimeline(skill: Skill, model: NonNullable<ReturnType<typeof createLapplandModel>>,
-  settings: LapplandSettings, fieldSeconds: number, nextFrames: (frame: number) => number, fps: number): SkillTimeline {
+  settings: LapplandSettings, fieldSeconds: number, nextFrames: (frame: number, attacks?: number) => number, fps: number): SkillTimeline {
   const lastFrame = Math.round((skill.code === 'S1' ? 30 : skill.duration) * fps)
   const attackFrames: number[] = []
   const hits: TimelineHit[] = []
   const addHit = (frame: number, label: string, scale: number) => hits.push({ frame, label, scale, type: '法术' })
   if (settings.bodyHits) {
-    for (let frame = nextFrames(0); frame <= lastFrame; frame += nextFrames(frame)) {
+    for (let frame = nextFrames(0); frame <= lastFrame; frame += nextFrames(frame, attackFrames.length)) {
       attackFrames.push(frame)
       addHit(frame, '本体 · 普通攻击', 1)
     }
