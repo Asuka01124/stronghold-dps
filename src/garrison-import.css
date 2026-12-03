@@ -1,0 +1,50 @@
+.ocr-dialog.garrison-dialog { width: min(540px, calc(100% - 2 * var(--ocr-edge))); }
+.garrison-dialog .ocr-button { min-height: 44px; }
+.garrison-dialog .ocr-close { width: 44px; }
+.garrison-dialog .ocr-header { padding-block: 10px; }
+.garrison-body { display: grid; gap: 12px; }
+.garrison-hint, .garrison-status { margin: 0; font-size: var(--font-small); overflow-wrap: anywhere; }
+.garrison-hint { color: var(--muted); }
+.garrison-status:empty { display: none; }
+.garrison-dialog .garrison-file-button { justify-self: start; border: 1px solid #ddd; }
+.garrison-demo { display: grid; grid-template-columns: 156px minmax(0, 1fr); gap: 18px; align-items: center; }
+.garrison-demo-visual { display: grid; min-height: 156px; place-items: center; border: 1px solid #ddd; border-radius: 10px; }
+.garrison-demo-visual img { display: block; width: 144px; height: 144px; image-rendering: pixelated; }
+.garrison-demo-content { min-width: 0; }
+.garrison-demo-content h3 { font-size: var(--font-section); margin-bottom: 5px; }
+.garrison-demo-content p { font-size: var(--font-small); color: var(--muted); margin-bottom: 12px; }
+.garrison-demo-content a { display: inline-flex; align-items: center; text-decoration: none; }
+.garrison-pickers { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px; }
+.garrison-pickers label { display: grid; min-width: 0; gap: 5px; font-size: var(--font-control); }
+.garrison-pickers select {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  padding: 5px 8px;
+  border: 1px solid #d4d4d4;
+  border-radius: 7px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  text-overflow: ellipsis;
+}
+.garrison-pickers select:disabled { color: var(--muted); background: #f6f6f6; }
+.garrison-dialog :is(button, select):focus-visible { outline: 2px solid #555; outline-offset: 2px; }
+.garrison-preview {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 7px;
+  background: #f6f6f6;
+  font-size: var(--font-control);
+}
+.garrison-preview dt { color: var(--muted); }
+.garrison-preview dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .garrison-demo { grid-template-columns: minmax(0, 1fr); }
+  .garrison-demo-visual { width: 156px; justify-self: center; }
+  .garrison-demo-content { text-align: center; }
+  .garrison-pickers { grid-template-columns: minmax(0, 1fr); }
+}
