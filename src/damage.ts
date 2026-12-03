@@ -38,6 +38,13 @@ export function createDamageLedger(config: {
   const records = new Map<string, DamageRow>()
   const events: DamageEvent[] = []
 
+  function mitigatedArts(raw: number, additionalResistanceLoss: number, fixedPenetration: number, independentAttack: boolean) {
+    const rawResistance = config.baseResistance - resistanceLoss - additionalResistanceLoss
+    const resistance = rawResistance > 0 ? Math.max(0, rawResistance - fixedPenetration) : rawResistance
+    const effective = resistance > 0 && !independentAttack ? resistance * (1 - config.resistancePenetration) : resistance
+    return raw * Math.max(0.05, 1 - effective / 100)
+  }
+
   function apply({ frame, label, type, raw, multiplier, weight = 1, additionalResistanceLoss = 0, additionalDefenseLoss = 0,
     extraResPenetration = 0, independentAttack = false, flatArtsAttack = 0, hit, proc }: {
     frame: number; label: string; type: DamageType; raw: number; multiplier: number
@@ -46,12 +53,9 @@ export function createDamageLedger(config: {
   }) {
     const addition = type === '法术' ? flatArtsAttack : 0
     if (raw + addition <= 0 || weight <= 0 || (trackHp && remaining <= 0)) return 0
-    const rawResistance = config.baseResistance - resistanceLoss - additionalResistanceLoss
     const fixedResPenetration = independentAttack ? 0 : config.fixedResPenetration + extraResPenetration
-    const resistance = rawResistance > 0 ? Math.max(0, rawResistance - fixedResPenetration) : rawResistance
-    const effective = resistance > 0 && !independentAttack ? resistance * (1 - config.resistancePenetration) : resistance
     const mitigate = (amount: number) => type === '物理' ? physicalDamage(amount, target.defense - additionalDefenseLoss, independentAttack ? 0 : config.defenseIgnore, hit)
-      : type === '法术' ? amount * Math.max(0.05, 1 - effective / 100)
+      : type === '法术' ? mitigatedArts(amount, additionalResistanceLoss, fixedResPenetration, independentAttack)
       : type === '元素' ? amount * Math.max(0, 1 - (target.epDamageResistance ?? 0) / 100) : amount
     const normal = mitigate(raw + addition)
     const chance = proc?.chance ?? 0
@@ -86,6 +90,10 @@ export function createDamageLedger(config: {
 
   return {
     apply, events,
+    weakerType(raw: number, defenseLoss: number, resistanceLoss: number, hit: HitModifiers): DamageType {
+      return physicalDamage(raw, target.defense - defenseLoss, config.defenseIgnore, hit)
+        >= mitigatedArts(raw, resistanceLoss, config.fixedResPenetration, false) ? '物理' : '法术'
+    },
     get defeated() { return trackHp && remaining <= 0 },
     get remainingHp() { return trackHp ? remaining : null },
     get total() { return total },

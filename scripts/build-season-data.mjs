@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 const [, , input, mode, operatorId] = process.argv
 assert(input, '请提供卫戍赛季整理数据目录')
-assert(mode === undefined || mode === '--boss-only' || mode === '--operator-only' || mode === '--core-bonds-only',
+assert(mode === undefined || ['--boss-only', '--operator-only', '--core-bonds-only', '--tier-six-only'].includes(mode),
   `无法识别的更新选项 ${mode}`)
 if (mode === '--operator-only') assert(operatorId, '请提供干员 ID')
 const read = name => JSON.parse(readFileSync(join(input, name + '.json'), 'utf8'))
@@ -61,6 +61,16 @@ if (mode === '--core-bonds-only') {
 const equipment = read('equipment')
 const { bands, commands } = read('strategies')
 const roman = ['', 'Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅳ', 'Ⅴ', 'Ⅵ']
+const summonsByOperator = {
+  char_003_kalts: { mon3tr: 'token_10002_kalts_mon3tr' },
+  char_248_mgllan: { drone2: 'token_10005_mgllan_drone2', drone3: 'token_10005_mgllan_drone3' },
+  char_250_phatom: { phantom: 'token_10007_phatom_twin' },
+  char_2015_dusk: { dragon: 'token_10015_dusk_drgn' },
+  char_2023_ling: { soul1: 'token_10020_ling_soul1', soul2: 'token_10020_ling_soul2', soul3: 'token_10020_ling_soul3' },
+  char_4195_radian: { tower1: 'token_10051_radian_tower1', tower2: 'token_10052_radian_tower2', tower3: 'token_10053_radian_tower3' },
+  char_4230_mcnist: { machine: 'token_10069_mcnist_mcgraf' },
+  char_450_necras: { skeleton: 'token_10043_necras_skeltn' },
+}
 
 function clean(value = '') {
   return (value ?? '').replaceAll('\\n', '\n')
@@ -106,12 +116,22 @@ function profile(actorId, status, mode) {
   const atLevel = name => interpolate(frames, status.charLevel, name)
   const token = actorId === 'char_4152_morphs' ? characters.token_10073_morphs_ghost : undefined
   const tokenStat = key => interpolate(token.phases[phase].attributesKeyFrames, status.charLevel, key)
+  const summons = Object.fromEntries(Object.entries(summonsByOperator[actorId] ?? {}).flatMap(([name, id]) => {
+    const summon = characters[id]
+    if (!summon) return []
+    const summonFrames = summon.phases[phase].attributesKeyFrames
+    return [[name, { name: summon.name, attack: Math.round(interpolate(summonFrames, status.charLevel, 'atk')),
+      interval: interpolate(summonFrames, status.charLevel, 'baseAttackTime') }]]
+  }))
   const lapplandDrones = actorId === 'char_1038_whitw2'
     ? params(actor.trait.candidates[0].blackboard) : undefined
   const traitsInMode = (mode.garrisonIds ?? []).map(id => traits[id])
   const logosTrait = actorId === 'char_4133_logos'
     ? (mode.garrisonIds ?? []).find(id => /^garrison_92_[ab]$/.test(id)) : undefined
   const logos = logosTrait ? params(traits[logosTrait].blackboard) : undefined
+  const lemuenTrait = actorId === 'char_4193_lemuen'
+    ? (mode.garrisonIds ?? []).find(id => /^garrison_234_[ab]$/.test(id)) : undefined
+  const lemuen = lemuenTrait ? params(traits[lemuenTrait].blackboard) : undefined
   const garrisonMultiplier = traitsInMode.find(x => x.battleRuneKey === 'char_attribute_mul')
   const unlocked = condition => !condition || (Number(condition.phase.at(-1)) <= phase
     && (condition.phase !== status.evolvePhase || condition.level <= status.charLevel))
@@ -152,8 +172,10 @@ function profile(actorId, status, mode) {
       instructorAttackScale: params(actor.trait?.candidates.find(candidate => unlocked(candidate.unlockCondition))?.blackboard).atk_scale,
     } : {}),
     ...(token ? { morphsToken: { attack: Math.round(tokenStat('atk')), interval: tokenStat('baseAttackTime') } } : {}),
+    ...(Object.keys(summons).length ? { summons } : {}),
     ...(lapplandDrones ? { lapplandDrones } : {}),
     ...(logos ? { logos: { bondIds: logos.bond_id.split(','), stacksPerBonus: logos.divide_num, speedPerBonus: logos.attack_speed } } : {}),
+    ...(lemuen ? { lemuen: { stacksPerBonus: lemuen.divide_num, attackPerBonus: lemuen.atk } } : {}),
     attack: Math.round(atLevel('atk')), defense: Math.round(atLevel('def')), hp: Math.round(atLevel('maxHp')),
     resistance: atLevel('magicResistance'), interval: atLevel('baseAttackTime'), speed: atLevel('attackSpeed'),
     attackMultiplier: garrisonMultiplier ? params(garrisonMultiplier.blackboard).atk ?? 1 : 1,
@@ -167,7 +189,7 @@ function profile(actorId, status, mode) {
       talentAttack: params(activeTalents.find(talent => talent.prefabKey === '1')?.blackboard).atk,
       bonds: volcano.bond_id.split(','), stacksPerBonus: volcano.divide_num, attackPerBonus: volcano.atk,
     } } : {}),
-    trait: traitsInMode.map(t => clean(t.garrisonDesc)).join('\n'), talents, skillOptions,
+    trait: [...new Set(traitsInMode.flatMap(trait => clean(trait.garrisonDesc).split('\n')))].join('\n'), talents, skillOptions,
     defaultSkill: mode.defaultSkill ?? skillOptions[0]?.id ?? '',
     moduleLevel: status.equipLevel, defaultModule: mode.defaultModule ?? '',
     moduleIds: status.equipLevel > 0 ? moduleIds.filter(id => moduleData[id]?.phases.some(p => p.equipLevel === status.equipLevel)) : [],
@@ -394,20 +416,40 @@ function strategy(row, text) {
 const command = params(buffs.aceffect_band_17[0].blackboard)
 const solidarity = params(buffs.aceffect_band_22[0].blackboard)
 const solidarityTiers = [1, 2, 3].map(index => ({ count: solidarity[`value_${index}`], attack: solidarity[`atk_${index}`] }))
+function selectableModulesFor(profiles) {
+  const ids = new Set(profiles.flatMap(row => row.moduleIds))
+  return Object.fromEntries([...ids].map(id => {
+    assert(seasonModules[id], `找不到干员模组 ${id}`)
+    return [id, seasonModules[id]]
+  }))
+}
+
+if (mode === '--tier-six-only') {
+  const current = JSON.parse(readFileSync(outputPath, 'utf8'))
+  const oldRoster = Object.keys(current.operators).filter(id => current.operators[id].tiers[6])
+  const roster = Object.keys(operators).filter(id => operators[id].tiers[6])
+  assert.deepEqual([...roster].sort(), [...oldRoster].sort(), 'Ⅵ 阶卡池名单已变化，需先核对方案码迁移')
+  for (const id of roster) {
+    const existing = current.operators[id]
+    assert.equal(operators[id].name, existing.name, `Ⅵ 阶卡位 ${id} 已更换干员，需先核对方案码迁移`)
+    existing.tiers[6] = operators[id].tiers[6]
+  }
+  const importedModules = selectableModulesFor(roster.flatMap(id => operators[id].tiers[6]))
+  save({ ...current, modules: { ...current.modules, ...importedModules }, tierSixVersion: version })
+  console.log(`已同步 ${roster.length} 个Ⅵ阶干员条目，国服 ${version.clientVersion}`)
+  process.exit(0)
+}
+
 if (mode === '--operator-only') {
   const current = JSON.parse(readFileSync(outputPath, 'utf8'))
   const operator = Object.hasOwn(operators, operatorId) && operators[operatorId]
   assert(operator, `找不到干员 ${operatorId}`)
-  const selectableModules = new Set(Object.values(operator.tiers).flat(1).flatMap(row => row.moduleIds))
-  const importedModules = Object.fromEntries([...selectableModules].map(id => {
-    assert(seasonModules[id], `找不到干员模组 ${id}`)
-    return [id, seasonModules[id]]
-  }))
+  const importedModules = selectableModulesFor(Object.values(operator.tiers).flat())
   save({
     ...current, operators: { ...current.operators, [operatorId]: operator },
     modules: { ...current.modules, ...importedModules },
   })
-  console.log(`已更新干员 ${operator.name} 与 ${selectableModules.size} 件可选模组`)
+  console.log(`已更新干员 ${operator.name} 与 ${Object.keys(importedModules).length} 件可选模组`)
   process.exit(0)
 }
 assert(Object.keys(operators).length === 218 && Object.keys(gear).length === 117)

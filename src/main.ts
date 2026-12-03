@@ -5,13 +5,16 @@ import {
   profile, selectedSkill, selectOperator, slotCount, sourceLinks, unavailable, updateProfile, worn,
   type BondSetting, type Result, type Scenario,
 } from './calculator'
-import { bonds, bosses, carrionStrategy, catalog, equipment, modeledBonds, modeledSkills, modeledStrategies, modules, operators, solidarityStrategy, strategies, type Profile, type Skill } from './catalog'
+import { bonds, bosses, carrionStrategy, catalog, equipment, hasOutputModel, modeledBonds, modeledStrategies, modules, operators, solidarityStrategy, strategies, type Profile, type Skill } from './catalog'
 import { mountChart } from './chart'
 import { coreBondSettings, type CoreBondSetting } from './core-bonds'
 import { lapplandLimits, lapplandSkillIds } from './lappland'
+import { lemuenLimits, lemuenSkillIds } from './lemuen'
 import { morphsLimits, morphsTokenLimit } from './morphs'
+import { easeOutTransition, interpolate } from './result-motion'
 import { mountHoverTooltips } from './tooltip'
 import { readScenarioCode, writeScenarioCode } from './scenario-share'
+import { hasTierSixModel } from './tier-six'
 import { mountScreenshotImport } from './screenshot-import'
 import { defaultSupportAttack, isSupportId, supportAttackRange, supports } from './support'
 
@@ -153,7 +156,7 @@ app.innerHTML = `
       </section>
     </div>
   </main>
-  <div class="mobile-result"><span><i class="dot"></i><strong id="mobile-dps"></strong> DPS</span><button data-action="result">查看结果 ↓</button></div>
+  <div class="mobile-result"><span><i class="dot"></i><strong id="mobile-dps" aria-hidden="true"></strong><span id="mobile-dps-reading" class="visually-hidden"></span> DPS</span><button data-action="result">查看结果 ↓</button></div>
   <div class="notice" id="notice" role="status" hidden></div>
   <div class="tooltip hover-tooltip" id="hover-tooltip" role="tooltip" hidden></div>
 `
@@ -165,13 +168,17 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
 const renderDamageChart = mountChart(element<HTMLCanvasElement>('damage-chart'), element('chart-tooltip'), element('chart-reading'), 'damage')
 const renderDpsChart = mountChart(element<HTMLCanvasElement>('dps-chart'), element('dps-chart-tooltip'), element('dps-chart-reading'), 'dps')
 mountHoverTooltips(app, element('hover-tooltip'))
-const resultContent = element('result-content')
+const resultSummary = element('summary')
 const allowMotion = matchMedia('(prefers-reduced-motion: no-preference)')
-let resultAnimation: Animation | undefined
+let summaryHeightAnimation: Animation | undefined
+let displayedDps: number | null = null
+let cancelDpsTransition: (() => void) | undefined
 let moduleExitAnimation: Animation | undefined
 allowMotion.addEventListener('change', () => {
-  resultAnimation?.cancel()
-  moduleExitAnimation?.cancel()
+  if (!allowMotion.matches) {
+    moduleExitAnimation?.cancel()
+    renderResult()
+  }
 })
 type FieldChoice = { id: string; name: string; code?: string; detail?: string }
 
@@ -404,6 +411,165 @@ function operatorPhase(elite: boolean) {
   </div>`
 }
 
+function conditionField(id: string, label: string, checked: boolean) {
+  return `<label class="bond-tier">
+    <input type="checkbox" id="${id}"${checked ? ' checked' : ''}>
+    <span class="bond-control"><span class="bond-tier-mark" aria-hidden="true">✓</span>${label}</span>
+  </label>`
+}
+
+function thorn2Parameters(scenario: Scenario) {
+  return `<details class="bond-parameters" id="thorn2-parameters">
+    <summary>可改参数<i class="chevron" aria-hidden="true"></i></summary>
+    <div class="bond-parameter-list">
+      ${conditionField('thorn2-doubled-speed', '视界攻速翻倍', scenario.thorn2DoubledSpeed)}
+      ${scenario.skill !== 'skchr_thorn2_1' ? `
+        ${conditionField('thorn2-nearby-ally', '攻击范围内有其他干员', scenario.thorn2NearbyAlly)}
+        ${conditionField('thorn2-alchemy-hits', '炼金单元持续覆盖 Boss', scenario.thorn2AlchemyHits)}
+      ` : ''}
+    </div>
+  </details>`
+}
+
+function tierSixParameters(scenario: Scenario) {
+  const { skill } = scenario
+  if (scenario.tier !== 6 || !hasOutputModel(scenario.operator, skill, scenario.tier)) return ''
+  const number = (id: string, label: string, value: number, min: number, max: number, step: number, unit: string) => `
+    <label class="bond-parameter"><span class="bond-name">${label}</span>
+      <span class="bond-control bond-value"><input id="${id}" type="number" min="${min}" max="${max}" step="${step}"
+        value="${value}"><span aria-hidden="true">${unit}</span></span>
+    </label>`
+  const companion = skill.startsWith('skchr_cerber_') ? '周围有其他友方单位'
+    : skill === 'skchr_skadi2_3' ? '周围有友方干员'
+    : skill.startsWith('skchr_chen2_') ? '场上有水地形'
+    : skill.startsWith('skchr_shwaz_') ? '场上有其他狙击干员'
+    : skill === 'skchr_reed2_2' ? '两名干员的火球都能命中 Boss'
+    : skill.startsWith('skchr_excu2_') ? '编入其他拉特兰干员'
+    : skill === 'skchr_angel2_2' ? '成功偷取友方攻速'
+    : skill.startsWith('skchr_aphris_') ? '中继器在场且折射命中'
+    : skill.startsWith('skchr_dminon_') ? '技能结束时撤退'
+    : skill.startsWith('skchr_kalts_') ? 'Mon3tr 能持续攻击 Boss'
+    : skill.startsWith('skchr_mcnist_') ? '结构性原理能攻击 Boss'
+    : skill.startsWith('skchr_phatom_') ? '镜中虚影能攻击 Boss'
+    : skill === 'skchr_dusk_3' ? '小自在能攻击 Boss'
+    : skill === 'skchr_oblvns_2' ? '使用风琴音色'
+    : skill.startsWith('skchr_ray_') ? 'Boss 位于沙地兽侦察区域'
+    : skill.startsWith('skchr_orchd2_') ? '部署点邻近上次部署位置'
+    : skill.startsWith('skchr_mlyss_') ? '复制远程干员' : ''
+  const special = skill === 'skchr_typhon_2' ? '技能已经永久生效'
+    : skill === 'skchr_chen2_2' ? '蓄力完成'
+    : skill === 'skchr_ash_2' ? 'Boss 能被闪光弹晕眩'
+    : skill === 'skchr_ash_3' ? '破墙弹撞到高台'
+    : skill.startsWith('skchr_nymph_') ? '开技能时 Boss 已处于凋亡爆发'
+    : skill.startsWith('skchr_blaze2_') ? '开技能时 Boss 已处于灼燃爆发'
+    : /^skchr_thumpy_[23]$/.test(skill) ? 'Boss 始终处于技能地面区域'
+    : skill === 'skchr_angel2_3' ? '投递炮击命中 Boss'
+    : skill === 'skchr_hsgma2_3' ? '持续期满后结算 11 秒四连击'
+    : skill === 'skchr_lin_1' ? '切换至技能状态'
+    : skill === 'skchr_narant_2' ? '回旋投射物折返时命中 Boss'
+    : skill === 'skchr_narant_3' ? '投射物回收时的范围伤害命中 Boss'
+    : skill === 'skchr_marcil_2' ? '使魔已升级'
+    : skill === 'skchr_marcil_3' ? '完成追加吟唱'
+    : skill === 'skchr_dminon_2' ? '技能已经永久生效'
+    : skill.startsWith('skchr_kalts_') ? '技能末结算一次结晶损毁'
+    : skill === 'skchr_ling_3' ? '召唤物已合并'
+    : skill === 'skchr_radian_2' ? '每轮三发子弹都命中'
+    : skill === 'skchr_phenxi_2' ? 'Boss 命中最远端爆炸'
+    : skill === 'skchr_phenxi_3' ? 'Boss 位于主爆点'
+    : skill.startsWith('skchr_leizi2_') ? '模组部署时的初始积蓄已生效'
+    : skill === 'skchr_oblvns_2' ? '处于 Fever'
+    : skill === 'skchr_makoto_3' ? '切换为俄耳甫斯'
+    : skill === 'skchr_necras_3' ? '特殊仆役已完成一次升级'
+    : skill === 'skchr_clemnt_2' ? 'Boss 持续处于放逐舱漩涡'
+    : skill === 'skchr_phatm2_2' ? '本能的召唤命中 Boss'
+    : skill === 'skchr_haruka_2' ? '技能已经永久生效'
+    : skill === 'skchr_mantra_3' ? 'Boss 开技前已有两层麻痹'
+    : /^skchr_oxi_[12]$/.test(skill) ? '足迹持续命中 Boss'
+    : skill === 'skchr_swire2_2' ? '触发前炸弹已在场满三秒'
+    : skill === 'skchr_swire2_3' ? '窗口结束时主动关闭技能'
+    : skill === 'skchr_titi_2' ? 'Boss 在睡眠范围内'
+    : /^skchr_titi_[13]$/.test(skill) ? 'Boss 持续处于非移动状态'
+    : skill.startsWith('skchr_wang_') ? '棋子连线达到三层'
+    : skill.startsWith('skchr_orchd2_') ? '部署后首次开启技能'
+    : skill === 'skchr_chyue_1' ? '按满充能三段释放'
+    : skill === 'skchr_chyue_2' ? 'Boss 已受止戈影响'
+    : skill === 'skchr_chyue_3' ? '已完成五次启动' : ''
+  const contactName = skill === 'skchr_cetsyr_2' ? '微尘碰撞次数'
+    : /^skchr_(ela|doroth)_/.test(skill) ? 'Boss 触发陷阱数'
+    : skill.startsWith('skchr_nymph_') ? '开技前天赋层数'
+    : skill.startsWith('skchr_dusk_') ? '开技前天赋层数'
+    : skill.startsWith('skchr_thumpy_') ? '开技前天赋层数'
+    : skill === 'skchr_hsgma2_2' ? '每圈盾牌命中次数'
+    : skill.startsWith('skchr_lin_') ? '琉璃璧破碎次数'
+    : /^skchr_marcil_[13]$/.test(skill) ? '开技前额外魔力'
+    : /^skchr_(mgllan_[23]|ling_[123]|radian_[123]|necras_[123])$/.test(skill) ? '能命中 Boss 的召唤物数量'
+    : skill === 'skchr_phenxi_2' ? '命中 Boss 的灼痕次数'
+    : skill === 'skchr_yato2_3' ? '空中回旋命中次数'
+    : skill === 'skchr_leizi2_3' ? '每次攻击的电流命中次数'
+    : skill === 'skchr_oblvns_1' ? '音符命中数'
+    : /^skchr_oblvns_[23]$/.test(skill) ? '场上音符数'
+    : skill === 'skchr_haruka_2' ? '治疗后能溅射到 Boss 的友军数'
+    : skill === 'skchr_mantra_3' ? '开技能的其他友军数'
+    : skill === 'skchr_swire2_1' ? '转为治疗的攻击次数'
+    : skill === 'skchr_swire2_2' ? '触碰的香槟炸弹数'
+    : skill === 'skchr_ray_3' ? '开技前剩余子弹'
+    : skill.startsWith('skchr_wang_') ? 'Boss 触发的棋子数'
+    : skill === 'skchr_orchd2_1' ? '是否还有充能（0 或 1）'
+    : skill === 'skchr_orchd2_3' ? '贯穿箭矢命中次数'
+    : skill.startsWith('skchr_mlyss_') ? '能命中 Boss 的流形数' : ''
+  const incoming = skill === 'skchr_mcnist_2' ? '屏障被打破间隔'
+    : skill.startsWith('skchr_wang_') ? '棋子触发间隔'
+    : skill === 'skchr_haruka_2' ? '浮泡被打破间隔'
+    : 'Boss 攻击间隔（0 为不攻击）'
+  const flow = skill.startsWith('skchr_mlyss_')
+  const fields = [
+    /^skchr_(gvial2|horn|lessng|acfend|acpion|hsgma2)_|^skchr_chen2_2$/.test(skill)
+      ? conditionField('six-blocked', skill === 'skchr_chen2_2' ? 'Boss 位于霰弹高伤区' : '本体持续阻挡 Boss', scenario.sixBlocked) : '',
+    companion ? conditionField('six-companion', companion, scenario.sixCompanion) : '',
+    special ? conditionField('six-special', special, scenario.sixSpecial) : '',
+    /^skchr_(hsguma|hsgma2|nian|lessng|crosly|phatm2|wang)_|^skchr_(mudrok_2|rmixer_[13]|dminon_3|mcnist_2|haruka_[23]|mantra_3|oxi_2|excu2_2)$/.test(skill)
+      ? number('six-incoming', incoming, scenario.sixIncomingInterval, 0, 60, 0.1, '秒') : '',
+    contactName ? number('six-contacts', contactName, scenario.sixContacts, ...numberFields.sixContacts, 1, '') : '',
+    skill === 'skchr_skadi2_3' ? conditionField('six-contact', '海嗣范围覆盖 Boss', scenario.sixContacts > 0) : '',
+    /^skchr_(zuole|hsgma2|phenxi|titi|chyue)_/.test(skill)
+      ? number('six-self-hp', '本体生命比例', scenario.sixSelfHp, ...numberFields.sixSelfHp, 1, '%') : '',
+    flow ? number('six-flow-attack', '复制后的流形攻击力', scenario.sixFlowAttack, ...numberFields.sixFlowAttack, 1, '') : '',
+    flow ? number('six-flow-interval', '流形攻击间隔', scenario.sixFlowInterval, 0.1, 10, 0.01, '秒') : '',
+    flow ? conditionField('six-flow-arts', '流形造成法术伤害', scenario.sixFlowArts) : '',
+  ].filter(Boolean)
+  return fields.length ? `<details class="bond-parameters" id="tier-six-parameters">
+    <summary>可改参数<i class="chevron" aria-hidden="true"></i></summary>
+    <div class="bond-parameter-list">${fields.join('')}</div>
+  </details>` : ''
+}
+
+function combatConditionParameters(scenario: Scenario) {
+  const { skill, moduleId } = scenario
+  if (lemuenSkillIds.includes(skill)) return `<details class="bond-parameters" id="lemuen-parameters">
+    <summary>可改参数<i class="chevron" aria-hidden="true"></i></summary>
+    <div class="bond-parameter-list">
+      ${skill !== 'skchr_lemuen_1' ? `<label class="bond-parameter"><span class="bond-name">开技前在场</span>
+        <span class="bond-control bond-value"><input id="lemuen-field-seconds" type="number" min="0" max="${lemuenLimits.fieldSeconds}"
+          step="any" placeholder="自动" value="${scenario.lemuenFieldSeconds ?? ''}"><span aria-hidden="true">秒</span></span></label>` : ''}
+      ${scenario.operator === 'chess_char_6_18_a' ? `<label class="bond-parameter"><span class="bond-name">迅捷层数</span>
+        <span class="bond-control bond-value"><input id="lemuen-swift-stacks" type="number" min="0" max="${lemuenLimits.swiftStacks}"
+          step="1" value="${scenario.lemuenSwiftStacks}"><span aria-hidden="true">层</span></span></label>` : ''}
+      ${conditionField('lemuen-wanted', 'Boss 持续处于拉特兰攻击范围', scenario.lemuenWanted)}
+    </div>
+  </details>`
+
+  const fields = [
+    skill === 'skchr_svrash_1' ? conditionField('silverash-melee', '使用近战攻击', scenario.silverashMelee) : '',
+    moduleId === 'uniequip_002_huang' ? conditionField('huang-blocked', '本体持续阻挡 Boss', scenario.huangBlocked) : '',
+    moduleId === 'uniequip_003_huang' ? conditionField('huang-above-half', '本体生命高于 50%', scenario.huangAboveHalf) : '',
+    moduleId === 'uniequip_002_acguad' ? conditionField('sharp-blocked', 'Boss 处于阻挡状态', scenario.sharpBlocked) : '',
+  ].filter(Boolean)
+  return fields.length ? `<details class="bond-parameters" id="direct-attack-parameters">
+    <summary>可改参数<i class="chevron" aria-hidden="true"></i></summary>
+    <div class="bond-parameter-list">${fields.join('')}</div>
+  </details>` : ''
+}
+
 function renderControls() {
   const scenario = current()
   const op = operators[scenario.operator]
@@ -421,6 +587,8 @@ function renderControls() {
   const lapplandSkill = stats.lapplandDrones ? selectedSkill(scenario) : undefined
   const items = worn(scenario)
   const hasScope = items.some(item => item.model === 'scope')
+  const lemuenDistance = scenario.moduleId === 'uniequip_003_lemuen' && scenario.skill !== 'skchr_lemuen_3'
+  const moduleDistance = scenario.tier === 6 && !!modules[scenario.moduleId]?.phases[stats.moduleLevel]?.traitEffects?.[0]?.params.max_dist
   const hasRations = items.some(item => item.model === 'deployment-sp')
   const controls = element('form-controls')
   const bondsOpen = controls.querySelector<HTMLDetailsElement>('#bond-group')?.open ?? true
@@ -448,7 +616,7 @@ function renderControls() {
         Object.keys(op.tiers).map(tier => ({ id: tier, name: `${catalog.roman[Number(tier)]} 阶` }))) : ''}
       ${selectField('skill', '技能', scenario.skill, stats.skillOptions.length ? stats.skillOptions.map(item => ({
         id: item.id, name: item.name, code: item.code,
-        detail: `${item.level} 级${modeledSkills.has(item.id) ? '' : ' · 待建模'}`,
+        detail: `${item.level} 级${hasOutputModel(scenario.operator, item.id, scenario.tier) ? '' : ' · 待建模'}`,
       })) : [{ id: '', name: '无可用技能' }])}
       ${stats.moduleIds.length ? selectField('module', '模组', scenario.moduleId,
         [...stats.moduleIds.map(id => ({ id, name: modules[id].name, detail: `${stats.moduleLevel} 级` })), { id: '', name: '未装备' }]) : ''}
@@ -478,6 +646,9 @@ function renderControls() {
         <label class="blocked-option"><input type="checkbox" id="nearl-sun-hits" ${nearlBlockedBySun || scenario.nearlSunHits ? 'checked' : ''} ${nearlBlockedBySun ? 'disabled' : ''}>耀阳召唤时命中目标</label>` : ''}
       ${morphsSkill ? morphsParameters(morphsSkill, stats, scenario, boss.sleepImmune) : ''}
       ${lapplandSkill ? lapplandParameters(lapplandSkill, scenario, lapplandParametersOpen) : ''}
+      ${scenario.skill.startsWith('skchr_thorn2_') ? thorn2Parameters(scenario) : ''}
+      ${combatConditionParameters(scenario)}
+      ${tierSixParameters(scenario)}
     </section>
     <section class="form-group">
       ${pickerField('boss', '目标', boss.label)}
@@ -486,10 +657,10 @@ function renderControls() {
         <span class="target-stat-tip" tabindex="0" data-tooltip="降低受到的法术伤害。">法抗 <b>${boss.resistance}</b>${icon('info')}</span>
         <span>最大生命 <b>${boss.hp > 0 ? integer.format(boss.hp) : '—'}</b></span>
       </div>
-      ${hasScope ? `<label class="effect-parameter">
+      ${hasScope || lemuenDistance || moduleDistance ? `<label class="effect-parameter">
         <span>目标中心距离（格）</span>
         <input id="target-distance" type="number" min="0" step="any" inputmode="decimal"
-          value="${scenario.targetDistance ?? ''}" placeholder="默认触发狙击镜">
+          value="${scenario.targetDistance ?? ''}" placeholder="${hasScope ? '默认触发狙击镜' : moduleDistance ? '默认最短距离' : '默认 1 格'}">
       </label>` : ''}
     </section>
     <details id="bond-group"${bondsOpen ? ' open' : ''}>
@@ -596,7 +767,32 @@ function renderDamageEvents() {
 
 damageEventDetails.addEventListener('toggle', renderDamageEvents)
 
-function updateResult() {
+function updateDps(value: number | null, animate: boolean) {
+  cancelDpsTransition?.()
+  cancelDpsTransition = undefined
+  const from = displayedDps
+  const number = document.getElementById('dps-number')
+  const mobile = element('mobile-dps')
+  element('mobile-dps-reading').textContent = value === null ? '—' : dps.format(value)
+
+  function show(current: number | null) {
+    displayedDps = current
+    const label = current === null ? '—' : dps.format(current)
+    if (number) number.textContent = label
+    mobile.textContent = label
+  }
+
+  if (!animate || value === null || from === null || from === value) {
+    show(value)
+    return
+  }
+  show(from)
+  cancelDpsTransition = easeOutTransition(220, progress => {
+    show(progress === 1 ? value : interpolate(from, value, progress))
+  })
+}
+
+function updateResult(animate: boolean) {
   const scenario = current()
   const a = calculate(state.a)
   const b = state.b ? calculate(state.b) : null
@@ -642,13 +838,13 @@ function updateResult() {
     const bonus = scenario.carrionStacks * carrionStrategy.attackPerStack * 100
     element('carrion-attack').textContent = `攻击力 +${number.format(bonus)}%`
   }
-  element('mobile-dps').textContent = result ? dps.format(result.dps) : '—'
   const breakdown = element('damage-caption').closest('details')!
   element('result-charts').hidden = breakdown.hidden = result === null
   if (!result) {
     const reasons = unavailable(scenario).join('、')
-    element('summary').innerHTML = `<p class="dps-value">— <small>DPS</small></p>
+    resultSummary.innerHTML = `<p class="dps-value">— <small>DPS</small></p>
       <p class="result-note">${escape(reasons)}的伤害机制待建模。</p>`
+    updateDps(null, false)
     element('legend').textContent = ''
     element('dps-legend').hidden = true
     renderDamageChart([])
@@ -659,10 +855,11 @@ function updateResult() {
     return
   }
   const comparing = a !== null && b !== null
-  element('summary').innerHTML = `
-    <p class="dps-value" id="dps-value">${dps.format(result.dps)} <small>DPS</small></p>
+  resultSummary.innerHTML = `
+    <span class="visually-hidden">${dps.format(result.dps)} DPS</span>
+    <p class="dps-value" id="dps-value" aria-hidden="true"><span id="dps-number"></span> <small>DPS</small></p>
     <div class="metrics">
-      ${metric(skill && isAttackCycle(skill.id)
+      ${metric(result.observationWindow || skill && isAttackCycle(skill.id)
         ? `${number.format(result.window)} 秒总伤` : '技能总伤', integer.format(result.total))}
       ${result.waveIntervals ? metric('簇火波次', integer.format(result.shots), '波')
         : metric(skill && lapplandSkillIds.includes(skill.id) ? '本体出手' : '出手次数', integer.format(result.shots), '次')}
@@ -672,41 +869,45 @@ function updateResult() {
     </div>
     ${comparing ? comparison(a, b) : ''}
   `
+  updateDps(result.dps, animate)
   const legend = comparing ? '<span class="legend-item"><i></i>方案 A</span><span class="legend-item alt"><i></i>方案 B</span>' : ''
-  element('legend').innerHTML = legend || `<span>${result.window} 秒</span>`
+  const resultWindow = number.format(result.window)
+  element('legend').innerHTML = legend || `<span>${resultWindow} 秒</span>`
   element('dps-legend').innerHTML = legend
   element('dps-legend').hidden = !comparing
   const results = comparing ? [a, b] : [result]
-  renderDamageChart(results)
-  renderDpsChart(results)
-  element('damage-caption').textContent = `${result.window} 秒 · ${bossFps} 逻辑帧/秒`
+  renderDamageChart(results, animate)
+  renderDpsChart(results, animate)
+  element('damage-caption').textContent = `${resultWindow} 秒 · ${bossFps} 逻辑帧/秒`
   element('damage-rows').innerHTML = result.rows.length ? `<table aria-label="伤害明细">
     <thead><tr><th scope="col">来源</th><th scope="col">类型</th><th scope="col">命中段数</th><th scope="col">伤害合计</th></tr></thead>
     <tbody>${result.rows.map(row => `<tr><th scope="row">${row.label}</th><td>${row.type}</td><td>${number.format(row.hits)}</td><td>${number.format(row.total)}</td></tr>`).join('')}</tbody>
   </table>` : '<p class="empty">这个窗口没有计入伤害。</p>'
-  const next = result.waveIntervals ? '簇火生成间隔固定'
+  const next = skill?.id === 'skchr_lemuen_2' ? 'Boss 被通缉后逐发瞄准'
+    : result.waveIntervals ? '簇火生成间隔固定'
     : result.fixedTiming ? '技能命中节奏固定'
-    : result.changingSpeed ? '攻速随盟约计时变化'
+    : result.changingSpeed ? '窗口内出手节奏会变化'
     : result.nextSpeed === null ? '当前已达模型最快档' : `下个出手档还差 ${number.format(result.nextSpeed - result.speed)} 攻速`
   const opening = result.firstReadySeconds === undefined ? '' : ` · 预计首次开技 ${number.format(result.firstReadySeconds)} 秒`
-  element('result-note').textContent = `局内攻速 ${number.format(result.speed)} · ${next}${opening}${result.phaseReduction ? ' · 已计入低血量减伤' : ''}`
+  const approximation = skill && scenario.tier === 6 && hasTierSixModel(scenario.operator, skill.id)
+    ? ' · 部分命中间隔和概率按模型估算' : ''
+  element('result-note').textContent = `局内攻速 ${number.format(result.speed)} · ${next}${opening}${result.phaseReduction ? ' · 已计入低血量减伤' : ''}${approximation}`
 }
 
-function renderResult(animate = false) {
-  const fromHeight = animate && allowMotion.matches ? resultContent.getBoundingClientRect().height : null
-  resultAnimation?.cancel()
-  resultAnimation = undefined
-  updateResult()
-  if (fromHeight === null) return
+function renderResult(requestMotion = false) {
+  const animate = requestMotion && allowMotion.matches
+  const fromHeight = animate ? resultSummary.getBoundingClientRect().height : 0
+  summaryHeightAnimation?.cancel()
+  summaryHeightAnimation = undefined
+  updateResult(animate)
+  if (fromHeight <= 0) return
 
-  const toHeight = resultContent.getBoundingClientRect().height
-  const start: Keyframe = { opacity: .58, transform: 'translateY(4px)' }
-  const end: Keyframe = { opacity: 1, transform: 'translateY(0)' }
-  if (fromHeight !== toHeight) {
-    Object.assign(start, { height: `${fromHeight}px`, overflow: 'clip' })
-    Object.assign(end, { height: `${toHeight}px`, overflow: 'clip' })
-  }
-  resultAnimation = resultContent.animate([start, end], { duration: 200, easing: 'cubic-bezier(.22,.8,.32,1)' })
+  const toHeight = resultSummary.getBoundingClientRect().height
+  if (Math.abs(fromHeight - toHeight) < 1) return
+  summaryHeightAnimation = resultSummary.animate([
+    { height: `${fromHeight}px`, overflow: 'clip' },
+    { height: `${toHeight}px`, overflow: 'clip' },
+  ], { duration: 220, easing: 'cubic-bezier(.33,.67,.67,1)' })
 }
 
 function collapseModuleField(field: HTMLElement, height: number, marginBlockStart: string) {
@@ -1473,6 +1674,27 @@ function updateParameterInput(input: HTMLInputElement, commit = false) {
     if (commit) input.value = String(scenario.targetDistance ?? '')
     return
   }
+  if (input.id === 'lemuen-field-seconds' || input.id === 'lemuen-swift-stacks') {
+    const fieldSeconds = input.id === 'lemuen-field-seconds'
+    if (input.validity.valid && (fieldSeconds || input.value !== '')) {
+      if (fieldSeconds) scenario.lemuenFieldSeconds = input.value === '' ? null : input.valueAsNumber
+      else scenario.lemuenSwiftStacks = input.valueAsNumber
+      renderResult()
+    }
+    if (commit) input.value = String((fieldSeconds ? scenario.lemuenFieldSeconds : scenario.lemuenSwiftStacks) ?? '')
+    return
+  }
+  const timedCondition = input.id === 'six-incoming' ? 'sixIncomingInterval'
+    : input.id === 'six-contacts' ? 'sixContacts' : input.id === 'six-self-hp' ? 'sixSelfHp'
+    : input.id === 'six-flow-attack' ? 'sixFlowAttack' : input.id === 'six-flow-interval' ? 'sixFlowInterval' : undefined
+  if (timedCondition) {
+    if (input.validity.valid && Number.isFinite(input.valueAsNumber)) {
+      scenario[timedCondition] = input.valueAsNumber
+      renderResult()
+    }
+    if (commit) input.value = String(scenario[timedCondition])
+    return
+  }
   if (input.id === 'active-bond-kinds') {
     if (input.validity.valid) {
       scenario.activeBondKinds = input.value === '' ? null : input.valueAsNumber
@@ -1554,10 +1776,27 @@ app.addEventListener('change', event => {
     renderResult()
     return
   }
+  if (input.id === 'six-contact') {
+    current().sixContacts = input.checked ? 1 : 0
+    renderResult()
+    return
+  }
   const condition = input.id === 'surtr-blocked' ? 'surtrBlocked'
     : input.id === 'pallas-blocked' ? 'pallasBlocked'
     : input.id === 'pallas-front-ally' ? 'pallasFrontAlly'
-    : input.id === 'nearl-sun-hits' ? 'nearlSunHits' : undefined
+    : input.id === 'nearl-sun-hits' ? 'nearlSunHits'
+    : input.id === 'thorn2-nearby-ally' ? 'thorn2NearbyAlly'
+    : input.id === 'thorn2-doubled-speed' ? 'thorn2DoubledSpeed'
+    : input.id === 'thorn2-alchemy-hits' ? 'thorn2AlchemyHits'
+    : input.id === 'silverash-melee' ? 'silverashMelee'
+    : input.id === 'huang-blocked' ? 'huangBlocked'
+    : input.id === 'huang-above-half' ? 'huangAboveHalf'
+    : input.id === 'sharp-blocked' ? 'sharpBlocked'
+    : input.id === 'lemuen-wanted' ? 'lemuenWanted'
+    : input.id === 'six-blocked' ? 'sixBlocked'
+    : input.id === 'six-companion' ? 'sixCompanion'
+    : input.id === 'six-special' ? 'sixSpecial'
+    : input.id === 'six-flow-arts' ? 'sixFlowArts' : undefined
   if (condition) {
     current()[condition] = input.checked
     renderResult()
@@ -1616,8 +1855,8 @@ window.addEventListener('hashchange', () => {
 })
 
 const screenshotTrigger = element<HTMLButtonElement>('screenshot-import-button')
-// 入口在分享面板里，先收起面板再弹对话框，关闭时焦点才不会被带进隐藏区域。
-screenshotTrigger.addEventListener('click', () => setHeaderPanel('share', false))
+// 先把焦点移到页眉按钮，让对话框关闭时能回到可见的入口。
+screenshotTrigger.addEventListener('click', () => setHeaderPanel('share', false, true))
 
 mountScreenshotImport(app, [screenshotTrigger], current, (scenario, selection) => {
   if (scenario !== state.a && scenario !== state.b) {
@@ -1630,7 +1869,7 @@ mountScreenshotImport(app, [screenshotTrigger], current, (scenario, selection) =
   if (changed) selectOperator(scenario, selection.operator)
   scenario.tier = selection.tier
   updateProfile(scenario, changed || changedPhase)
-  Object.assign(scenario.bondSettings, selection.bonds)
+  scenario.bondSettings = selection.bonds
   refresh()
   showNotice('已应用截图配置')
 })
