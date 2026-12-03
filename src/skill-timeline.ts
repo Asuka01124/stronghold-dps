@@ -1,17 +1,39 @@
-export type TimelineHit = {
+import type { DamageType, RawDamageProc } from './damage'
+import type { ElementKind } from './elemental-state'
+
+export type TimelineDamage = {
+  weight?: number
+  proc?: RawDamageProc
+  skillHit?: boolean
+  injury?: { kind: ElementKind; ratio: number; basis: 'attack' | 'dealt' | 'flat' }
+  bonusDuringBurst?: { kind: ElementKind; scale: number }
+  convertDuringBurst?: ElementKind
+  burstDot?: { kind: ElementKind; scale: number; interval: number }
+  hpRawRatio?: number
+  weakerDefense?: boolean
+  flatInjury?: boolean
+  fixedArtsIgnore?: number
+}
+
+export type TimelineHit = TimelineDamage & {
   frame: number
   label: string
-  type: '物理' | '法术'
+  type: DamageType
   scale: number
+  flatRaw?: number
   snapshotFrame?: number
+  attackBonus?: number
   defenseIgnore?: number
   defenseIgnoreChance?: number
   fixedDefenseIgnore?: number
   damageMultiplier?: number
+  noSource?: boolean
+  independentAttack?: boolean
 }
 
 export type SkillTimeline = {
   lastFrame: number
+  expectedLastFrame?: number
   attackFrames: number[]
   hits: TimelineHit[]
   fixedTiming?: boolean

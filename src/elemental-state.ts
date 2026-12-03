@@ -10,18 +10,20 @@ const rules = {
 export type ElementKind = keyof typeof rules
 export type ElementBurst = { kind: ElementKind; label: string; frame: number; until: number }
 
-export function createElementalState(target: Target, fps: number, breakRecovery = 0) {
+export function createElementalState(target: Target, fps: number, breakRecovery = 0, startingElement?: ElementKind) {
   const threshold = target.kind === 'boss' ? 2000 : 1000
   const injuryScale = Math.max(0, 1 - (target.epResistance ?? 0) / 100)
   const progress = new Map<ElementKind, number>()
   const bursts: ElementBurst[] = []
-  let current: ElementBurst | undefined
+  let current: ElementBurst | undefined = startingElement ? {
+    kind: startingElement, label: rules[startingElement].label, frame: 0, until: Math.round(rules[startingElement].seconds * fps),
+  } : undefined
   let defenseLoss = 0
 
   const activeAt = (frame: number) => current && frame >= current.frame && frame < current.until ? current.kind : undefined
 
   return {
-    bursts, activeAt,
+    bursts, activeAt, activeUntil: (frame: number) => activeAt(frame) ? current?.until ?? frame : frame,
     resistanceLossAt: (frame: number) => activeAt(frame) === 'burn' ? rules.burn.resistanceLoss : 0,
     get defenseLoss() { return defenseLoss },
     accumulate(frame: number, kind: ElementKind, amount: number) {

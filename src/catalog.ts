@@ -4,6 +4,10 @@ import { periodicSkillIds } from './periodic-skills'
 import { morphsSkillIds } from './morphs'
 import { lapplandSkillIds } from './lappland'
 import { logosSkillIds } from './logos'
+import { thorn2SkillIds } from './thorn2'
+import { guardTimelineSkills } from './guard-timelines'
+import { lemuenSkillIds } from './lemuen'
+import { hasTierSixModel } from './tier-six'
 
 export type Skill = {
   id: string; code: string; name: string; level: number; description: string; duration: number
@@ -21,8 +25,10 @@ export type Profile = {
   position: string
   instructorAttackScale?: number
   morphsToken?: { attack: number; interval: number }
+  summons?: Record<string, { name: string; attack: number; interval: number }>
   lapplandDrones?: Record<string, number>
   logos?: { bondIds: string[]; stacksPerBonus: number; speedPerBonus: number }
+  lemuen?: { stacksPerBonus: number; attackPerBonus: number }
   attack: number; defense: number; hp: number; resistance: number; interval: number; speed: number
   attackMultiplier: number; trait: string
   talents: { id: string; name: string; description: string; params: Record<string, number | string> }[]
@@ -68,6 +74,7 @@ type Catalog = {
   version: DataVersion
   bossVersion?: DataVersion
   bondVersion?: DataVersion
+  tierSixVersion?: DataVersion
   roman: string[]; operators: Record<string, Operator>; targets: Record<string, Target>
   targetGroups: Record<string, { name: string; targets: string[] }>
   gear: Record<string, Gear>; modules: Record<string, Module>; bonds: Record<string, Bond>
@@ -96,8 +103,13 @@ export const strategies = Object.fromEntries(
 export const modeledSkills = new Set([
   'skchr_acrbot_1', 'skchr_wisdel_1', 'skchr_wisdel_2', 'skchr_wisdel_3', 'skchr_heyak_2', 'skchr_amgoat_3', 'skchr_oxi_3',
   'skchr_irene_2', 'skchr_irene_3', 'skchr_surtr_2', 'skchr_surtr_3', 'skchr_blkkgt_2', 'skchr_blkkgt_3',
-  ...basicAttackSkills, ...periodicSkillIds, ...morphsSkillIds, ...lapplandSkillIds, ...logosSkillIds,
+  ...basicAttackSkills, ...periodicSkillIds, ...morphsSkillIds, ...lapplandSkillIds, ...logosSkillIds, ...thorn2SkillIds,
+  ...guardTimelineSkills, ...lemuenSkillIds,
 ])
+
+export function hasOutputModel(operator: string, skill: string, tier: number) {
+  return modeledSkills.has(skill) || (tier === 6 && hasTierSixModel(operator, skill))
+}
 type BondUpgrade = { count: number; label?: string }
 
 const stead = bonds.steadShip.values!

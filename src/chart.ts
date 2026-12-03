@@ -1,4 +1,5 @@
 import { bossFps, type Point, type Result } from './calculator'
+import { easeOutTransition, interpolate } from './result-motion'
 
 type Layout = { left: number; right: number; bottom: number }
 type Series = { window: number; points: Point[] }
@@ -29,6 +30,19 @@ function atTime(points: Point[], time: number): number {
   return points[low].total
 }
 
+function alignPoints(from: Point[], to: Point[], stepped: boolean) {
+  const times = [...new Set([...from.map(point => point.time), ...to.map(point => point.time)])].sort((a, b) => a - b)
+  const points = times.map(time => {
+    const total = atTime(from, time)
+    return { time, total, from: total, to: atTime(to, time) }
+  })
+  // 累计伤害可能在 0 秒有垂直跳变，保留跳变前的起点。
+  if (stepped && times[0] === 0) {
+    points.unshift({ time: 0, total: from[0].total, from: from[0].total, to: to[0].total })
+  }
+  return points
+}
+
 function recentDps({ points, window }: Result): Point[] {
   const lastFrame = Math.round(window * bossFps)
   // 用帧序号计算一秒前的时间，确保恰好离开窗口的命中被扣除。
@@ -45,10 +59,20 @@ function recentDps({ points, window }: Result): Point[] {
 
 export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement, reading: HTMLElement, mode: 'damage' | 'dps') {
   let series: Series[] = []
+  let displayedSeries: Series[] = []
   let layout: Layout | null = null
   let hover: number | null = null
   let duration = 1
   let ceiling = niceCeiling(0)
+  let displayedCeiling = ceiling
+  let cancelTransition: (() => void) | undefined
+
+  function finishTransition() {
+    cancelTransition?.()
+    cancelTransition = undefined
+    displayedSeries = series
+    displayedCeiling = ceiling
+  }
 
   function draw() {
     const ctx = canvas.getContext('2d')
@@ -56,25 +80,28 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement, read
     const height = canvas.clientHeight
     if (!ctx || width < 1 || height < 1) return
     const dpi = Math.min(devicePixelRatio || 1, 2)
-    canvas.width = Math.round(width * dpi)
-    canvas.height = Math.round(height * dpi)
-    ctx.scale(dpi, dpi)
+    const bufferWidth = Math.round(width * dpi), bufferHeight = Math.round(height * dpi)
+    if (canvas.width !== bufferWidth) canvas.width = bufferWidth
+    if (canvas.height !== bufferHeight) canvas.height = bufferHeight
+    ctx.setTransform(dpi, 0, 0, dpi, 0, 0)
+    ctx.clearRect(0, 0, width, height)
+    ctx.lineWidth = 1
     const { fontSize, fontFamily } = getComputedStyle(canvas)
     const labelSize = parseFloat(fontSize)
     ctx.font = `${fontSize} ${fontFamily}`
-    const labels = Array.from({ length: 4 }, (_, index) => compact(ceiling * index / 3))
+    const labels = Array.from({ length: 4 }, (_, index) => compact(displayedCeiling * index / 3))
     const left = Math.ceil(Math.max(56, ...labels.map(label => ctx.measureText(label).width + 16)))
     const top = Math.ceil(labelSize / 2) + 4, right = width - 12, bottom = height - labelSize - 15
     if (right <= left) return
     layout = { left, right, bottom }
     const x = (t: number) => left + (right - left) * t / duration
-    const y = (v: number) => bottom - (bottom - top) * v / ceiling
+    const y = (v: number) => bottom - (bottom - top) * v / displayedCeiling
 
     ctx.fillStyle = '#737373'
     ctx.textBaseline = 'middle'
     ctx.textAlign = 'right'
     labels.forEach((label, index) => {
-      const py = y(ceiling * index / 3)
+      const py = y(displayedCeiling * index / 3)
       ctx.strokeStyle = '#e4e6e2'
       ctx.beginPath()
       ctx.moveTo(left, py)
@@ -99,14 +126,15 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement, read
     const drawLine = (points: Point[]) => {
       let previous = points[0]
       ctx.moveTo(x(previous.time), y(previous.total))
-      for (const point of points.slice(1)) {
+      for (let index = 1; index < points.length; index++) {
+        const point = points[index]
         if (mode === 'damage') ctx.lineTo(x(point.time), y(previous.total))
         ctx.lineTo(x(point.time), y(point.total))
         previous = point
       }
     }
 
-    series.forEach(({ points }, index) => {
+    displayedSeries.forEach(({ points }, index) => {
       ctx.beginPath()
       drawLine(points)
       ctx.strokeStyle = index === 0 ? '#494949' : '#949494'
@@ -130,6 +158,7 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement, read
 
   function show(time: number) {
     if (!layout || !series.length || time === hover) return
+    finishTransition()
     hover = time
     const values = series.map(({ points, window }, index) => {
       const prefix = series.length > 1 ? `${index === 0 ? 'A' : 'B'} ` : ''
@@ -173,13 +202,37 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement, read
     show(Math.min(duration, Math.max(0, times[event.key])))
     reading.textContent = tooltip.textContent
   })
-  return (next: Result[]) => {
+  return (next: Result[], animate = false) => {
+    cancelTransition?.()
+    cancelTransition = undefined
     series = next.map(result => ({ window: result.window, points: mode === 'dps' ? recentDps(result) : result.points }))
     duration = Math.max(1, ...series.map(item => item.window))
     ceiling = niceCeiling(Math.max(0, ...series.flatMap(item => item.points.map(point => point.total))))
     hover = null
     tooltip.hidden = true
     reading.textContent = ''
+    if (animate && series.length > 0 && series.length === displayedSeries.length &&
+        series.every((item, index) => item.window === displayedSeries[index].window)) {
+      const morph = series.map(({ window, points }, index) => ({
+        window, points: alignPoints(displayedSeries[index].points, points, mode === 'damage'),
+      }))
+      const fromCeiling = displayedCeiling
+      if (fromCeiling !== ceiling || morph.some(({ points }) => points.some(point => point.from !== point.to))) {
+        cancelTransition = easeOutTransition(260, progress => {
+          if (progress === 1) finishTransition()
+          else {
+            for (const { points } of morph) {
+              for (const point of points) point.total = interpolate(point.from, point.to, progress)
+            }
+            displayedSeries = morph
+            displayedCeiling = interpolate(fromCeiling, ceiling, progress)
+          }
+          draw()
+        })
+        return
+      }
+    }
+    finishTransition()
     draw()
   }
 }

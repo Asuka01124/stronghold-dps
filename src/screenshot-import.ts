@@ -1,6 +1,7 @@
 import './screenshot-import.css'
-import { defaultBond, type BondSetting, type Scenario } from './calculator'
+import type { BondSetting, Scenario } from './calculator'
 import { bonds, modeledBonds, operators } from './catalog'
+import { planScreenshotBonds } from './screenshot-bonds'
 import type { ScreenshotBond, ScreenshotCard } from './screenshot-layout'
 
 export type ScreenshotSelection = {
@@ -21,24 +22,6 @@ async function readImageBytes(file: File) {
   })
   if (!bytes.byteLength) throw new Error('选中的文件内容为空。请先将图片另存到本机，再重新选取。')
   return new Blob([bytes], { type: file.type })
-}
-
-function bondCount(id: string, previous: Scenario['bondSettings']) {
-  return previous[id]?.count ?? defaultBond(id).count
-}
-
-function importedBonds(recognized: ScreenshotBond[], previous: Scenario['bondSettings']): Record<string, BondSetting> {
-  const stacksById = new Map<string, number | null>()
-  for (const { id, stacks } of recognized) {
-    if (id && modeledBonds.has(id)) stacksById.set(id, stacksById.has(id) ? null : stacks)
-  }
-
-  const settings: Record<string, BondSetting> = {}
-  for (const [id, stacks] of stacksById) {
-    if (stacks === null) continue
-    settings[id] = { stacks, count: bondCount(id, previous) }
-  }
-  return settings
 }
 
 export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[], getTarget: () => Scenario,
@@ -73,8 +56,13 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
             </div>
           </section>
           <section aria-labelledby="ocr-bond-title">
-            <h3 id="ocr-bond-title">盟约</h3>
-            <dl class="ocr-bonds bond-parameters bond-parameter-list"></dl>
+            <h3 id="ocr-bond-title">应用后的盟约</h3>
+            <label class="ocr-keep-bonds"><input type="checkbox">保留原方案中的其他盟约</label>
+            <div class="ocr-bond-preview" aria-live="polite">
+              <dl class="ocr-bonds bond-parameters bond-parameter-list"></dl>
+              <p class="ocr-bond-empty" hidden>应用后无已启用的盟约。</p>
+              <p class="ocr-bond-skipped" hidden></p>
+            </div>
           </section>
         </div>
       </div>
@@ -98,7 +86,10 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
   const message = dialog.querySelector<HTMLElement>('.ocr-message')!
   const results = dialog.querySelector<HTMLElement>('.ocr-results')!
   const cardList = dialog.querySelector<HTMLElement>('.ocr-cards')!
+  const keepBonds = dialog.querySelector<HTMLInputElement>('.ocr-keep-bonds input')!
   const bondList = dialog.querySelector<HTMLElement>('.ocr-bonds')!
+  const bondEmpty = dialog.querySelector<HTMLElement>('.ocr-bond-empty')!
+  const bondSkipped = dialog.querySelector<HTMLElement>('.ocr-bond-skipped')!
   const profile = dialog.querySelector<HTMLElement>('.ocr-profile')!
   const phaseLabel = profile.querySelector<HTMLElement>('.ocr-phase')!
   const tierLabel = profile.querySelector<HTMLElement>('.ocr-tier')!
@@ -110,6 +101,7 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
   let cards: MatchedCard[] = []
   let activeCard: SelectedCard | undefined
   let recognizedBonds: ScreenshotBond[] = []
+  let appliedBonds: ScreenshotSelection['bonds'] = {}
 
   function showMessage(text: string, error = false) {
     message.textContent = text
@@ -121,10 +113,12 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
     results.hidden = footer.hidden = profile.hidden = submit.disabled = true
     cardList.replaceChildren()
     bondList.replaceChildren()
+    keepBonds.checked = false
     phaseLabel.textContent = tierLabel.textContent = ''
     cards = []
     activeCard = undefined
     recognizedBonds = []
+    appliedBonds = {}
   }
 
   function drawCards(portraitUrl: PortraitUrl) {
@@ -148,30 +142,43 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
   }
 
   function drawBonds() {
-    bondList.replaceChildren(...recognizedBonds.map(({ id, stacks }) => {
+    const { settings, retained, skipped } = planScreenshotBonds(recognizedBonds, target.bondSettings, keepBonds.checked)
+    appliedBonds = settings
+    const entries = Object.entries(settings)
+    bondEmpty.hidden = entries.length > 0
+    const skippedNames = [...new Set(skipped.map(id => (id && bonds[id]?.name) || '未识别盟约'))]
+    bondSkipped.hidden = skippedNames.length === 0
+    bondSkipped.textContent = skippedNames.length ? `未从截图应用（${skippedNames.join('、')}）` : ''
+    bondList.replaceChildren(...entries.map(([id, { stacks, count }]) => {
       const row = document.createElement('div')
       row.className = 'ocr-bond-row bond-parameter'
       const name = document.createElement('dt')
       name.className = 'ocr-bond-name bond-name'
-      const icon = id && bondIcons[`./data/ocr/bond-icons/${id}.png`]
+      const icon = bondIcons[`./data/ocr/bond-icons/${id}.png`]
       if (icon) {
         const image = new Image(24, 24)
         image.src = icon
         image.alt = ''
         name.append(image)
       }
-      name.append((id && bonds[id]?.name) || '未识别盟约')
+      name.append(bonds[id].name)
+      if (retained.has(id)) {
+        const source = document.createElement('small')
+        source.textContent = '沿用'
+        name.append(source)
+      }
       const values = document.createElement('dd')
       values.className = 'ocr-bond-values'
-      const layers = document.createElement('span')
-      layers.className = 'bond-control'
-      layers.textContent = stacks === null ? '未识别' : `${stacks} 层`
-      values.append(layers)
-      if (id && modeledBonds.has(id)) {
-        const count = document.createElement('span')
-        count.className = 'bond-control'
-        count.textContent = `${bondCount(id, target.bondSettings)} 人`
-        values.append(count)
+      const { stacks: defaultStacks, upgrade, toggle } = modeledBonds.get(id)!
+      const labels = []
+      if (defaultStacks !== undefined || toggle?.stacks !== undefined) labels.push(`${stacks} 层`)
+      if (upgrade) labels.push(count >= upgrade.count ? upgrade.label ?? `${upgrade.count} 人进阶` : '基础')
+      if (toggle?.count !== undefined) labels.push(`${count} 人档`)
+      for (const label of labels) {
+        const badge = document.createElement('span')
+        badge.className = 'bond-control'
+        badge.textContent = label
+        values.append(badge)
       }
       row.append(name, values)
       return row
@@ -210,7 +217,7 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
       recognizedBonds = report.bonds
       drawCards(portraits.value)
       drawBonds()
-      showMessage(digits.status === 'rejected' ? '部分盟约层数未能读取，应用时保留这些盟约的现有设置。' : '', digits.status === 'rejected')
+      showMessage(digits.status === 'rejected' ? '盟约层数识别未完成，请核对应用预览。' : '', digits.status === 'rejected')
       results.hidden = footer.hidden = false
       dialog.querySelector('.ocr-body')?.scrollTo(0, 0)
     } catch (error) {
@@ -282,11 +289,12 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
     profile.hidden = false
     submit.disabled = false
   })
+  keepBonds.addEventListener('change', drawBonds)
   form.addEventListener('submit', event => {
     event.preventDefault()
     if (submit.disabled || !activeCard) return
     const { operator, tier, elite } = activeCard
-    apply(target, { operator, tier, elite, bonds: importedBonds(recognizedBonds, target.bondSettings) })
+    apply(target, { operator, tier, elite, bonds: appliedBonds })
     dialog.close()
   })
 

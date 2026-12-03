@@ -15,7 +15,7 @@ npm run dev
 
 网站内置「卫戍协议·规程·序列Ⅰ」的固定与自选干员、技能、模组、装备、盟约、策略和敌人。技能选择器会标出待建模项，当前覆盖也可由下方的命令查询。展开伤害明细中的「逐击记录」，可以查看每次结算的时点、原始伤害、防抗后伤害和计入值。
 
-在页眉「分享与导入」面板里选择「从战绩截图识别」，也可以直接把战绩图拖进页面或按 Ctrl + V 粘贴，从森空岛战绩图识别干员和盟约。弹窗显示识别到的盟约名称和层数。点选识别出的干员，再点击「应用配置」，即可将干员、阶级、状态和识别出的盟约层数带入当前方案。盟约人数沿用方案设置，新导入的盟约使用默认人数。截图在浏览器内处理，识别资源按需加载。
+在页眉「分享与导入」面板里选择「从战绩截图识别」，也可以直接把战绩图拖进页面或按 Ctrl + V 粘贴。点选识别出的干员后，可预览将用于计算的盟约，再点击「应用配置」更新干员、阶级、状态和盟约。默认按截图替换原有盟约，勾选「保留原方案中的其他盟约」可合并。截图提供盟约层数，同名盟约沿用原有档位，新盟约使用默认档位。截图在浏览器内处理，识别资源按需加载。
 
 盟约数字识别使用 [PaddlePaddle PP-OCRv6 Tiny ONNX](https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx)（Apache 2.0）。盟约匹配特征和展示图标取自 [PRTS 盟约报告](https://prts.wiki/w/卫戍协议·规程/PRTS盟约记录/盟约报告)所收录的游戏图标。干员头像来自 [罗德指数](https://asuka01124.github.io/RhodesIndex/) 采集的 PRTS 头像。导入结果只加载识别出的全尺寸展示素材。游戏素材版权归原权利人所有。
 
@@ -71,14 +71,25 @@ npm run dev
 
 远见把输入作为累计层数，每满 10 层给 2 资金，80 层和 150 层各累计 1 点远见干员购买折扣。逻各斯把已启用的奥术、远见层数相加，每满 3 层分别为初始、精锐状态增加 1、2 攻速。获得干员已经带来的层数由当前输入体现。 [同版本活动表](https://github.com/Kengxxiao/ArknightsGameData/blob/9a71210244df6a1db918b9637a43418c4727a5fd/zh_CN/gamedata/excel/activity_table.json)
 
+Ⅵ 阶引星棘刺使用国服 2.8.01 的固定卡位。一技能统计 30 秒普攻，二技能按一次投掷计算对地持续法伤，三技能按一次围绕区域计算持续法伤与目标防抗削减。二、三技能窗口内同时计入普攻。持续法伤使用投掷时的攻击力，首跳按投掷后 1 秒结算，三技能从基础倍率逐秒提升。可改参数可指定攻击范围内有友方、攻速翻倍和炼金单元是否持续覆盖 Boss。边界感的 115% 只用于投掷快照。技力回复加成与重复投掷用于后续的完整循环计算。 [同版本客户端技能表](https://github.com/Kengxxiao/ArknightsGameData/blob/9a71210244df6a1db918b9637a43418c4727a5fd/zh_CN/gamedata/excel/skill_table.json) [同版本客户端模组表](https://github.com/Kengxxiao/ArknightsGameData/blob/9a71210244df6a1db918b9637a43418c4727a5fd/zh_CN/gamedata/excel/battle_equip_table.json)
+
+Ⅵ 阶蕾缪安的一技能从部署起统计 30 秒的普攻、攻击回技和弹药，二技能在 Boss 被通缉后按剩余生命与防御逐发判断提前开火，通缉未生效时持续普攻。二技能的未通缉预览取 30 秒，生命追踪开启时可在击杀处结束。三技能固定同一 Boss 为轰炸中心，按开技时的弹药数锁定，结束时缓存攻击力，轰炸间隔按 0.3 秒估算。「胜算」的直接射击距离增伤在 1 至 4.5 格间线性估算。精准层数从方案读取，迅捷层数由干员参数提供，用于 Ⅵ 阶卫戍特质。 [同版本客户端技能表](https://github.com/Kengxxiao/ArknightsGameData/blob/9a71210244df6a1db918b9637a43418c4727a5fd/zh_CN/gamedata/excel/skill_table.json) [同版本客户端模组表](https://github.com/Kengxxiao/ArknightsGameData/blob/9a71210244df6a1db918b9637a43418c4727a5fd/zh_CN/gamedata/excel/battle_equip_table.json)
+
+陈的一技能计入双段普攻和「呵斥」，二技能分别计算法术、物理各一段，三技能对地结算十次斩击，二、三技能的动画窗口分别取 1 秒和 3 秒。煌的一技能统计 30 秒攻击回技，二技能统计开启后的 30 秒，三技能在 10 秒内按九次切割和一次尾爆估算。银灰的一技能可指定近战，二技能取 30 秒普攻，三技能使用近战倍率。Sharp 按持续攻击同一个目标叠层，领主·Sharp 结算单 Boss 的本体与模组附伤。Stormeye 按高血线判定额外一击，Pith 结算开场法伤及后续普攻。
+
 ## 模型覆盖与验证
 
 - `npm run model:coverage` 查看赛季目录与现有计算入口的覆盖统计。运行 `node --experimental-vm-modules scripts/model-coverage.mjs --json` 可导出到具体条目、干员面板和技能等级。目录与入口统计用于排期，逐项机制覆盖仍需核验。
+- `node --experimental-vm-modules scripts/model-coverage.mjs --tier 6` 检查全部Ⅵ阶干员与技能的计算入口。加 `--json` 可查看具体条目与各阶段覆盖。多个干员共用同一技能 ID 时，覆盖统计会分别检查每名干员。
 - `npm test` 使用基线领袖血量比对修订 `96d9a9c` 的 42 个计算结果快照，并检查现行领袖配置、同帧结算、技能循环、概率伤害、装备条件与方案码。
+
+Ⅵ阶理论输出按单一 Boss 结算。反击间隔、持续覆盖、额外命中和召唤物数量可以在干员的「可改参数」中填写。持续时间无限的技能通常取 30 秒观察窗口，写明次数的弹药技能按耗弹结算。概率型模组和天赋按期望值估算，缺少客户端时间参数的动作使用估算间隔。部分召唤、位移和范围机制造成的命中次数由场景参数指定。自动测试覆盖初始、精锐、可选模组和代表性目标，实战帧数仍需录像核对。
 
 更新数据时，将整理后的赛季 JSON 目录传给 `node scripts/build-season-data.mjs <数据目录>`，重新生成 `src/data/season.json`。
 
 单独更新领袖时，运行 `node scripts/build-season-data.mjs <数据目录> --boss-only`。页面参考资料会显示领袖配置对应的独立数据版本。
+
+更新 Ⅵ 阶面板、技能和可选模组时，运行 `node scripts/build-season-data.mjs <数据目录> --tier-six-only`。导入会先核对卡位身份，页面参考资料会显示 Ⅵ 阶采用的数据版本。
 
 单独更新主盟约时，运行 `node scripts/build-season-data.mjs <数据目录> --core-bonds-only`。
 
