@@ -8,6 +8,7 @@ import {
 import { bonds, bosses, carrionStrategy, catalog, equipment, hasOutputModel, modeledBonds, modeledStrategies, modules, operators, solidarityStrategy, strategies, type Profile, type Skill } from './catalog'
 import { mountChart } from './chart'
 import { coreBondSettings, type CoreBondSetting } from './core-bonds'
+import { mountGarrisonImport } from './garrison-import'
 import { lapplandLimits, lapplandSkillIds } from './lappland'
 import { lemuenLimits, lemuenSkillIds } from './lemuen'
 import { morphsLimits, morphsTokenLimit } from './morphs'
@@ -38,6 +39,7 @@ const signed = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, signDi
 const paths = {
   mark: '<path d="M10 10H6a4 4 0 1 1 4-4v4Zm4 0V6a4 4 0 1 1 4 4h-4ZM10 14v4a4 4 0 1 1-4-4h4Zm4 0h4a4 4 0 1 1-4 4v-4Z"/>',
   folder: '<path d="M3 6h6l2 2h10v12H3z"/><path d="M3 10h18"/>',
+  scan: '<path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3M6 12h12"/>',
   search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>',
   link: '<path d="M10 13a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7l-1.7 1.7m.4 4.6a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7l1.7-1.7"/>',
@@ -82,10 +84,16 @@ app.innerHTML = `
             <button class="share-button" id="import-compare" type="button" data-action="import-compare">作为对比方案</button>
           </div>
         </div>
-        <div class="share-row share-scan">
+        <div class="share-scan">
+          <button class="share-scan-button" type="button" id="garrison-sync-button" aria-haspopup="dialog">
+            ${icon('scan')}扫码同步战绩
+          </button>
           <button class="share-scan-button" type="button" id="screenshot-import-button" aria-haspopup="dialog">
             <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
             从战绩截图识别<span class="share-scan-hint">拖入图片或 Ctrl + V</span>
+          </button>
+          <button class="share-scan-button" type="button" id="garrison-import-button" aria-haspopup="dialog">
+            ${icon('folder')}从战绩文件导入<span class="share-scan-hint">JSON</span>
           </button>
         </div>
       </div>
@@ -1872,6 +1880,15 @@ mountScreenshotImport(app, [screenshotTrigger], current, (scenario, selection) =
   scenario.bondSettings = selection.bonds
   refresh()
   showNotice('已应用截图配置')
+})
+
+const garrisonTrigger = element<HTMLButtonElement>('garrison-import-button')
+const garrisonSyncTrigger = document.querySelector<HTMLButtonElement>('#garrison-sync-button')
+garrisonTrigger.addEventListener('click', () => setHeaderPanel('share', false, true))
+garrisonSyncTrigger?.addEventListener('click', () => setHeaderPanel('share', false, true))
+mountGarrisonImport(app, garrisonTrigger, garrisonSyncTrigger, element('share-toggle'), current, () => {
+  refresh()
+  showNotice('已应用战绩配置')
 })
 
 refresh()
