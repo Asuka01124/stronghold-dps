@@ -260,7 +260,7 @@ type DamageHit = Pick<DamageRow, 'label' | 'type'> & HitModifiers & TimelineDama
   noSource?: boolean; morphsHit?: MorphsHit; independentAttack?: boolean; restoreSpOnSurvival?: number
 }
 type CombatImpact = DamageHit | { injuryKind: ElementKind; amount: number }
-  | { bondHit: CoreBondHit; independent?: boolean } | { iberiaTick: true } | { logosEcho: true }
+  | { bondHit: CoreBondHit } | { iberiaTick: true } | { logosEcho: true }
   | { lemuenAimStart: number }
 export type Point = { time: number; total: number }
 export type Result = {
@@ -675,9 +675,8 @@ export function calculate(scenario: Scenario): Result | null {
   for (const { frame, scale, snapshotFrame = frame, attackBonus: extra = 0, flatRaw = 0, ...hit } of timeline?.hits ?? []) {
     scheduleHit(frame, { ...hit, raw: (attackAt(snapshotFrame) + baseAttack * extra) * scale + flatRaw })
   }
-  const skillFrames = deploymentWindow || tierSix?.recovery ? 0 : timeline?.lastFrame ?? lastAttackFrame
-  for (const { frame, independent, ...bondHit } of core.periodicHits(lastFrame, skillFrames, attackAt, boss)) {
-    scheduleHit(frame, { bondHit, independent })
+  for (const { frame, ...bondHit } of core.periodicHits(lastFrame, attackAt, boss)) {
+    scheduleHit(frame, { bondHit })
   }
   const opening = basicAttack?.modifiers?.opening
   if (basicAttack?.canAttack && opening) {
@@ -889,9 +888,8 @@ export function calculate(scenario: Scenario): Result | null {
         return
       }
       if ('bondHit' in hit) {
-        const { weight = 1, ...damage } = hit.bondHit
-        add(frame, damage.label, damage.type, damage.raw, weight, hit.independent ? 1 : multiplierAt(frame),
-          { ...damage, independentAttack: hit.independent }, hit.independent)
+        const { label, type, raw, weight = 1 } = hit.bondHit
+        add(frame, label, type, raw, weight, multiplierAt(frame))
         return
       }
       if ('iberiaTick' in hit) {

@@ -22,14 +22,14 @@ test('十个新版主盟约均可启用，六人档和可调条件随方案码�
     return [id, { count: 6, stacks: 40 }]
   }))
   const scenario = sample('chess_char_6_06_a', 'skchr_whitw2_3', '', 0, 0,
-    { bondSettings, coreBonds: { egirAttack: 120, sargonCasts: 2, sargonSand: false, lethaniaBands: 2 } })
+    { bondSettings, coreBonds: { egirAttack: 120, sargonCasts: 2, lethaniaBands: 2, lethaniaBandSeconds: 3.7 } })
   const restored = share.readScenarioCode(share.writeScenarioCode(scenario))
   assert.equal(calculator.activeBondKinds(restored), 10)
   assert.equal(restored.bondSettings.kazimierzShip.count, 6)
   assert.equal(restored.coreBonds.egirAttack, 120)
   assert.equal(restored.coreBonds.sargonCasts, 2)
-  assert.equal(restored.coreBonds.sargonSand, false)
   assert.equal(restored.coreBonds.lethaniaBands, 2)
+  assert.equal(restored.coreBonds.lethaniaBandSeconds, 3.7)
   assert.equal(share.readScenarioCode('SD4A').coreBonds.lethaniaBands, 0)
 })
 
@@ -48,19 +48,36 @@ test('炎的六人档按新版 20% 攻击力施加损伤，并缩短元素爆发
   assert.ok(result.elementalBursts[0].until - result.elementalBursts[0].frame < 8 * 20)
 })
 
-test('萨尔贡叠加同期攻速，新版双种流沙伤害独立结算', () => {
-  const run = (count, coreBonds = { sargonCasts: 2 }) => calculator.calculate(
-    sample('chess_char_6_09_a', 'skchr_mantra_2', 'sargonShip', count, 0, { coreBonds }),
+test('真言保留萨尔贡同期开技的攻速，进阶流沙不计伤害、扣血和奥术减抗', () => {
+  const run = (count, sargonCasts = 2) => calculator.calculate(
+    sample('chess_char_6_09_a', 'skchr_mantra_2', '', 0, 0, {
+      boss: calculator.defaultBoss, trackHp: true,
+      bondSettings: { sargonShip: { count, stacks: 0 }, arcaneShip: { count: 3, stacks: 0 } },
+      coreBonds: { sargonCasts },
+    }),
   )
   const basic = run(3)
   const advanced = run(6)
-  assert.equal(advanced.speed, run(6, { sargonCasts: 0 }).speed + 24)
+  assert.equal(advanced.speed, run(6, 0).speed + 24)
   assert.equal(basic.changingSpeed, true)
-  assert.equal(events(basic, '萨尔贡 · 流沙').length, 0)
-  assert.equal(events(advanced, '萨尔贡 · 流沙')[0].frame, 100)
-  assert.equal(events(advanced, '萨尔贡 · 流沙')[0].raw, 5000)
-  assert.equal(events(advanced, '萨尔贡 · 流沙强化')[0].raw, 1200)
-  assert.equal(events(run(6, { sargonCasts: 2, sargonSand: false }), '萨尔贡 · 流沙').length, 0)
+  assert.ok(advanced.damageEvents.length > 0)
+  assert.deepEqual(advanced, basic)
+  assert.ok(advanced.damageEvents.every(hit => !hit.label.startsWith('萨尔贡 · 流沙')))
+})
+
+test('缇缇二技能无自身伤害时保持零 DPS，旧方案保留同期人数并忽略流沙开关', () => {
+  const scenario = sample('char_4056_titi', 'skchr_titi_2', 'sargonShip', 6, 0, {
+    tier: 6, boss: calculator.defaultBoss, trackHp: true, coreBonds: { sargonCasts: 2 },
+  })
+  const legacy = { ...scenario, coreBonds: { ...scenario.coreBonds, sargonSand: true } }
+  const restored = share.readScenarioCode(share.writeScenarioCode(legacy))
+  assert.equal(restored.coreBonds.sargonCasts, 2)
+  assert.equal(Object.hasOwn(restored.coreBonds, 'sargonSand'), false)
+  const result = calculator.calculate(restored)
+  assert.equal(result.speed, 124)
+  assert.equal(result.shots, 0)
+  assert.equal(result.dps, 0)
+  assert.equal(result.damageEvents.length, 0)
 })
 
 test('谢拉格寒风以新版 25 秒为间隔，并可按给定状态结算冷冻增伤', () => {
@@ -121,15 +138,37 @@ test('伊比利亚持续法伤叠至十层，六人档每层翻倍且不会自�
   near(events(advanced, '伊比利亚 · 持续法伤').at(-1).raw, dots.at(-1).raw * 2)
 })
 
-test('莱塔尼亚小节和乐部能单独计伤，乐部攻速随客户端流失计时结束', () => {
+test('莱塔尼亚计入干员加攻和乐部攻速，召唤物攻击不扣除 Boss 血量', () => {
   const input = sample('chess_char_4_02_a', 'skchr_amgoat_3', 'lethaniaShip', 6, 0,
-    { coreBonds: { lethaniaMeasures: 2, lethaniaBands: 1 } })
+    { boss: calculator.defaultBoss, trackHp: true, coreBonds: { lethaniaBands: 2, lethaniaBandSeconds: 2.5 } })
   const result = calculator.calculate(input)
-  assert.equal(result.speed, calculator.calculate({ ...input, coreBonds: core.defaultCoreBonds }).speed + 20)
+  const noBands = calculator.calculate({ ...input, coreBonds: core.defaultCoreBonds })
+  assert.equal(result.speed, noBands.speed + 40)
+  assert.equal(result.attack, noBands.attack)
   assert.equal(result.changingSpeed, true)
-  const measures = events(result, '莱塔尼亚 · 一个小节')
-  const bands = events(result, '莱塔尼亚 · 一个乐部')
-  assert.deepEqual(Array.from(measures, hit => hit.frame), [60, 60, 120, 120])
-  assert.deepEqual(Array.from(bands, hit => hit.frame), [60, 120])
-  near(bands[0].raw, 950 * 1.3)
+  assert.ok(result.damageEvents.length > 0)
+  assert.deepEqual(new Set(Array.from(result.damageEvents, hit => hit.label)), new Set(Array.from(noBands.damageEvents, hit => hit.label)))
+  near(result.damageEvents.at(-1).remainingHp, catalog.bosses[input.boss].hp - result.total)
+  const config = { settings: input.bondSettings, conditions: input.coreBonds, member: () => true, age: 0, fps: 20 }
+  const model = core.createCoreBondModel(config)
+  near(model.attackBonus, 0.3)
+  assert.equal(model.speedAt(49), 40)
+  assert.equal(model.speedAt(50), 0)
+  assert.equal(model.periodicHits(120, () => 1000, catalog.bosses.trainingDummy).length, 0)
+  const baseTier = core.createCoreBondModel({ ...config, settings: { lethaniaShip: { count: 3, stacks: 0 } } })
+  const otherOperator = core.createCoreBondModel({ ...config, member: () => false })
+  near(baseTier.attackBonus, 0.3)
+  assert.equal(baseTier.speedAt(0), 0)
+  assert.equal(otherOperator.speedAt(0), 0)
+  assert.equal(otherOperator.attackBonus, 0)
+})
+
+test('莱塔尼亚旧方案保留乐部数量和默认时长，丢弃小节数量', () => {
+  const input = sample('chess_char_4_02_a', 'skchr_amgoat_3', 'lethaniaShip', 6)
+  const legacy = { ...input, coreBonds: { ...input.coreBonds, lethaniaMeasures: 2, lethaniaBands: 1 } }
+  delete legacy.coreBonds.lethaniaBandSeconds
+  const restored = share.readScenarioCode(share.writeScenarioCode(legacy))
+  assert.equal(restored.coreBonds.lethaniaBands, 1)
+  assert.equal(restored.coreBonds.lethaniaBandSeconds, 7)
+  assert.equal(Object.hasOwn(restored.coreBonds, 'lethaniaMeasures'), false)
 })

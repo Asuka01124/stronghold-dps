@@ -1,7 +1,7 @@
 import './style.css'
 import { isAttackCycle } from './basic-attacks'
 import {
-  activeBondKinds, bondNumberFields, bossFps, calculate, clamp, defaultBond, example, foresightRewards, maxActiveBondKinds, numberFields,
+  activeBondKinds, bondNumberFields, bossFps, calculate, clamp, defaultBond, example, foresightRewards, hasBond, maxActiveBondKinds, numberFields,
   profile, selectedSkill, selectOperator, slotCount, sourceLinks, unavailable, updateProfile, worn,
   type BondSetting, type Result, type Scenario,
 } from './calculator'
@@ -11,7 +11,7 @@ import { coreBondSettings, type CoreBondSetting } from './core-bonds'
 import { lapplandLimits, lapplandSkillIds } from './lappland'
 import { lemuenLimits, lemuenSkillIds } from './lemuen'
 import { morphsLimits, morphsTokenLimit } from './morphs'
-import { easeOutTransition, interpolate } from './result-motion'
+import { clearNumber, easeOutTransition, interpolate, resultTransitionDuration, stageNumber, type ResultTransition } from './result-motion'
 import { mountHoverTooltips } from './tooltip'
 import { readScenarioCode, writeScenarioCode } from './scenario-share'
 import { hasTierSixModel } from './tier-six'
@@ -102,7 +102,7 @@ app.innerHTML = `
         <dt>自然回技与充能</dt><dd>灰喉、复奏、历阵锐枪芬、瑕光的一技能按 30 秒内的自然回技与出手结算。萨尔贡浓茶提高自然回技，迅捷作战粮在部署时补充技力。</dd>
         <dt>直到终曲</dt><dd>统计复奏开场命中与随后 6 秒内的持续伤害。持续伤害使用开场缓存的攻击力，逐跳读取目标法抗和易伤。</dd>
         <dt>元素损伤</dt><dd>灼燃、凋亡、神经和侵蚀分别积累。普通及精英目标达到 1000 点、领袖达到 2000 点时爆发。爆发冷却期间停止累计，爆发时点可在伤害明细中查看。</dd>
-        <dt>计算范围</dt><dd>技能选择器会标注待建模技能。伤害按当前面板、已选模组和盟约结算。装备精准狙击镜后可输入目标中心距离，留空沿用默认触发。莱塔尼亚只计本体加攻。</dd>
+        <dt>计算范围</dt><dd>技能选择器会标注待建模技能。伤害按当前面板、已选模组和盟约结算。装备精准狙击镜后可输入目标中心距离，留空沿用默认触发。莱塔尼亚计入干员的加攻和乐部在场时获得的攻速。</dd>
         <dt>食腐之蝶</dt><dd>按主输出开技能时已经获得的层数计算，加攻覆盖整个计算窗口。</dd>
         <dt>激活盟约种数</dt><dd>众志合一和佣兵名牌可按当前方案自动统计，也可以手动指定总种数，纳入队友激活的盟约。</dd>
         <dt>辅助干员</dt><dd>可同时选择多位辅助干员，各自按赛季精锐技能的持续时间结算。默认辅助与主输出同时开技能，站位满足生效条件。鼓舞按主输出取攻击力时的技能覆盖结算，易伤按命中时的覆盖结算。铃兰和坚守的通用脆弱取较高值，作用于物理、法术和真实伤害。</dd>
@@ -119,8 +119,22 @@ app.innerHTML = `
       <section class="output" aria-labelledby="result-title">
         <h2 id="result-title">${icon('folder')}理论输出</h2>
         <div id="result-content">
-          <div class="summary" id="summary" aria-live="polite"></div>
-          <div class="result-charts" id="result-charts">
+          <div class="summary" id="summary">
+            <span class="visually-hidden" id="result-reading" aria-live="polite"></span>
+            <p class="dps-value" id="dps-value" aria-hidden="true"><span id="dps-number"></span> <small>DPS</small></p>
+            <p class="result-note" id="result-unavailable" hidden></p>
+            <div class="metrics" id="result-metrics">
+              ${['total', 'shots', 'cadence'].map(key => `<div id="result-metric-${key}"><span></span>
+                <strong><span></span><small></small></strong>
+              </div>`).join('')}
+            </div>
+            <div class="comparison" id="result-comparison" hidden>
+              <div class="comparison-head"><span>方案差值 · B − A</span><strong id="comparison-change"><span></span> DPS<span></span></strong></div>
+              <div class="comparison-values"><span>方案 A <b id="comparison-a"></b></span><span>方案 B <b id="comparison-b"></b></span>
+                <span>出手 <span id="comparison-shots"></span> 次</span></div>
+            </div>
+          </div>
+          <div class="result-size-area" id="result-chart-area"><div class="result-charts" id="result-charts">
             <section class="result-section" aria-labelledby="trend-title">
               <div class="subheading"><h3 id="trend-title">累计伤害</h3><div class="chart-legend" id="legend"></div></div>
               <div class="chart">
@@ -140,18 +154,29 @@ app.innerHTML = `
                 <span class="chart-accessible" id="dps-chart-reading" role="status"></span>
               </div>
             </section>
-          </div>
+          </div></div>
           <span id="chart-keyboard" hidden>用左右方向键查看各时点数值。</span>
-          <details class="result-section breakdown">
+          <div class="result-size-area" id="result-breakdown-area"><details class="result-section breakdown">
             <summary><span class="section-heading-label">伤害明细<span id="damage-caption"></span></span><i class="chevron" aria-hidden="true"></i></summary>
-            <div id="damage-rows"></div>
+            <div id="damage-rows">
+              <table aria-label="伤害明细" id="damage-summary-table">
+                <thead><tr><th scope="col">来源</th><th scope="col">类型</th><th scope="col">命中段数</th><th scope="col">伤害合计</th></tr></thead>
+                <tbody id="damage-summary-rows"></tbody>
+              </table>
+              <p class="empty" id="damage-summary-empty" hidden>这个窗口没有计入伤害。</p>
+            </div>
             <p class="result-note" id="result-note"></p>
             <p class="result-note" id="element-bursts" hidden></p>
             <details id="damage-events">
               <summary>逐击记录<i class="chevron" aria-hidden="true"></i></summary>
-              <div id="damage-event-rows"></div>
+              <div id="damage-event-rows"><div class="damage-event-scroll" id="damage-event-scroll" role="region" aria-label="逐击记录" tabindex="0">
+                <table aria-label="逐击伤害">
+                  <thead><tr><th scope="col">时点</th><th scope="col">来源</th><th scope="col">原始</th><th scope="col">防抗后</th><th scope="col">计入</th></tr></thead>
+                  <tbody id="damage-event-body"></tbody>
+                </table>
+              </div></div>
             </details>
-          </details>
+          </details></div>
         </div>
       </section>
     </div>
@@ -168,11 +193,10 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
 const renderDamageChart = mountChart(element<HTMLCanvasElement>('damage-chart'), element('chart-tooltip'), element('chart-reading'), 'damage')
 const renderDpsChart = mountChart(element<HTMLCanvasElement>('dps-chart'), element('dps-chart-tooltip'), element('dps-chart-reading'), 'dps')
 mountHoverTooltips(app, element('hover-tooltip'))
-const resultSummary = element('summary')
+const resultSizeAreas = ['summary', 'result-chart-area', 'result-breakdown-area'].map(id => element(id))
 const allowMotion = matchMedia('(prefers-reduced-motion: no-preference)')
-let summaryHeightAnimation: Animation | undefined
-let displayedDps: number | null = null
-let cancelDpsTransition: (() => void) | undefined
+let lastOutputKey: string | undefined
+let cancelResultTransition: (() => void) | undefined
 let moduleExitAnimation: Animation | undefined
 allowMotion.addEventListener('change', () => {
   if (!allowMotion.matches) {
@@ -299,15 +323,23 @@ function supportSelection(scenario: Scenario) {
   return scenario.supports.map(id => supports[id].name).join('、')
 }
 
-function coreBondParameter(key: CoreBondSetting, scenario: Scenario, advance: boolean) {
+function showCoreBondParameter(key: CoreBondSetting, scenario: Scenario, advanced: boolean) {
+  const field = coreBondSettings[key]
+  if ('advanced' in field && !advanced) return false
+  if (field.bond !== 'lethaniaShip') return true
+  return hasBond(scenario, field.bond) && (key !== 'lethaniaBandSeconds' || Number(scenario.coreBonds.lethaniaBands) > 0)
+}
+
+function coreBondParameter(key: CoreBondSetting, scenario: Scenario, advanced: boolean) {
   const field = coreBondSettings[key]
   const value = scenario.coreBonds[key]
-  const hidden = 'advanced' in field && !advance ? ' hidden' : ''
+  const hidden = showCoreBondParameter(key, scenario, advanced) ? '' : ' hidden'
+  const step = 'step' in field ? field.step : 1
   return 'max' in field
     ? `<label class="core-bond-parameter" id="bond-condition-${key}"${hidden}>
         <span>${field.label}</span>
         <span class="bond-control bond-value bond-value--stacks">
-          <input data-core-bond="${key}" type="number" min="0" max="${field.max}" step="1" inputmode="numeric" value="${value}">
+          <input data-core-bond="${key}" type="number" min="0" max="${field.max}" step="${step}" inputmode="${step < 1 ? 'decimal' : 'numeric'}" value="${value}">
           <span aria-hidden="true">${field.unit}</span>
         </span>
       </label>`
@@ -731,79 +763,115 @@ function renderControls() {
   }
 }
 
-function metric(label: string, value: string, unit = '') {
-  return `<div><span>${label}</span><strong>${value}${unit ? ` <small>${unit}</small>` : ''}</strong></div>`
+function updateMetric(
+  key: string, label: string, value: number | string, format: (n: number) => string,
+  unit: string | ((n: number) => string), transition?: ResultTransition,
+) {
+  const metric = element(`result-metric-${key}`)
+  const heading = metric.querySelector<HTMLElement>(':scope > span')!
+  const amount = metric.querySelector('strong span') as HTMLElement
+  const suffix = metric.querySelector('small')!
+  heading.textContent = label
+  const unitKey = typeof unit === 'string' ? unit : 'frames'
+  const motion = suffix.dataset.unit === unitKey ? transition : undefined
+  suffix.dataset.unit = unitKey
+  if (typeof unit === 'function' && typeof value === 'number') stageNumber(suffix, value, n => ` ${unit(n)}`, motion)
+  else clearNumber(suffix, unit ? ` ${unit}` : '')
+  if (typeof value === 'number') stageNumber(amount, value, format, motion)
+  else clearNumber(amount, value)
 }
 
-function comparison(a: Result, b: Result) {
+function updateComparison(a: Result | null, b: Result | null, transition?: ResultTransition) {
+  const comparison = element('result-comparison')
+  const wasHidden = comparison.hidden
+  comparison.hidden = !a || !b
+  if (!a || !b) return
+  const motion = wasHidden ? undefined : transition
   const change = b.dps - a.dps
-  const percent = a.dps > 0 ? `（${signed.format(change / a.dps * 100)}%）` : ''
-  return `<div class="comparison">
-    <div class="comparison-head"><span>方案差值 · B − A</span><strong class="${change < 0 ? 'decrease' : 'increase'}">${signed.format(change)} DPS ${percent}</strong></div>
-    <div class="comparison-values"><span>方案 A <b>${dps.format(a.dps)}</b></span><span>方案 B <b>${dps.format(b.dps)}</b></span><span>出手 ${signed.format(b.shots - a.shots)} 次</span></div>
-  </div>`
+  const changeNode = element('comparison-change')
+  const [amount, percent] = changeNode.querySelectorAll('span')
+  changeNode.className = change < 0 ? 'decrease' : 'increase'
+  stageNumber(amount, change, n => signed.format(n), motion)
+  if (a.dps > 0) stageNumber(percent, change / a.dps * 100, n => ` （${signed.format(n)}%）`, motion)
+  else clearNumber(percent, '')
+  stageNumber(element('comparison-a'), a.dps, n => dps.format(n), motion)
+  stageNumber(element('comparison-b'), b.dps, n => dps.format(n), motion)
+  stageNumber(element('comparison-shots'), b.shots - a.shots, n => signed.format(n), motion)
 }
 
 const damageEventDetails = element<HTMLDetailsElement>('damage-events')
 let damageEvents: Result['damageEvents'] = []
+const damageRowNodes = new Map<string, HTMLTableRowElement>()
+
+function updateDamageRows(rows: Result['rows'], transition?: ResultTransition) {
+  const body = element<HTMLTableSectionElement>('damage-summary-rows')
+  let cursor = body.firstElementChild
+  const remaining = new Set(damageRowNodes.keys())
+  for (const { label, type, hits, total } of rows) {
+    const key = `${type}\0${label}`
+    let row = damageRowNodes.get(key)
+    if (!row) {
+      row = document.createElement('tr')
+      row.innerHTML = '<th scope="row"></th><td></td><td></td><td></td>'
+      row.cells[0].textContent = label
+      row.cells[1].textContent = type
+      damageRowNodes.set(key, row)
+    }
+    if (row !== cursor) body.insertBefore(row, cursor)
+    cursor = row.nextElementSibling
+    remaining.delete(key)
+    stageNumber(row.cells[2], hits, n => number.format(n), transition, 0)
+    stageNumber(row.cells[3], total, n => number.format(n), transition, 0)
+  }
+  for (const key of remaining) {
+    damageRowNodes.get(key)?.remove()
+    damageRowNodes.delete(key)
+  }
+  element('damage-summary-table').hidden = !rows.length
+  element('damage-summary-empty').hidden = Boolean(rows.length)
+}
 
 function renderDamageEvents() {
-  const container = element('damage-event-rows')
+  const table = element('damage-event-body')
+  const scroller = element('damage-event-scroll')
   if (!damageEventDetails.open || !damageEvents.length) {
-    container.replaceChildren()
+    table.replaceChildren()
+    scroller.hidden = true
     return
   }
-  container.innerHTML = `<div class="damage-event-scroll" role="region" aria-label="逐击记录" tabindex="0">
-    <table aria-label="逐击伤害">
-      <thead><tr><th scope="col">时点</th><th scope="col">来源</th><th scope="col">原始</th><th scope="col">防抗后</th><th scope="col">计入</th></tr></thead>
-      <tbody>${damageEvents.map(event => `<tr>
+  const scroll = scroller.scrollTop
+  scroller.hidden = false
+  table.innerHTML = damageEvents.map(event => `<tr>
         <td>${number.format(event.frame / bossFps)} 秒</td>
         <th scope="row">${escape(event.label)}<small>${event.type}${event.weight < 1 ? ` · 权重 ${number.format(event.weight * 100)}%` : ''}${event.fixedResPenetration ? ` · 无视法抗 ${number.format(event.fixedResPenetration)}` : ''}</small></th>
         <td>${number.format(event.raw)}</td><td>${number.format(event.afterMitigation)}</td><td>${number.format(event.applied)}</td>
-      </tr>`).join('')}</tbody>
-    </table>
-  </div>`
+      </tr>`).join('')
+  scroller.scrollTop = scroll
 }
 
 damageEventDetails.addEventListener('toggle', renderDamageEvents)
 
-function updateDps(value: number | null, animate: boolean) {
-  cancelDpsTransition?.()
-  cancelDpsTransition = undefined
-  const from = displayedDps
-  const number = document.getElementById('dps-number')
-  const mobile = element('mobile-dps')
+function updateDps(value: number | null, transition?: ResultTransition) {
   element('mobile-dps-reading').textContent = value === null ? '—' : dps.format(value)
-
-  function show(current: number | null) {
-    displayedDps = current
-    const label = current === null ? '—' : dps.format(current)
-    if (number) number.textContent = label
-    mobile.textContent = label
+  element('result-reading').textContent = value === null ? '— DPS' : `${dps.format(value)} DPS`
+  for (const id of ['dps-number', 'mobile-dps']) {
+    const target = element(id)
+    if (value === null) clearNumber(target, '—')
+    else stageNumber(target, value, n => dps.format(n), transition)
   }
-
-  if (!animate || value === null || from === null || from === value) {
-    show(value)
-    return
-  }
-  show(from)
-  cancelDpsTransition = easeOutTransition(220, progress => {
-    show(progress === 1 ? value : interpolate(from, value, progress))
-  })
 }
 
-function updateResult(animate: boolean) {
-  const scenario = current()
+function readOutput(scenario: Scenario) {
   const a = calculate(state.a)
   const b = state.b ? calculate(state.b) : null
   const result = state.editing === 'b' ? b : a
   const skill = selectedSkill(scenario)
-  const burstNote = element('element-bursts')
-  burstNote.hidden = !result?.elementalBursts.length
-  burstNote.textContent = result?.elementalBursts.map(burst => `${burst.label} ${number.format(burst.frame / bossFps)} 秒`).join(' · ') ?? ''
-  damageEvents = result?.damageEvents ?? []
-  damageEventDetails.hidden = !damageEvents.length
-  renderDamageEvents()
+  const approximation = skill && scenario.tier === 6 && hasTierSixModel(scenario.operator, skill.id)
+    ? ' · 部分命中间隔和概率按模型估算' : ''
+  return { a, b, result, skill, approximation, reasons: result ? '' : unavailable(scenario).join('、') }
+}
+
+function updateResultControls(scenario: Scenario) {
   const enabledBonds = [...modeledBonds.keys()].filter(id => scenario.bondSettings[id])
   for (const id of bondParameterIds) {
     const setting = scenario.bondSettings[id]
@@ -815,9 +883,9 @@ function updateResult(animate: boolean) {
   }
   for (const key of coreParameterIds) {
     const field = coreBondSettings[key]
-    if (!('advanced' in field)) continue
     const count = scenario.bondSettings[field.bond]?.count ?? 0
-    element(`bond-condition-${key}`).hidden = count < bonds[field.bond].values!.power_bond_char_cnt
+    const advanced = count >= bonds[field.bond].values!.power_bond_char_cnt
+    element(`bond-condition-${key}`).hidden = !showCoreBondParameter(key, scenario, advanced)
   }
   const foresight = scenario.bondSettings.visiShip
   if (foresight) {
@@ -838,76 +906,117 @@ function updateResult(animate: boolean) {
     const bonus = scenario.carrionStacks * carrionStrategy.attackPerStack * 100
     element('carrion-attack').textContent = `攻击力 +${number.format(bonus)}%`
   }
+}
+
+function updateResult({ a, b, result, skill, approximation, reasons }: ReturnType<typeof readOutput>, transition?: ResultTransition) {
+  const burstNote = element('element-bursts')
+  burstNote.hidden = !result?.elementalBursts.length
+  burstNote.textContent = result?.elementalBursts.map(burst => `${burst.label} ${number.format(burst.frame / bossFps)} 秒`).join(' · ') ?? ''
+  damageEventDetails.hidden = !damageEvents.length
+  renderDamageEvents()
   const breakdown = element('damage-caption').closest('details')!
   element('result-charts').hidden = breakdown.hidden = result === null
+  const unavailableNote = element('result-unavailable')
+  unavailableNote.hidden = result !== null
+  const metrics = element('result-metrics')
+  const dataMotion = metrics.hidden ? undefined : transition
+  metrics.hidden = result === null
   if (!result) {
-    const reasons = unavailable(scenario).join('、')
-    resultSummary.innerHTML = `<p class="dps-value">— <small>DPS</small></p>
-      <p class="result-note">${escape(reasons)}的伤害机制待建模。</p>`
-    updateDps(null, false)
+    unavailableNote.textContent = `${reasons}的伤害机制待建模。`
+    updateDps(null)
+    updateComparison(null, null)
     element('legend').textContent = ''
     element('dps-legend').hidden = true
     renderDamageChart([])
     renderDpsChart([])
     element('damage-caption').textContent = '待建模'
-    element('damage-rows').innerHTML = '<p class="empty">当前配置暂无伤害明细。</p>'
+    updateDamageRows([])
     element('result-note').textContent = ''
     return
   }
   const comparing = a !== null && b !== null
-  resultSummary.innerHTML = `
-    <span class="visually-hidden">${dps.format(result.dps)} DPS</span>
-    <p class="dps-value" id="dps-value" aria-hidden="true"><span id="dps-number"></span> <small>DPS</small></p>
-    <div class="metrics">
-      ${metric(result.observationWindow || skill && isAttackCycle(skill.id)
-        ? `${number.format(result.window)} 秒总伤` : '技能总伤', integer.format(result.total))}
-      ${result.waveIntervals ? metric('簇火波次', integer.format(result.shots), '波')
-        : metric(skill && lapplandSkillIds.includes(skill.id) ? '本体出手' : '出手次数', integer.format(result.shots), '次')}
-      ${result.waveIntervals ? metric('常态 / 过载间隔', result.waveIntervals.map(time => number.format(time)).join(' / '), '秒')
-        : result.fixedTiming ? metric('技能时长', number.format(result.window), '秒')
-        : metric(result.changingSpeed ? '起始出手间隔' : '出手间隔', `${result.frames} 帧`, `${(result.frames / bossFps).toFixed(2)}s`)}
-    </div>
-    ${comparing ? comparison(a, b) : ''}
-  `
-  updateDps(result.dps, animate)
+  updateDps(result.dps, dataMotion)
+  const formatInteger = (n: number) => integer.format(n)
+  const formatNumber = (n: number) => number.format(n)
+  updateMetric('total', result.observationWindow || skill && isAttackCycle(skill.id)
+    ? `${formatNumber(result.window)} 秒总伤` : '技能总伤', result.total, formatInteger, '', dataMotion)
+  const shotsLabel = result.waveIntervals ? '簇火波次'
+    : skill && lapplandSkillIds.includes(skill.id) ? '本体出手' : '出手次数'
+  updateMetric('shots', shotsLabel, result.shots, formatInteger, result.waveIntervals ? '波' : '次', dataMotion)
+  if (result.waveIntervals) {
+    updateMetric('cadence', '常态 / 过载间隔', result.waveIntervals.map(formatNumber).join(' / '), formatNumber, '秒', dataMotion)
+  } else if (result.fixedTiming) {
+    updateMetric('cadence', '技能时长', result.window, formatNumber, '秒', dataMotion)
+  } else {
+    updateMetric('cadence', result.changingSpeed ? '起始出手间隔' : '出手间隔', result.frames,
+      n => `${formatInteger(n)} 帧`, n => `${(Math.round(n) / bossFps).toFixed(2)}s`, dataMotion)
+  }
+  updateComparison(a, b, dataMotion)
   const legend = comparing ? '<span class="legend-item"><i></i>方案 A</span><span class="legend-item alt"><i></i>方案 B</span>' : ''
   const resultWindow = number.format(result.window)
   element('legend').innerHTML = legend || `<span>${resultWindow} 秒</span>`
   element('dps-legend').innerHTML = legend
   element('dps-legend').hidden = !comparing
   const results = comparing ? [a, b] : [result]
-  renderDamageChart(results, animate)
-  renderDpsChart(results, animate)
+  renderDamageChart(results, dataMotion)
+  renderDpsChart(results, dataMotion)
   element('damage-caption').textContent = `${resultWindow} 秒 · ${bossFps} 逻辑帧/秒`
-  element('damage-rows').innerHTML = result.rows.length ? `<table aria-label="伤害明细">
-    <thead><tr><th scope="col">来源</th><th scope="col">类型</th><th scope="col">命中段数</th><th scope="col">伤害合计</th></tr></thead>
-    <tbody>${result.rows.map(row => `<tr><th scope="row">${row.label}</th><td>${row.type}</td><td>${number.format(row.hits)}</td><td>${number.format(row.total)}</td></tr>`).join('')}</tbody>
-  </table>` : '<p class="empty">这个窗口没有计入伤害。</p>'
+  updateDamageRows(result.rows, dataMotion)
   const next = skill?.id === 'skchr_lemuen_2' ? 'Boss 被通缉后逐发瞄准'
     : result.waveIntervals ? '簇火生成间隔固定'
     : result.fixedTiming ? '技能命中节奏固定'
     : result.changingSpeed ? '窗口内出手节奏会变化'
     : result.nextSpeed === null ? '当前已达模型最快档' : `下个出手档还差 ${number.format(result.nextSpeed - result.speed)} 攻速`
   const opening = result.firstReadySeconds === undefined ? '' : ` · 预计首次开技 ${number.format(result.firstReadySeconds)} 秒`
-  const approximation = skill && scenario.tier === 6 && hasTierSixModel(scenario.operator, skill.id)
-    ? ' · 部分命中间隔和概率按模型估算' : ''
   element('result-note').textContent = `局内攻速 ${number.format(result.speed)} · ${next}${opening}${result.phaseReduction ? ' · 已计入低血量减伤' : ''}${approximation}`
 }
 
-function renderResult(requestMotion = false) {
-  const animate = requestMotion && allowMotion.matches
-  const fromHeight = animate ? resultSummary.getBoundingClientRect().height : 0
-  summaryHeightAnimation?.cancel()
-  summaryHeightAnimation = undefined
-  updateResult(animate)
-  if (fromHeight <= 0) return
+function renderResult() {
+  const scenario = current()
+  updateResultControls(scenario)
+  const output = readOutput(scenario)
+  const { a, b, result, skill, approximation, reasons } = output
+  const { damageEvents: nextEvents = [], attack: _attack, arcaneActive: _arcaneActive, ...summary } = result ?? {}
+  const comparison = a && b ? [a.dps, a.shots, a.window, a.points, b.dps, b.shots, b.window, b.points] : null
+  const captions = skill ? [isAttackCycle(skill.id), lapplandSkillIds.includes(skill.id), skill.id === 'skchr_lemuen_2'] : null
+  // 输入提交时可能重复计算同一结果，保留这种情况下正在播放的动画。
+  const key = JSON.stringify([summary, comparison, captions, approximation, reasons])
+  const sameOutput = lastOutputKey === key
+    && Boolean(nextEvents.length) === Boolean(damageEvents.length)
+    && (!damageEventDetails.open || JSON.stringify(nextEvents) === JSON.stringify(damageEvents))
+  damageEvents = nextEvents
+  if (sameOutput && (allowMotion.matches || !cancelResultTransition)) return
 
-  const toHeight = resultSummary.getBoundingClientRect().height
-  if (Math.abs(fromHeight - toHeight) < 1) return
-  summaryHeightAnimation = resultSummary.animate([
-    { height: `${fromHeight}px`, overflow: 'clip' },
-    { height: `${toHeight}px`, overflow: 'clip' },
-  ], { duration: 220, easing: 'cubic-bezier(.33,.67,.67,1)' })
+  const transition: ResultTransition | undefined = lastOutputKey !== undefined && allowMotion.matches ? [] : undefined
+  lastOutputKey = key
+  const heights = transition ? resultSizeAreas.map(area => area.getBoundingClientRect().height) : []
+  cancelResultTransition?.()
+  cancelResultTransition = undefined
+  for (const area of resultSizeAreas) {
+    area.classList.remove('result-sizing')
+    area.style.removeProperty('--result-height')
+  }
+  updateResult(output, transition)
+  if (!transition) return
+
+  const targetHeights = resultSizeAreas.map(area => area.getBoundingClientRect().height)
+  for (const [index, area] of resultSizeAreas.entries()) {
+    const from = heights[index]
+    const to = targetHeights[index]
+    if (Math.abs(from - to) < 1) continue
+    transition.push(progress => {
+      area.classList.toggle('result-sizing', progress < 1)
+      if (progress === 1) area.style.removeProperty('--result-height')
+      else area.style.setProperty('--result-height', `${interpolate(from, to, progress)}px`)
+    })
+  }
+  if (!transition.length) return
+  const render = (progress: number) => {
+    for (const update of transition) update(progress)
+    if (progress === 1) cancelResultTransition = undefined
+  }
+  render(0)
+  cancelResultTransition = easeOutTransition(resultTransitionDuration, render)
 }
 
 function collapseModuleField(field: HTMLElement, height: number, marginBlockStart: string) {
@@ -931,7 +1040,7 @@ function collapseModuleField(field: HTMLElement, height: number, marginBlockStar
   void animation.finished.then(removeField, removeField)
 }
 
-function refresh({ animateResult = false, animateModuleExit = false } = {}) {
+function refresh({ animateModuleExit = false } = {}) {
   moduleExitAnimation?.cancel()
   const moduleField = animateModuleExit && allowMotion.matches && !profile(current()).moduleIds.length
     ? app.querySelector('[data-select-field="module"]')?.closest<HTMLElement>('.field-select') : undefined
@@ -947,7 +1056,7 @@ function refresh({ animateResult = false, animateModuleExit = false } = {}) {
     if (button) openPicker(button, view)
   }
   alignSectionHighlights()
-  renderResult(animateResult)
+  renderResult()
 }
 
 const byName = new Intl.Collator('zh-CN')
@@ -1413,7 +1522,7 @@ function importScenario(asComparison: boolean) {
   importCode.value = ''
   resetImportPreview()
   setHeaderPanel('share', false, true)
-  refresh({ animateResult: true })
+  refresh()
   showNotice(`已载入方案 ${slot.toUpperCase()}`)
 }
 
@@ -1538,6 +1647,7 @@ app.addEventListener('click', event => {
     }
     case 'normal':
     case 'elite':
+      if (scenario.elite === (action === 'elite')) return
       scenario.elite = action === 'elite'
       updateProfile(scenario, scenario.elite)
       break
@@ -1565,7 +1675,7 @@ app.addEventListener('click', event => {
     default: return
   }
   const switchingOperatorState = action === 'normal' || action === 'elite'
-  refresh({ animateResult: switchingOperatorState, animateModuleExit: switchingOperatorState })
+  refresh({ animateModuleExit: switchingOperatorState })
   if (action === 'scenario-a' || action === 'scenario-b' || switchingOperatorState) {
     app.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)?.focus({ preventScroll: true })
   }

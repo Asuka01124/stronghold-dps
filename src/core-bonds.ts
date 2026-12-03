@@ -4,13 +4,12 @@ import type { ElementKind } from './elemental-state'
 
 export const coreBondSettings = {
   sargonCasts: { bond: 'sargonShip', label: '同期开技的萨尔贡干员', unit: '名', max: 25, initial: 1 },
-  sargonSand: { bond: 'sargonShip', label: 'Boss 持续受到流沙', advanced: true, initial: true },
   kjeragCold: { bond: 'kjeragShip', label: 'Boss 持续寒冷或冻结', initial: false },
   egirAttack: { bond: 'egirShip', label: '吞噬获得的基础攻击力', unit: '点', max: 9999, initial: 0 },
   kazimierzDeployments: { bond: 'kazimierzShip', label: '已部署干员次数', unit: '次', max: 100, initial: 1 },
   ursusBlock: { bond: 'ursusShip', label: '本体持续阻挡 Boss', advanced: true, initial: false },
-  lethaniaMeasures: { bond: 'lethaniaShip', label: '同时参战的小节', unit: '个', max: 20, initial: 0 },
-  lethaniaBands: { bond: 'lethaniaShip', label: '同时参战的乐部', unit: '个', max: 20, advanced: true, initial: 0 },
+  lethaniaBands: { bond: 'lethaniaShip', label: '计算开始时在场的乐部', unit: '个', max: 20, advanced: true, initial: 0 },
+  lethaniaBandSeconds: { bond: 'lethaniaShip', label: '乐部攻速剩余时间', unit: '秒', max: 7, step: 0.1, advanced: true, initial: 7 },
 }
 export type CoreBondSetting = keyof typeof coreBondSettings
 export type CoreBondConditions = Record<CoreBondSetting, number | boolean>
@@ -23,7 +22,10 @@ export function readCoreBonds(value: unknown): CoreBondConditions {
     const field = coreBondSettings[key]
     const raw = (value as Record<string, unknown>)[key]
     if ('max' in field) {
-      if (typeof raw === 'number' && Number.isFinite(raw)) result[key] = Math.round(Math.max(0, Math.min(field.max, raw)))
+      if (typeof raw === 'number' && Number.isFinite(raw)) {
+        const units = 'step' in field ? 1 / field.step : 1
+        result[key] = Math.round(Math.max(0, Math.min(field.max, raw)) * units) / units
+      }
     } else if (typeof raw === 'boolean') result[key] = raw
   }
   return result
@@ -60,10 +62,7 @@ export function createCoreBondModel({ settings, conditions, member, age, fps }: 
   const siracusaUntil = siracusa ? speedUntil(siracusaDuration - age) : 0
   const siracusaSpeed = siracusa ? siracusa.values.base_attack_speed + siracusa.stacks * siracusa.values.attack_speed_per_stack : 0
   const bands = lethania?.advanced ? Math.min(lethania.values.summon_cnt_max_2, Number(conditions.lethaniaBands)) : 0
-  const measures = lethania ? Math.min((lethania.advanced ? lethania.values.summon_cnt_max_2 : lethania.values.summon_cnt_max_1) - bands,
-    Number(conditions.lethaniaMeasures)) : 0
-  // 客户端 enemy_9025_aclts 与 enemy_9026_acltm 的攻击、生命流失和乐部光环黑板。
-  const summonLifetime = 7 * fps
+  const lethaniaSpeedUntil = bands ? speedUntil(Number(conditions.lethaniaBandSeconds)) : 0
   const lethaniaAttack = lethania ? lethania.values.atk_base + lethania.stacks * lethania.values.atk_per_stack : 0
 
   return {
@@ -72,9 +71,9 @@ export function createCoreBondModel({ settings, conditions, member, age, fps }: 
         kazimierz.values.base_max_atk_when_born + kazimierz.stacks * kazimierz.values.max_atk_when_born_per_stack) : 0)
       + (ursus ? ursus.values.atk_base + ursus.stacks * ursus.values.atk_per_stack : 0) + lethaniaAttack,
     baseAttack: egir ? Number(conditions.egirAttack) : 0,
-    speedChanges: [sargonUntil, siracusaUntil, bands ? summonLifetime : 0],
+    speedChanges: [sargonUntil, siracusaUntil, lethaniaSpeedUntil],
     speedAt: (frame: number) => (frame < sargonUntil ? sargonSpeed : 0)
-      + (frame < siracusaUntil ? siracusaSpeed : 0) + (frame < summonLifetime ? bands * 20 : 0),
+      + (frame < siracusaUntil ? siracusaSpeed : 0) + (frame < lethaniaSpeedUntil ? bands * 20 : 0),
     damageAt(frame: number) {
       if (!kjerag) return 1
       const { values, stacks, advanced } = kjerag
@@ -101,31 +100,11 @@ export function createCoreBondModel({ settings, conditions, member, age, fps }: 
       }
       return hits
     },
-    periodicHits(lastFrame: number, skillFrames: number, attackAt: (frame: number) => number, target: Target) {
-      const hits: (CoreBondHit & { frame: number; independent?: boolean })[] = []
-      if (sargon?.advanced && conditions.sargonSand && Number(conditions.sargonCasts) > 0 && !target.airborne) {
-        const { values, stacks } = sargon
-        const prefix = 'act3autochess_bond_eff_sargon_power[tile_buff]'
-        const tick = (kind: string, key: string) => values[`${prefix}[${kind}].${key}`]
-        for (const [kind, first, interval, end, label] of [
-          ['mag_damage', tick('mag_damage', 'first_trigger_interval'), tick('mag_damage', 'interval'), lastFrame, '萨尔贡 · 流沙'],
-          ['mag_damage_2', 1, 1, skillFrames, '萨尔贡 · 流沙强化'],
-        ] as const) {
-          const raw = Math.min(tick(kind, 'magic_damage_max'), tick(kind, 'magic_damage_base') + stacks * tick(kind, 'magic_damage_per_stack'))
-          if (interval <= 0) continue
-          for (let frame = first * fps; frame <= end; frame += interval * fps) hits.push({ frame, label, type: '法术', raw, independent: true })
-        }
-      }
+    periodicHits(lastFrame: number, attackAt: (frame: number) => number, target: Target) {
+      const hits: (CoreBondHit & { frame: number })[] = []
       if (ursus?.advanced && conditions.ursusBlock && !target.airborne) {
         const ratio = ursus.values.atk_scale_base + ursus.stacks * ursus.values.atk_scale_per_stack
         for (let frame = fps; frame <= lastFrame; frame += fps) hits.push({ frame, label: '乌萨斯 · 阻挡法伤', type: '法术', raw: attackAt(frame) * ratio })
-      }
-      for (const [count, attack, label] of [[target.airborne ? 0 : measures, 450, '莱塔尼亚 · 一个小节'],
-        [bands, 950, '莱塔尼亚 · 一个乐部']] as const) {
-        const raw = attack * (1 + lethaniaAttack)
-        for (let frame = 3 * fps; count > 0 && frame <= lastFrame && frame < summonLifetime; frame += 3 * fps) {
-          for (let unit = 0; unit < count; unit += 1) hits.push({ frame, label, type: '物理', raw, independent: true })
-        }
       }
       return hits
     },
