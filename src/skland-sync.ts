@@ -1,7 +1,7 @@
 /**
- * 森空岛扫码同步：真实账号接入
+ * 森空岛账号接入
  *
- * 链路（全部经 dev server 同源代理，见 vite.config.ts）：
+ * 链路：
  *   ① POST /hg/general/v1/gen_scan/login        → scanId / scanUrl
  *   ② GET  /hg/general/v1/scan_status?scanId=…  → 手机确认后得到 scanCode
  *   ③ POST /hg/user/auth/v1/token_by_scan_code  → token
@@ -10,15 +10,39 @@
  *   ⑥ GET  /zonai/api/v1/game/player/binding    → 游戏角色 UID
  *   ⑦ GET  /zonai/api/ms/game/arknights/garrison/info → 逐局战绩
  *
+ * 跨域边界（实测 2026-12-03）：
+ *   - as.hypergryph.com  任何来源都不返回 access-control-*，①~④ 必须经反代
+ *   - zonai.skland.com   ACAO 为 *，白名单头只有 cred/sign/platform/vname/timestamp，
+ *                        所以 ⑥⑦ 可以直连，但绝不能带 content-type / x-transformed /
+ *                        x-requested-with，否则预检被拒
+ *
+ * 因此：
+ *   - VITE_HG_BASE 配置了反代 → 扫码可用，两条链路都走反代
+ *   - 没配置（如 GitHub Pages 纯静态）→ 扫码不可用，改用 cred 读取，zonai 直连
+ *
  * cred 只保存在内存变量里，不写 localStorage、不上传。
  */
 
-const AS = '/hg'
-const ZONAI = '/zonai'
+const env = import.meta.env
+const trimBase = (value: unknown) => (typeof value === 'string' ? value.trim().replace(/\/+$/, '') : '')
+function originOf(base: string) {
+  try {
+    return base ? new URL(base).origin : ''
+  } catch {
+    return ''
+  }
+}
+
+const HG_BASE = trimBase(env.VITE_HG_BASE)
+const HG_ORIGIN = originOf(HG_BASE)
+const ZONAI_BASE = trimBase(env.VITE_ZONAI_BASE)
+
+/** 扫码链路需要 as.hypergryph.com 的反代；纯静态部署时没有反代，只能贴 cred */
+export const scanAvailable = Boolean(HG_BASE) || Boolean(env.DEV)
+const AS = HG_BASE || '/hg'
+const ZONAI = ZONAI_BASE || (HG_ORIGIN ? `${HG_ORIGIN}/zonai` : env.DEV ? '/zonai' : 'https://zonai.skland.com')
 const APP_CODE = '4ca99fa6b56cc2ba'
 const ACTIVITY_ID = 'act3autochess'
-const UA_DESKTOP =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36'
 
 export class SklandError extends Error {}
 
@@ -201,7 +225,6 @@ export async function scanCodeToCred(scanCode: string, signal?: AbortSignal) {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      'user-agent': UA_DESKTOP,
       dId: '',
       platform: '3',
       timestamp,
@@ -223,34 +246,22 @@ export async function scanCodeToCred(scanCode: string, signal?: AbortSignal) {
 
 /* ---------------- 带签名的 zonai 请求 ---------------- */
 
-async function signedGet(path: string, query: string, cred: string, extraHeaders: Record<string, string>, signal?: AbortSignal) {
+/**
+ * 只发送跨域白名单内的请求头（cred / sign / platform / vname / timestamp）。
+ * content-type、x-requested-with、x-transformed 都会让预检被拒，纯静态部署时必挂。
+ */
+async function signedGet(path: string, query: string, cred: string, signal?: AbortSignal) {
   const timestamp = String(Math.floor(Date.now() / 1000))
   const refresh = await fetch(`${ZONAI}/web/v1/auth/refresh`, {
-    headers: {
-      cred,
-      platform: '3',
-      vname: '1.0.0',
-      timestamp,
-      'content-type': 'application/json',
-      'x-requested-with': 'com.hypergryph.skland',
-    },
+    headers: { cred, platform: '3', vname: '1.0.0', timestamp },
     signal,
   })
   const apiToken = dataOf(await readJson(refresh)).token
-  if (typeof apiToken !== 'string' || !apiToken) throw new SklandError('登录状态已失效，请重新扫码')
+  if (typeof apiToken !== 'string' || !apiToken) throw new SklandError('登录状态已失效，请重新获取凭证')
 
   const sign = await buildSign(path, query, timestamp, apiToken)
   const response = await fetch(`${ZONAI}${path}${query ? `?${query}` : ''}`, {
-    headers: {
-      cred,
-      platform: '3',
-      vname: '1.0.0',
-      timestamp,
-      sign,
-      'content-type': 'application/json',
-      'x-requested-with': 'com.hypergryph.skland',
-      ...extraHeaders,
-    },
+    headers: { cred, platform: '3', vname: '1.0.0', timestamp, sign },
     signal,
   })
   return readJson(response)
@@ -261,7 +272,7 @@ async function signedGet(path: string, query: string, cred: string, extraHeaders
 export type Binding = { uid: string; nickname: string; channel: string }
 
 export async function listBindings(cred: string, signal?: AbortSignal): Promise<Binding[]> {
-  const json = await signedGet('/api/v1/game/player/binding', '', cred, {}, signal)
+  const json = await signedGet('/api/v1/game/player/binding', '', cred, signal)
   if (json.code !== 0) throw new SklandError(`读取角色列表失败：${String(json.message ?? '未知错误')}`)
   const list = dataOf(json).list
   if (!Array.isArray(list)) return []
@@ -299,11 +310,15 @@ function decodeBase64Utf8(value: string) {
 export async function fetchGarrison(cred: string, uid: string, signal?: AbortSignal) {
   const path = '/api/ms/game/arknights/garrison/info'
   const query = `uid=${encodeURIComponent(uid)}&activityId=${ACTIVITY_ID}`
-  const json = await signedGet(path, query, cred, { 'x-transformed': 'base64' }, signal)
+  const json = await signedGet(path, query, cred, signal)
   if (json.code !== 0) throw new SklandError(`读取战绩失败：${String(json.message ?? '未知错误')}`)
-  const content = dataOf(json).content
-  if (typeof content !== 'string' || !content) throw new SklandError('战绩响应为空')
-  return JSON.parse(decodeBase64Utf8(content)) as Json
+  const data = dataOf(json)
+  // 带 x-transformed 时是 base64 字符串；不带时 data 本身就是战绩体
+  const content = data.content
+  if (typeof content === 'string' && content) return JSON.parse(decodeBase64Utf8(content)) as Json
+  if (content && typeof content === 'object') return content as Json
+  if (data.history) return data
+  throw new SklandError('战绩响应为空')
 }
 
 /* ---------------- 归一化：原始响应 → import 模块认识的格式 ---------------- */
@@ -409,10 +424,27 @@ export type SyncResult = {
   uid: string
 }
 
-export async function syncGarrison(
+/** cred → 角色 → 战绩，扫码与手动贴 cred 共用这一段 */
+async function loadRecords(
+  cred: string,
   options: { onEvent: (event: SyncEvent) => void; signal?: AbortSignal; preferredUid?: string }
 ): Promise<SyncResult> {
   const { onEvent, signal, preferredUid } = options
+  const bindings = await listBindings(cred, signal)
+  if (!bindings.length) throw new SklandError('这个账号下没有绑定《明日方舟》角色')
+  const binding = bindings.find(item => item.uid === preferredUid) ?? bindings[0]
+
+  const payload = await fetchGarrison(cred, binding.uid, signal)
+  const normalized = normalizeGarrison(payload)
+  onEvent({ kind: 'records', count: normalized.records.length })
+  return { normalized, nickname: binding.nickname, uid: binding.uid }
+}
+
+export async function syncGarrison(
+  options: { onEvent: (event: SyncEvent) => void; signal?: AbortSignal; preferredUid?: string }
+): Promise<SyncResult> {
+  const { onEvent, signal } = options
+  if (!scanAvailable) throw new SklandError('当前部署没有配置扫码反代，请改用 cred 读取')
   const { scanId, scanUrl } = await createScan(signal)
   onEvent({ kind: 'qr', scanUrl })
 
@@ -422,12 +454,16 @@ export async function syncGarrison(
   const cred = await scanCodeToCred(scanCode, signal)
   onEvent({ kind: 'cred' })
 
-  const bindings = await listBindings(cred, signal)
-  if (!bindings.length) throw new SklandError('这个账号下没有绑定《明日方舟》角色')
-  const binding = bindings.find(item => item.uid === preferredUid) ?? bindings[0]
+  return loadRecords(cred, options)
+}
 
-  const payload = await fetchGarrison(cred, binding.uid, signal)
-  const normalized = normalizeGarrison(payload)
-  onEvent({ kind: 'records', count: normalized.records.length })
-  return { normalized, nickname: binding.nickname, uid: binding.uid }
+/** 直接用手上的 cred 读取，不需要任何反代 */
+export async function syncFromCred(
+  credInput: string,
+  options: { onEvent: (event: SyncEvent) => void; signal?: AbortSignal; preferredUid?: string }
+): Promise<SyncResult> {
+  const cred = credInput.trim()
+  if (!cred) throw new SklandError('请先填入 cred')
+  options.onEvent({ kind: 'cred' })
+  return loadRecords(cred, options)
 }

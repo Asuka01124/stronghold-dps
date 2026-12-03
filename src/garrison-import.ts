@@ -3,7 +3,7 @@ import qrcode from 'qrcode-generator'
 import type { Scenario } from './calculator'
 import { bonds, catalog, equipment, modeledBonds, modules, operators } from './catalog'
 import { applyGarrisonLoadout, readGarrisonRecords, type GarrisonRecord } from './garrison-records'
-import { syncGarrison } from './skland-sync'
+import { scanAvailable, syncFromCred, syncGarrison } from './skland-sync'
 
 const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' })
 
@@ -39,6 +39,14 @@ export function mountGarrisonImport(host: HTMLElement, trigger: HTMLButtonElemen
             <p data-sync-hint>用手机上的森空岛 App 扫描二维码，确认后自动读取本赛季战绩。账号凭证只在本次会话内使用，不会保存。</p>
           </div>
         </section>
+        <section class="garrison-cred" aria-labelledby="garrison-cred-title" hidden>
+          <h3 id="garrison-cred-title">用账号凭证读取</h3>
+          <p class="garrison-hint" data-cred-hint>粘贴森空岛的 cred。签名在浏览器内计算，凭证只停留在本页，不会被保存或上传。</p>
+          <div class="garrison-cred-row">
+            <input type="password" data-cred-input aria-label="森空岛 cred" placeholder="粘贴 cred" autocomplete="off" spellcheck="false">
+            <button class="ocr-button ocr-primary" type="button" data-cred-apply>读取</button>
+          </div>
+        </section>
         <p class="garrison-status" role="status"></p>
         <div class="garrison-pickers" hidden>
           <label>对局<select data-record aria-label="选择对局"></select></label>
@@ -66,10 +74,19 @@ export function mountGarrisonImport(host: HTMLElement, trigger: HTMLButtonElemen
   const preview = dialog.querySelector<HTMLElement>('.garrison-preview')!
   const notes = dialog.querySelector<HTMLElement>('[data-notes]')!
   const submit = dialog.querySelector<HTMLButtonElement>('button[type=submit]')!
+  const credPanel = dialog.querySelector<HTMLElement>('.garrison-cred')!
+  const credInput = dialog.querySelector<HTMLInputElement>('[data-cred-input]')!
+  const credApply = dialog.querySelector<HTMLButtonElement>('[data-cred-apply]')!
+  const credHint = dialog.querySelector<HTMLElement>('[data-cred-hint]')!
   let records: GarrisonRecord[] = []
   let target: Scenario
   let request = 0
   let closeSync = () => {}
+
+  function showCredPanel(hint: string) {
+    credPanel.hidden = false
+    credHint.textContent = hint
+  }
 
   function message(value: string, error = false) {
     status.textContent = value
@@ -155,6 +172,9 @@ export function mountGarrisonImport(host: HTMLElement, trigger: HTMLButtonElemen
     request++
     closeSync()
     clearRecords()
+    credPanel.hidden = true
+    credInput.value = ''
+    credApply.disabled = false
     pickFile.textContent = '选择战绩文件'
     pickFile.hidden = fileHint.hidden = false
     message('')
@@ -228,6 +248,7 @@ export function mountGarrisonImport(host: HTMLElement, trigger: HTMLButtonElemen
         if (!dialog.open || request !== currentRequest || controller.signal.aborted) return
         restart.hidden = false
         message(error instanceof Error ? error.message : '同步失败，请重试。', true)
+        showCredPanel('扫码链路没有连上。如果这是纯静态部署，请直接粘贴 cred 读取。')
         restart.focus()
       }
     }
@@ -236,9 +257,55 @@ export function mountGarrisonImport(host: HTMLElement, trigger: HTMLButtonElemen
       target = getTarget()
       pickFile.hidden = fileHint.hidden = true
       dialog.showModal()
-      void startSync()
+      if (scanAvailable) {
+        void startSync()
+      } else {
+        showCredPanel('这个页面是纯静态部署，没有扫码需要的反向代理。粘贴 cred 一样能读到战绩。')
+        message('')
+        credInput.focus()
+      }
     })
     restart.addEventListener('click', () => { void startSync() })
+
+    credApply.addEventListener('click', () => { void startCred() })
+    credInput.addEventListener('keydown', event => {
+      if (event.key !== 'Enter') return
+      event.preventDefault()
+      void startCred()
+    })
+
+    async function startCred() {
+      const value = credInput.value.trim()
+      if (!value) {
+        message('请先粘贴 cred。', true)
+        credInput.focus()
+        return
+      }
+      closeSync()
+      const currentRequest = ++request
+      const controller = new AbortController()
+      session = controller
+      credApply.disabled = true
+      message('正在验证凭证…')
+      try {
+        const result = await syncFromCred(value, {
+          signal: controller.signal,
+          onEvent(event) {
+            if (!dialog.open || request !== currentRequest) return
+            if (event.kind === 'cred') message('正在读取本赛季战绩…')
+          },
+        })
+        if (!dialog.open || request !== currentRequest) return
+        credInput.value = ''
+        credPanel.hidden = true
+        showRecords(readGarrisonRecords(result.normalized), result.nickname ? `已同步 ${result.nickname}` : '已同步')
+      } catch (error) {
+        if (!dialog.open || request !== currentRequest || controller.signal.aborted) return
+        message(error instanceof Error ? error.message : '读取失败，请重试。', true)
+      } finally {
+        credApply.disabled = false
+      }
+    }
   }
 
   form.addEventListener('submit', event => {

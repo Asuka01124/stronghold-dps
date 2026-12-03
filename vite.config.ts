@@ -1,15 +1,13 @@
 import { defineConfig } from 'vite'
 
 /**
- * 森空岛的两个接口域名都不允许第三方站点跨域：
- *  - as.hypergryph.com  按 Origin 白名单放行（只认 www/act.skland.com）
- *  - zonai.skland.com   带自定义头（cred/sign）的预检直接 403
+ * dev / preview 的同源代理。
  *
- * 所以浏览器必须同源访问，由 dev server 转发。
- * 生产部署时需要在反代（nginx / serverless）里配置同样的两条规则：
- *   /hg/*     -> https://as.hypergryph.com/$1
- *   /zonai/*  -> https://zonai.skland.com/$1
- * 并覆盖 origin / referer 为 https://act.skland.com
+ * as.hypergryph.com 任何来源都不返回 CORS 头，扫码链路必须经反代；
+ * zonai.skland.com 允许任意来源，纯静态部署时直连即可（见 docs/deploy-github-pages.md）。
+ *
+ * 生产部署若要走扫码，设 VITE_HG_BASE 指向反代（如 Cloudflare Worker），
+ * 前端会推导出同源的 /zonai 前缀；不设则构建出纯静态版本，扫码入口自动隐藏。
  */
 const proxy = {
   '/hg': {

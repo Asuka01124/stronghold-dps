@@ -3,3 +3,4 @@ dist/
 *.local
 .workbuddy/
 /data-snapshots/garrison/
+.build-*/

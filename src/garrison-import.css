@@ -14,6 +14,22 @@
 .garrison-demo-content h3 { font-size: var(--font-section); margin-bottom: 5px; }
 .garrison-demo-content p { font-size: var(--font-small); color: var(--muted); margin-bottom: 12px; }
 .garrison-demo-content a { display: inline-flex; align-items: center; text-decoration: none; }
+.garrison-cred { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid #ddd; border-radius: 10px; }
+.garrison-cred h3 { font-size: var(--font-section); margin: 0; }
+.garrison-cred-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; }
+.garrison-cred-row input {
+  min-width: 0;
+  min-height: 44px;
+  padding: 5px 10px;
+  border: 1px solid #d4d4d4;
+  border-radius: 7px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: .02em;
+}
+.garrison-cred-row input:focus-visible { outline: 2px solid #555; outline-offset: 2px; }
 .garrison-pickers { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px; }
 .garrison-pickers label { display: grid; min-width: 0; gap: 5px; font-size: var(--font-control); }
 .garrison-pickers select {
@@ -47,4 +63,5 @@
   .garrison-demo-visual { width: 156px; justify-self: center; }
   .garrison-demo-content { text-align: center; }
   .garrison-pickers { grid-template-columns: minmax(0, 1fr); }
+  .garrison-cred-row { grid-template-columns: minmax(0, 1fr); }
 }

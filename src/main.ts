@@ -9,6 +9,7 @@ import { bonds, bosses, carrionStrategy, catalog, equipment, hasOutputModel, mod
 import { mountChart } from './chart'
 import { coreBondSettings, type CoreBondSetting } from './core-bonds'
 import { mountGarrisonImport } from './garrison-import'
+import { scanAvailable } from './skland-sync'
 import { lapplandLimits, lapplandSkillIds } from './lappland'
 import { lemuenLimits, lemuenSkillIds } from './lemuen'
 import { morphsLimits, morphsTokenLimit } from './morphs'
@@ -86,7 +87,7 @@ app.innerHTML = `
         </div>
         <div class="share-scan">
           <button class="share-scan-button" type="button" id="garrison-sync-button" aria-haspopup="dialog">
-            ${icon('scan')}扫码同步战绩
+            ${icon('scan')}${scanAvailable ? '扫码同步战绩' : '同步战绩'}
           </button>
           <button class="share-scan-button" type="button" id="screenshot-import-button" aria-haspopup="dialog">
             <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
