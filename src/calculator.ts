@@ -293,6 +293,7 @@ type CombatImpact = DamageHit | { injuryKind: ElementKind; amount: number }
 export type Point = { time: number; total: number }
 export type Result = {
   dps: number; total: number; window: number; shots: number; frames: number; speed: number
+  windowStart: '部署起算' | '开技起算' | '瞄准窗口' | '观察窗口'
   attack: number; phaseReduction: boolean; arcaneActive: boolean; nextSpeed: number | null
   waveIntervals?: readonly [number, number]
   fixedTiming?: boolean
@@ -1010,6 +1011,7 @@ export function calculate(scenario: Scenario): Result | null {
   if (points.at(-1)?.time !== window) points.push({ time: window, total })
   return {
     dps: total / window, total, window, shots, frames, speed, attack, phaseReduction,
+    windowStart: startsWithRecovery ? '部署起算' : lemuenAiming ? '瞄准窗口' : opensWithSkill ? '开技起算' : '观察窗口',
     ...(talulah ? { waveIntervals: talulahWaveIntervals } : {}),
     ...(timeline?.fixedTiming || lemuenAiming ? { fixedTiming: true } : {}),
     ...(changingSpeed ? { changingSpeed: true } : {}),

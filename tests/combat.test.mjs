@@ -18,7 +18,9 @@ test('使用基线领袖血量时，旧模型的完整输出与 42 个快照逐�
   assert.equal(scenarios.length, Object.keys(baseline).length)
   for (const [name, config] of scenarios) {
     const result = legacyCalculator.calculate(config)
-    assert.equal(resultDigest(result), baseline[name], name)
+    // 旧快照覆盖计算结果。对比表显示的窗口起点有独立测试。
+    const { windowStart: _windowStart, ...legacyResult } = result
+    assert.equal(resultDigest(legacyResult), baseline[name], name)
     closeTo(result.damageEvents.reduce((sum, hit) => sum + hit.applied, 0), result.total)
     assert.ok(result.damageEvents.every((hit, i, events) => !i || hit.frame >= events[i - 1].frame), name)
   }

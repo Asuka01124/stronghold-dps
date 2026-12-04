@@ -2,7 +2,8 @@ import { bossFps, type Point, type Result } from './calculator'
 import { interpolate, type ResultTransition } from './result-motion'
 
 type Layout = { left: number; right: number; bottom: number }
-type Series = { window: number; fractions: Point[] }
+export type ChartLine = { id: number; label: string; color: string; dash: number[]; highlighted: boolean; result: Result }
+type Series = Omit<ChartLine, 'result'> & { window: number; fractions: Point[] }
 const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 })
 
@@ -146,21 +147,21 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement, read
       }
     }
 
-    displayedSeries.forEach(({ fractions, window }, index) => {
+    displayedSeries.forEach(({ fractions, window, color, dash, highlighted }) => {
       ctx.beginPath()
       drawLine(fractions, window)
-      ctx.strokeStyle = index === 0 ? '#494949' : '#949494'
-      ctx.lineWidth = index === 0 ? 2 : 1.6
-      ctx.setLineDash(index === 0 ? [] : [4, 3])
+      ctx.strokeStyle = color
+      ctx.lineWidth = highlighted ? 2.5 : 1.7
+      ctx.setLineDash(dash)
       ctx.stroke()
       ctx.setLineDash([])
     })
 
     if (hover !== null) {
       const time = Math.min(displayedDuration, hover)
-      const values = displayedSeries.map(({ fractions, window }, index) => {
-        const prefix = displayedSeries.length > 1 ? `${index === 0 ? 'A' : 'B'} ` : ''
-        if (!stepped && time > window) return `${prefix}—`
+      const values = displayedSeries.map(({ fractions, window, label }) => {
+        const prefix = label ? `${label} ` : ''
+        if (time > window) return `${prefix}—`
         const value = atTime(fractions, time / window)
         return prefix + (stepped ? integer.format(value) : `${number.format(value)} DPS`)
       })
@@ -215,8 +216,9 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement, read
     show(Math.min(displayedDuration, Math.max(0, times[event.key])))
     reading.textContent = tooltip.textContent
   })
-  return (next: Result[], transition?: ResultTransition) => {
-    const series = next.map(result => ({
+  return (next: ChartLine[], transition?: ResultTransition) => {
+    const series = next.map(({ result, ...line }) => ({
+      ...line,
       window: result.window,
       fractions: (stepped ? result.points : recentDps(result)).map(({ time, total }) => ({
         time: Math.min(1, time / result.window), total,
@@ -232,7 +234,8 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement, read
       if (hover !== null) hover = Math.min(hover, duration)
       draw()
     }
-    if (!transition || !series.length || series.length !== displayedSeries.length) {
+    if (!transition || !series.length || series.length !== displayedSeries.length
+      || series.some((line, index) => line.id !== displayedSeries[index].id)) {
       hover = null
       tooltip.hidden = true
       reading.textContent = ''
@@ -243,8 +246,8 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement, read
     const fromSeries = displayedSeries
     const fromCeiling = displayedCeiling, fromDuration = displayedDuration
     const fromLeft = layout?.left
-    const morphs = series.map(({ window, fractions }, index) => ({
-      window, fractions: alignPoints(fromSeries[index].fractions, fractions, stepped),
+    const morphs = series.map(({ fractions, ...line }, index) => ({
+      ...line, fractions: alignPoints(fromSeries[index].fractions, fractions, stepped),
     }))
     if (fromCeiling === ceiling && morphs.every(({ window, fractions }, index) =>
       window === fromSeries[index].window && fractions.every(point => point.from === point.to))) {
@@ -254,9 +257,9 @@ export function mountChart(canvas: HTMLCanvasElement, tooltip: HTMLElement, read
     transition.push(progress => {
       if (progress === 1) return finish()
       if (progress > 0) {
-        displayedSeries = morphs.map(({ window, fractions }, index) => {
+        displayedSeries = morphs.map(({ window, fractions, ...line }, index) => {
           for (const point of fractions) point.total = interpolate(point.from, point.to, progress)
-          return { window: interpolate(fromSeries[index].window, window, progress), fractions }
+          return { ...line, window: interpolate(fromSeries[index].window, window, progress), fractions }
         })
       }
       displayedCeiling = interpolate(fromCeiling, ceiling, progress)

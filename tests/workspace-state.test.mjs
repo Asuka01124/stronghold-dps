@@ -21,12 +21,15 @@ test('恢复 A/B 配置和最后编辑的方案', () => {
   b.bondSettings.skillfulShip = { count: 2, stacks: 185 }
   const serialized = JSON.stringify({ a, b, editing: 'b' })
   const restored = workspace.readWorkspaceState(serialized)
-  assert.deepEqual(restored.a, a)
-  assert.equal(restored.b.operator, b.operator)
-  assert.deepEqual(Array.from(restored.b.gear), b.gear)
-  assert.equal(restored.b.gearFlagFieldSeconds, b.gearFlagFieldSeconds)
-  assert.equal(restored.b.bondSettings.skillfulShip.stacks, 185)
-  assert.equal(restored.editing, 'b')
+  assert.deepEqual(restored.plans[0].scenario, a)
+  const restoredB = restored.plans[1].scenario
+  assert.equal(restoredB.operator, b.operator)
+  assert.deepEqual(Array.from(restoredB.gear), b.gear)
+  assert.equal(restoredB.gearFlagFieldSeconds, b.gearFlagFieldSeconds)
+  assert.equal(restoredB.bondSettings.skillfulShip.stacks, 185)
+  assert.equal(restored.editing, 1)
+  assert.equal(restored.baseline, 0)
+  assert.deepEqual(Array.from(restored.chartPlans), [0, 1])
 })
 
 test('缓存缺失或损坏时进入空白状态，失效的对比方案回退到 A', () => {
@@ -35,9 +38,9 @@ test('缓存缺失或损坏时进入空白状态，失效的对比方案回退�
   }
   const a = calculator.createScenario('acrbot')
   const restored = workspace.readWorkspaceState(JSON.stringify({ a, b: { operator: 'removed' }, editing: 'b' }))
-  assert.equal(restored.a.operator, a.operator)
-  assert.equal(restored.b, null)
-  assert.equal(restored.editing, 'a')
+  assert.equal(restored.plans[0].scenario.operator, a.operator)
+  assert.equal(restored.plans.length, 1)
+  assert.equal(restored.editing, 0)
 })
 
 test('未选择干员时可恢复独立配置，并在选人后沿用', () => {
@@ -47,14 +50,52 @@ test('未选择干员时可恢复独立配置，并在选人后沿用', () => {
   draft.supports = ['saria']
   const b = calculator.createScenario('acrbot')
   const saved = workspace.readWorkspaceState(JSON.stringify({ a: draft, b, editing: 'b' }))
-  assert.equal(saved.a.operator, '')
-  assert.equal(saved.a.tier, 0)
-  assert.equal(calculator.calculate(saved.a), null)
-  assert.equal(saved.b, null)
-  assert.equal(saved.editing, 'a')
-  calculator.selectOperator(saved.a, 'acrbot')
-  assert.equal(saved.a.boss, 'trainingDummy')
-  assert.equal(saved.a.bondSettings.skillfulShip.stacks, 17)
-  assert.equal(saved.a.supports[0], 'saria')
-  assert.ok(calculator.calculate(saved.a).dps > 0)
+  const scenario = saved.plans[0].scenario
+  assert.equal(scenario.operator, '')
+  assert.equal(scenario.tier, 0)
+  assert.equal(calculator.calculate(scenario), null)
+  assert.equal(saved.plans.length, 1)
+  assert.equal(saved.editing, 0)
+  calculator.selectOperator(scenario, 'acrbot')
+  assert.equal(scenario.boss, 'trainingDummy')
+  assert.equal(scenario.bondSettings.skillfulShip.stacks, 17)
+  assert.equal(scenario.supports[0], 'saria')
+  assert.ok(calculator.calculate(scenario).dps > 0)
+})
+
+test('一组最多十套方案，图表最多勾选四条曲线，缓存恢复编辑项和基准', () => {
+  const state = workspace.firstWorkspace(calculator.createScenario())
+  const samples = Array.from({ length: 12 }, () => calculator.createScenario('acrbot'))
+  const added = workspace.addPlans(state, samples)
+  assert.equal(added.length, 10)
+  assert.equal(state.plans.length, 10)
+  assert.equal(workspace.availablePlans(state), 0)
+  assert.deepEqual(Array.from(state.plans, item => item.id), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+  assert.deepEqual(Array.from(state.chartPlans), [0, 1, 2, 3])
+  assert.equal(workspace.setChartPlan(state, 9, true), false)
+  workspace.setChartPlan(state, 2, false)
+  assert.equal(workspace.setChartPlan(state, 9, true), true)
+  state.editing = 9
+  state.baseline = 8
+  const restored = workspace.readWorkspaceState(JSON.stringify(state))
+  assert.equal(workspace.activePlan(restored).id, 9)
+  assert.equal(restored.baseline, 8)
+  assert.deepEqual(Array.from(restored.chartPlans), [0, 1, 3, 9])
+  workspace.removePlan(restored, 9)
+  workspace.removePlan(restored, 8)
+  assert.equal(restored.editing, 0)
+  assert.equal(restored.baseline, 0)
+  assert.deepEqual(Array.from(restored.chartPlans), [0, 1, 3])
+  assert.deepEqual(Array.from(workspace.addPlans(restored, samples), item => item.id), [8, 9])
+})
+
+test('对比窗口区分部署回技和开技输出', () => {
+  const tallulah = calculator.createScenario('chess_char_6_16_a')
+  tallulah.skill = 'skchr_oxi_1'
+  const recovery = calculator.calculate(tallulah)
+  const burst = calculator.calculate(calculator.createScenario('acrbot'))
+  assert.equal(recovery.windowStart, '部署起算')
+  assert.equal(recovery.window, 30)
+  assert.equal(burst.windowStart, '开技起算')
+  assert.equal(burst.window, 20)
 })

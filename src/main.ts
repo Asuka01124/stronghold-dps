@@ -6,7 +6,7 @@ import {
   type BondSetting, type Result, type Scenario,
 } from './calculator'
 import { bonds, bosses, carrionStrategy, catalog, equipment, hasOutputModel, modeledBonds, modeledStrategies, modules, operators, solidarityStrategy, strategies, type Profile, type Skill } from './catalog'
-import { mountChart } from './chart'
+import { mountChart, type ChartLine } from './chart'
 import { coreBondSettings, type CoreBondSetting } from './core-bonds'
 import { combineEquipment, gearHammerKinds, hammerOptions } from './gear-model'
 import { lapplandLimits, lapplandSkillIds } from './lappland'
@@ -18,10 +18,12 @@ import { readScenarioCode, writeScenarioCode } from './scenario-share'
 import { hasTierSixModel } from './tier-six'
 import { mountScreenshotImport } from './screenshot-import'
 import { defaultSupportAttack, isSupportId, supportAttackRange, supports } from './support'
-import { readWorkspaceState, type WorkspaceState } from './workspace-state'
+import {
+  activePlan, addPlans, availablePlans, firstWorkspace, maxChartPlans, maxPlans, planName,
+  readWorkspaceState, removePlan, setChartPlan, type WorkspacePlan, type WorkspaceState,
+} from './workspace-state'
 
 const workspaceStorageKey = 'stronghold-dps:workspace:v1'
-const firstWorkspace = (scenario: Scenario): WorkspaceState => ({ a: scenario, b: null, editing: 'a' })
 
 function readSharedWorkspace(): WorkspaceState | null {
   const code = new URLSearchParams(location.hash.slice(1)).get('s')
@@ -60,7 +62,7 @@ function saveWorkspace() {
 
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 const bondErrorTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>()
-const current = () => state.editing === 'b' && state.b ? state.b : state.a
+const current = () => activePlan(state).scenario
 const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 })
 const dps = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -147,7 +149,12 @@ app.innerHTML = `
     </div>
   </header>
   <main id="workbench" class="page">
-    <div class="toolbar"><div id="scenario-tabs"></div><button id="compare-button" data-action="compare"></button></div>
+    <div class="toolbar">
+      <span class="current-plan" id="current-plan"></span>
+      <button type="button" id="copy-plan" data-action="copy-plan">复制当前方案</button>
+      <button type="button" id="batch-add" data-action="batch-add" aria-haspopup="dialog">批量添加干员</button>
+      <button type="button" id="show-comparison" data-action="show-comparison" hidden>查看对比 ↓</button>
+    </div>
     <div class="workbench">
       <section class="configuration" aria-label="作战配置">
         <div id="form-controls"></div>
@@ -164,12 +171,26 @@ app.innerHTML = `
                 <strong><span></span><small></small></strong>
               </div>`).join('')}
             </div>
-            <div class="comparison" id="result-comparison" hidden>
-              <div class="comparison-head"><span>方案差值 · B − A</span><strong id="comparison-change"><span></span> DPS<span></span></strong></div>
-              <div class="comparison-values"><span>方案 A <b id="comparison-a"></b></span><span>方案 B <b id="comparison-b"></b></span>
-                <span>出手 <span id="comparison-shots"></span> 次</span></div>
-            </div>
           </div>
+          <section class="comparison" id="result-comparison" aria-labelledby="comparison-title" hidden>
+            <div class="subheading"><h3 id="comparison-title" tabindex="-1">方案对比</h3><span id="comparison-count"></span></div>
+            <div class="comparison-notes">
+              <p id="comparison-common" hidden><span>共同条件</span><b id="comparison-shared-target"></b></p>
+              <p id="comparison-window-note" hidden>${icon('info')}<span id="comparison-window-note-text"></span></p>
+            </div>
+            <div class="comparison-scroll" id="comparison-scroll" role="region" aria-label="方案对比表" tabindex="0">
+              <table class="comparison-table" role="table" aria-labelledby="comparison-title">
+                <colgroup><col class="comparison-plan-col"><col class="comparison-window-col"><col class="comparison-dps-col">
+                  <col class="comparison-total-col"><col class="comparison-delta-col"><col class="comparison-curve-col"><col class="comparison-actions-col"></colgroup>
+                <thead role="rowgroup"><tr role="row"><th scope="col">方案</th><th scope="col">统计窗口</th><th scope="col">DPS</th><th scope="col">总伤</th>
+                  <th scope="col" id="comparison-delta-heading">较基准</th><th scope="col">曲线</th><th scope="col"><span class="visually-hidden">操作</span></th></tr></thead>
+                <tbody id="comparison-rows" role="rowgroup"></tbody>
+                <tbody id="comparison-extra-rows" role="rowgroup" hidden></tbody>
+              </table>
+            </div>
+            <button type="button" class="comparison-fold" id="comparison-fold" data-action="comparison-fold"
+              aria-expanded="false" aria-controls="comparison-extra-rows" hidden><span id="comparison-fold-label"></span><i class="chevron" aria-hidden="true"></i></button>
+          </section>
           <div class="result-size-area" id="result-chart-area"><div class="result-charts" id="result-charts">
             <section class="result-section" aria-labelledby="trend-title">
               <div class="subheading"><h3 id="trend-title">累计伤害</h3><div class="chart-legend" id="legend"></div></div>
@@ -218,6 +239,16 @@ app.innerHTML = `
     </div>
   </main>
   <div class="mobile-result"><span><i class="dot"></i><strong id="mobile-dps" aria-hidden="true"></strong><span id="mobile-dps-reading" class="visually-hidden"></span> DPS</span><button data-action="result">查看结果 ↓</button></div>
+  <div class="comparison-menu" id="comparison-menu" role="group" popover="manual"></div>
+  <dialog class="batch-dialog" id="batch-dialog" aria-labelledby="batch-title">
+    <form id="batch-form">
+      <header><h2 id="batch-title">批量添加干员</h2><button type="button" data-action="close-batch" aria-label="关闭">×</button></header>
+      <p>沿用当前方案的目标、盟约、策略和辅助。每名干员使用默认技能与模组。</p>
+      <input id="batch-search" type="search" aria-label="搜索要添加的干员" placeholder="搜索名称或简称" autocomplete="off">
+      <div class="batch-operators" id="batch-operators" role="group" aria-label="要添加的干员"></div>
+      <footer><span id="batch-count" role="status"></span><button type="submit" id="batch-submit" disabled>添加方案</button></footer>
+    </form>
+  </dialog>
   <div class="notice" id="notice" role="status" hidden></div>
   <div class="tooltip hover-tooltip" id="hover-tooltip" role="tooltip" hidden></div>
 `
@@ -237,6 +268,8 @@ let moduleExitAnimation: Animation | undefined
 allowMotion.addEventListener('change', () => {
   if (!allowMotion.matches) {
     moduleExitAnimation?.cancel()
+    document.getElementById('operator-parameters')?.getAnimations().forEach(animation => animation.cancel())
+    finishComparisonFold()
     renderResult()
   }
 })
@@ -671,7 +704,7 @@ function combatConditionParameters(scenario: Scenario) {
   </details>` : ''
 }
 
-function renderControls() {
+function renderControls(switchingPlan: boolean) {
   const scenario = current()
   const controls = element('form-controls')
   const op = operators[scenario.operator]
@@ -695,17 +728,14 @@ function renderControls() {
   const hasRations = items.some(item => item.model === 'deployment-sp')
   const bondsOpen = controls.querySelector<HTMLDetailsElement>('#bond-group')?.open ?? true
   const showBondParameters = bondParameterIds.some(id => scenario.bondSettings[id])
-  const lapplandParametersOpen = controls.querySelector<HTMLDetailsElement>('#lappland-parameters')?.open ?? false
-  const openGroups = Array.from(controls.querySelectorAll('details[open]'), group => group.id)
+  const openGroups = [...controls.querySelectorAll('details[open]')]
+    .filter(group => !switchingPlan || !group.closest('#operator-parameters'))
+    .map(group => group.id)
   const strategyScroll = controls.querySelector('#strategy-tags')?.scrollTop ?? 0
-  element('scenario-tabs').innerHTML = state.b
-    ? `<div class="segments small" aria-label="正在编辑的方案">
-        <button type="button" data-action="scenario-a" aria-pressed="${state.editing === 'a'}">方案 A</button>
-        <button type="button" data-action="scenario-b" aria-pressed="${state.editing === 'b'}">方案 B</button>
-      </div>` : '<span class="current-plan">方案 A</span>'
-  const compare = element<HTMLButtonElement>('compare-button')
-  compare.disabled = !op
-  compare.innerHTML = state.b ? '结束对比' : '<span aria-hidden="true">＋</span> 对比方案'
+  element('current-plan').textContent = planName(state.editing)
+  element<HTMLButtonElement>('copy-plan').disabled = !op || state.plans.length >= maxPlans
+  element<HTMLButtonElement>('batch-add').disabled = !availablePlans(state)
+  element('show-comparison').hidden = state.plans.length < 2
   element('share-copy-actions').hidden = !op
   controls.innerHTML = `
     <section class="form-group">
@@ -751,11 +781,13 @@ function renderControls() {
         </label>` : ''}
       ${nearlS3 ? `
         <label class="blocked-option"><input type="checkbox" id="nearl-sun-hits" ${nearlBlockedBySun || scenario.nearlSunHits ? 'checked' : ''} ${nearlBlockedBySun ? 'disabled' : ''}>耀阳召唤时命中目标</label>` : ''}
-      ${morphsSkill && stats ? morphsParameters(morphsSkill, stats, scenario, boss.sleepImmune) : ''}
-      ${lapplandSkill ? lapplandParameters(lapplandSkill, scenario, lapplandParametersOpen) : ''}
-      ${scenario.skill.startsWith('skchr_thorn2_') ? thorn2Parameters(scenario) : ''}
-      ${combatConditionParameters(scenario)}
-      ${tierSixParameters(scenario)}
+      <div id="operator-parameters" data-plan="${state.editing}">
+        ${morphsSkill && stats ? morphsParameters(morphsSkill, stats, scenario, boss.sleepImmune) : ''}
+        ${lapplandSkill ? lapplandParameters(lapplandSkill, scenario, openGroups.includes('lappland-parameters')) : ''}
+        ${scenario.skill.startsWith('skchr_thorn2_') ? thorn2Parameters(scenario) : ''}
+        ${combatConditionParameters(scenario)}
+        ${tierSixParameters(scenario)}
+      </div>
     </section>
     <section class="form-group">
       ${pickerField('boss', '目标', boss.label)}
@@ -858,22 +890,187 @@ function updateMetric(
   else clearNumber(amount, value)
 }
 
-function updateComparison(a: Result | null, b: Result | null, transition?: ResultTransition) {
-  const comparison = element('result-comparison')
-  const wasHidden = comparison.hidden
-  comparison.hidden = !a || !b
-  if (!a || !b) return
-  const motion = wasHidden ? undefined : transition
-  const change = b.dps - a.dps
-  const changeNode = element('comparison-change')
-  const [amount, percent] = changeNode.querySelectorAll('span')
-  changeNode.className = change < 0 ? 'decrease' : 'increase'
-  stageNumber(amount, change, n => signed.format(n), motion)
-  if (a.dps > 0) stageNumber(percent, change / a.dps * 100, n => ` （${signed.format(n)}%）`, motion)
-  else clearNumber(percent, '')
-  stageNumber(element('comparison-a'), a.dps, n => dps.format(n), motion)
-  stageNumber(element('comparison-b'), b.dps, n => dps.format(n), motion)
-  stageNumber(element('comparison-shots'), b.shots - a.shots, n => signed.format(n), motion)
+const planColors = ['#414141', '#256eaa', '#9c4d29', '#33765c', '#78538f', '#a33957', '#75631e', '#1e777c', '#525f9b', '#80513b']
+const visibleComparisonPlans = 4
+type EvaluatedPlan = WorkspacePlan & { result: Result | null; revision: number }
+let comparisonMarkup = ''
+let comparisonExpanded = false
+const comparisonScroll = element('comparison-scroll')
+const comparisonExtraRows = element('comparison-extra-rows')
+let comparisonFoldMotion: { size: Animation; fade: Animation } | undefined
+const comparisonMenu = element('comparison-menu')
+let comparisonMenuTrigger: HTMLButtonElement | null = null
+
+function closeComparisonMenu(returnFocus = false) {
+  const trigger = comparisonMenuTrigger
+  if (!trigger) return
+  comparisonMenuTrigger = null
+  comparisonMenu.hidePopover()
+  trigger.setAttribute('aria-expanded', 'false')
+  if (returnFocus) trigger.focus({ preventScroll: true })
+}
+
+function placeComparisonMenu() {
+  if (!comparisonMenuTrigger) return
+  const { left, right, top, bottom } = comparisonMenuTrigger.getBoundingClientRect()
+  if (bottom < 0 || top > innerHeight || right < 0 || left > innerWidth) {
+    closeComparisonMenu()
+    return
+  }
+  const width = comparisonMenu.offsetWidth, height = comparisonMenu.offsetHeight
+  const available = popupSpace(comparisonMenuTrigger)
+  const y = available.below < height && available.above > available.below ? top - height - 4 : bottom + 4
+  comparisonMenu.style.left = `${clamp(right - width, 8, Math.max(8, innerWidth - width - 8))}px`
+  comparisonMenu.style.top = `${clamp(y, 8, Math.max(8, innerHeight - height - 8))}px`
+}
+
+function toggleComparisonMenu(trigger: HTMLButtonElement, id: number) {
+  const alreadyOpen = comparisonMenuTrigger === trigger
+  closeComparisonMenu(alreadyOpen)
+  if (alreadyOpen) return
+  const label = planName(id)
+  comparisonMenu.setAttribute('aria-label', `${label}的操作`)
+  comparisonMenu.innerHTML = `${id === state.baseline ? '' : `<button type="button" data-action="set-baseline" data-plan-id="${id}">设为基准</button>`}
+    <button type="button" data-action="remove-plan" data-plan-id="${id}">移除方案</button>`
+  comparisonMenuTrigger = trigger
+  trigger.setAttribute('aria-expanded', 'true')
+  comparisonMenu.showPopover()
+  placeComparisonMenu()
+  comparisonMenu.querySelector('button')?.focus({ preventScroll: true })
+}
+
+function updateComparisonFold() {
+  const extraCount = Math.max(0, state.plans.length - visibleComparisonPlans)
+  if (!extraCount) {
+    comparisonExpanded = false
+    finishComparisonFold()
+  }
+  const button = element<HTMLButtonElement>('comparison-fold')
+  button.hidden = !extraCount
+  button.setAttribute('aria-expanded', String(comparisonExpanded))
+  if (!comparisonFoldMotion) comparisonExtraRows.hidden = !comparisonExpanded
+  element('comparison-fold-label').textContent = `${comparisonExpanded ? '收起' : '展开'}其余 ${extraCount} 套`
+  const baselineIsHidden = !comparisonExpanded && state.plans.findIndex(plan => plan.id === state.baseline) >= visibleComparisonPlans
+  element('comparison-delta-heading').textContent = baselineIsHidden ? `较${planName(state.baseline)}` : '较基准'
+}
+
+function finishComparisonFold() {
+  if (!comparisonFoldMotion) return
+  const { size, fade } = comparisonFoldMotion
+  comparisonFoldMotion = undefined
+  comparisonExtraRows.hidden = !comparisonExpanded
+  comparisonExtraRows.inert = false
+  comparisonScroll.classList.remove('comparison-folding')
+  size.cancel()
+  fade.cancel()
+}
+
+function toggleComparisonFold() {
+  closeComparisonMenu()
+  const animated = allowMotion.matches
+  const fromSize = animated ? comparisonScroll.getBoundingClientRect().height : 0
+  const fromOpacity = animated && !comparisonExtraRows.hidden ? Number(getComputedStyle(comparisonExtraRows).opacity) : 0
+  finishComparisonFold()
+  comparisonExpanded = !comparisonExpanded
+  updateComparisonFold()
+  if (!animated) return
+
+  const toSize = comparisonScroll.getBoundingClientRect().height
+  if (Math.abs(fromSize - toSize) < 1) return
+  const style = getComputedStyle(comparisonScroll)
+  const duration = Number.parseFloat(style.getPropertyValue('--panel-duration'))
+  const opacityDuration = Number.parseFloat(style.getPropertyValue('--dropdown-duration'))
+  const easing = style.getPropertyValue('--disclosure-easing').trim()
+  comparisonExtraRows.hidden = false
+  comparisonExtraRows.inert = true
+  comparisonScroll.classList.add('comparison-folding')
+  const size = comparisonScroll.animate([{ blockSize: `${fromSize}px` }, { blockSize: `${toSize}px` }], { duration, easing, fill: 'both' })
+  const fade = comparisonExtraRows.animate([{ opacity: fromOpacity }, { opacity: comparisonExpanded ? 1 : 0 }],
+    { duration: opacityDuration, easing: 'ease-out', fill: 'both' })
+  comparisonFoldMotion = { size, fade }
+  size.addEventListener('finish', () => {
+    if (comparisonFoldMotion?.size === size) finishComparisonFold()
+  }, { once: true })
+}
+
+function updateComparison(plans: EvaluatedPlan[]) {
+  const comparing = plans.length > 1
+  element('result-comparison').hidden = !comparing
+  if (!comparing) {
+    closeComparisonMenu()
+    updateComparisonFold()
+    return
+  }
+  const baseline = plans.find(plan => plan.id === state.baseline)?.result
+  const baselineName = planName(state.baseline)
+  element('comparison-count').textContent = `方案 ${plans.length}/${maxPlans} · 曲线 ${state.chartPlans.length}/${maxChartPlans}`
+  element('comparison-delta-heading').setAttribute('aria-label', `较${baselineName}`)
+  element('comparison-delta-heading').title = `较${baselineName}`
+  const targets = new Set(plans.map(plan => plan.scenario.boss))
+  const commonTarget = targets.size === 1
+  const describeTarget = (id: string) => [bosses[id].label, bosses[id].mode].filter(Boolean).join(' / ')
+  element('comparison-common').hidden = !commonTarget
+  if (commonTarget) element('comparison-shared-target').textContent = describeTarget(plans[0].scenario.boss)
+  const results = plans.flatMap(plan => plan.result ? [plan.result] : [])
+  const differentStart = new Set(results.map(result => result.windowStart)).size > 1
+  const differentLength = new Set(results.map(result => result.window)).size > 1
+  const differences = [commonTarget ? '' : '目标', differentStart ? '统计起点' : '', differentLength ? '时长' : ''].filter(Boolean)
+  element('comparison-window-note').hidden = !differences.length
+  if (differences.length) element('comparison-window-note-text').textContent = `${differences.join('、')}存在差异，比较时请注意口径。`
+  const rows = plans.map(({ id, scenario, result }) => {
+    const label = planName(id)
+    const operator = operators[scenario.operator]?.name ?? '未选干员'
+    const skill = selectedSkill(scenario)
+    const change = result && baseline ? result.dps - baseline.dps : null
+    const base = id === state.baseline
+    const graphed = state.chartPlans.includes(id)
+    const percent = change !== null && baseline && baseline.dps > 0 ? `${signed.format(change / baseline.dps * 100)}%` : '—'
+    return `<tr role="row" data-plan="${id}"${id === state.editing ? ' class="comparison-active"' : ''}>
+      <th scope="row" role="rowheader"><button type="button" class="comparison-plan" data-action="edit-plan" data-plan-id="${id}"
+        aria-label="编辑${label} ${escape(operator)}" aria-pressed="${id === state.editing}">
+        <i class="dot comparison-plan-marker" aria-hidden="true"></i>
+        <span class="comparison-plan-name"><span class="comparison-plan-id">${label.slice(-1)}</span> <b>${escape(operator)}</b>
+          <small>${skill ? escape(`${skill.code} ${skill.name}`) : '—'} · ${scenario.elite ? '精锐' : '初始'}</small>
+          ${commonTarget ? '' : `<small>${escape(describeTarget(scenario.boss))}</small>`}
+        </span></button></th>
+      <td role="cell" class="comparison-context" data-column="统计窗口">${result ? `${number.format(result.window)}s<small>${result.windowStart}</small>` : '—'}</td>
+      <td role="cell" data-column="DPS">${result ? dps.format(result.dps) : '<span class="comparison-muted">待建模</span>'}</td>
+      <td role="cell" data-column="总伤">${result ? integer.format(result.total) : '—'}</td>
+      <td role="cell" data-column="较基准">${base ? '基准' : `<span${change !== null && change > 0 ? ' class="comparison-gain"' : ''}>${percent}</span>${change === null ? '' : `<small>${signed.format(change)}</small>`}`}</td>
+      <td role="cell" data-column="曲线"><label class="comparison-curve" style="--plan-color:${planColors[id]}">
+        <input type="checkbox" data-chart-plan="${id}" aria-label="显示${label}曲线"${graphed ? ' checked' : ''}${!result && !graphed ? ' disabled' : ''}>
+      </label></td>
+      <td role="cell" class="comparison-actions" data-column="操作">
+        <button type="button" class="comparison-more" data-action="plan-menu" data-plan-id="${id}"
+          aria-label="${label}的操作" aria-expanded="false" aria-controls="comparison-menu">⋯</button>
+      </td></tr>`
+  })
+  const markup = rows.join('')
+  if (markup !== comparisonMarkup) {
+    closeComparisonMenu()
+    finishComparisonFold()
+    element('comparison-rows').innerHTML = rows.slice(0, visibleComparisonPlans).join('')
+    element('comparison-extra-rows').innerHTML = rows.slice(visibleComparisonPlans).join('')
+    comparisonMarkup = markup
+  }
+  updateComparisonFold()
+}
+
+function updateCharts(plans: EvaluatedPlan[], empty: boolean, transition?: ResultTransition) {
+  const comparing = plans.length > 1
+  const lines: ChartLine[] = plans.flatMap(({ id, result }) => result && (!comparing || state.chartPlans.includes(id)) ? [{
+    id, result, label: comparing ? planName(id) : '', color: planColors[id], highlighted: id === state.editing,
+    dash: [[], [6, 3], [2, 3], [7, 3, 2, 3]][id % 4],
+  }] : [])
+  const legend = comparing ? lines.map(({ label, color }) =>
+    `<span class="legend-item"><i class="dot" style="--dot:${color}" aria-hidden="true"></i>${label}</span>`).join('') : ''
+  element('legend').innerHTML = legend || (comparing ? '<span>在对比表勾选曲线</span>' : lines.length ? `${number.format(lines[0].result.window)} 秒` : '')
+  element('dps-legend').innerHTML = legend
+  element('dps-legend').hidden = !legend
+  element('result-charts').hidden = !lines.length && !empty && !comparing
+  for (const id of ['damage-chart', 'dps-chart']) element(id).tabIndex = lines.length ? 0 : -1
+  renderDamageChart(lines, transition)
+  renderDpsChart(lines, transition)
 }
 
 const damageEventDetails = element<HTMLDetailsElement>('damage-events')
@@ -938,15 +1135,28 @@ function updateDps(value: number | null, transition?: ResultTransition) {
   }
 }
 
+let resultRevision = 0
+const evaluationCache = new WeakMap<Scenario, { input: string; result: Result | null; revision: number }>()
+
+function evaluatePlan(plan: WorkspacePlan): EvaluatedPlan {
+  const { scenario } = plan
+  const input = JSON.stringify(scenario)
+  const cached = evaluationCache.get(scenario)
+  if (cached?.input === input) return { ...plan, result: cached.result, revision: cached.revision }
+  const result = calculate(scenario)
+  const revision = ++resultRevision
+  evaluationCache.set(scenario, { input, result, revision })
+  return { ...plan, result, revision }
+}
+
 function readOutput(scenario: Scenario) {
-  const a = calculate(state.a)
-  const b = state.b ? calculate(state.b) : null
-  const result = state.editing === 'b' ? b : a
+  const plans = state.plans.map(evaluatePlan)
+  const result = plans.find(plan => plan.id === state.editing)?.result ?? null
   const empty = !scenario.operator
   const skill = selectedSkill(scenario)
   const approximation = skill && scenario.tier === 6 && hasTierSixModel(scenario.operator, skill.id)
     ? ' · 部分命中间隔和概率按模型估算' : ''
-  return { a, b, result, empty, skill, approximation, reasons: !result && !empty ? unavailable(scenario).join('、') : '' }
+  return { plans, result, empty, skill, approximation, reasons: !result && !empty ? unavailable(scenario).join('、') : '' }
 }
 
 function updateResultControls(scenario: Scenario) {
@@ -986,15 +1196,16 @@ function updateResultControls(scenario: Scenario) {
   }
 }
 
-function updateResult({ a, b, result, empty, skill, approximation, reasons }: ReturnType<typeof readOutput>, transition?: ResultTransition) {
+function updateResult({ plans, result, empty, skill, approximation, reasons }: ReturnType<typeof readOutput>, transition?: ResultTransition) {
   const burstNote = element('element-bursts')
   burstNote.hidden = !result?.elementalBursts.length
   burstNote.textContent = result?.elementalBursts.map(burst => `${burst.label} ${number.format(burst.frame / bossFps)} 秒`).join(' · ') ?? ''
   damageEventDetails.hidden = !damageEvents.length
   renderDamageEvents()
   const breakdown = element('damage-caption').closest('details')!
-  element('result-charts').hidden = breakdown.hidden = !result && !empty
-  for (const id of ['damage-chart', 'dps-chart']) element(id).tabIndex = result ? 0 : -1
+  breakdown.hidden = !result && !empty
+  updateComparison(plans)
+  updateCharts(plans, empty, transition)
   const unavailableNote = element('result-unavailable')
   unavailableNote.hidden = result !== null
   const metrics = element('result-metrics')
@@ -1009,17 +1220,11 @@ function updateResult({ a, b, result, empty, skill, approximation, reasons }: Re
       updateMetric('shots', '出手次数', '—', integer.format, '')
       updateMetric('cadence', '出手间隔', '—', integer.format, '')
     }
-    updateComparison(null, null)
-    element('legend').textContent = ''
-    element('dps-legend').hidden = true
-    renderDamageChart([])
-    renderDpsChart([])
     element('damage-caption').textContent = empty ? '' : '待建模'
     updateDamageRows([])
     element('result-note').textContent = ''
     return
   }
-  const comparing = a !== null && b !== null
   updateDps(result.dps, dataMotion)
   const formatInteger = (n: number) => integer.format(n)
   const formatNumber = (n: number) => number.format(n)
@@ -1036,15 +1241,7 @@ function updateResult({ a, b, result, empty, skill, approximation, reasons }: Re
     updateMetric('cadence', result.changingSpeed ? '起始出手间隔' : '出手间隔', result.frames,
       n => `${formatInteger(n)} 帧`, n => `${(Math.round(n) / bossFps).toFixed(2)}s`, dataMotion)
   }
-  updateComparison(a, b, dataMotion)
-  const legend = comparing ? '<span class="legend-item"><i></i>方案 A</span><span class="legend-item alt"><i></i>方案 B</span>' : ''
   const resultWindow = number.format(result.window)
-  element('legend').innerHTML = legend || `<span>${resultWindow} 秒</span>`
-  element('dps-legend').innerHTML = legend
-  element('dps-legend').hidden = !comparing
-  const results = comparing ? [a, b] : [result]
-  renderDamageChart(results, dataMotion)
-  renderDpsChart(results, dataMotion)
   element('damage-caption').textContent = `${resultWindow} 秒 · ${bossFps} 逻辑帧/秒`
   updateDamageRows(result.rows, dataMotion)
   const next = skill?.id === 'skchr_lemuen_2' ? 'Boss 被通缉后逐发瞄准'
@@ -1061,15 +1258,11 @@ function renderResult() {
   const scenario = current()
   updateResultControls(scenario)
   const output = readOutput(scenario)
-  const { a, b, result, empty, skill, approximation, reasons } = output
-  const { damageEvents: nextEvents = [], attack: _attack, arcaneActive: _arcaneActive, ...summary } = result ?? {}
-  const comparison = a && b ? [a.dps, a.shots, a.window, a.points, b.dps, b.shots, b.window, b.points] : null
-  const captions = skill ? [isAttackCycle(skill.id), lapplandSkillIds.includes(skill.id), skill.id === 'skchr_lemuen_2'] : null
+  const { plans, result } = output
+  const nextEvents = result?.damageEvents ?? []
   // 输入提交时可能重复计算同一结果，保留这种情况下正在播放的动画。
-  const key = JSON.stringify([summary, comparison, empty, captions, approximation, reasons])
+  const key = JSON.stringify([plans.map(({ id, revision }) => [id, revision]), state.editing, state.baseline, state.chartPlans])
   const sameOutput = lastOutputKey === key
-    && Boolean(nextEvents.length) === Boolean(damageEvents.length)
-    && (!damageEventDetails.open || JSON.stringify(nextEvents) === JSON.stringify(damageEvents))
   damageEvents = nextEvents
   if (sameOutput && (allowMotion.matches || !cancelResultTransition)) return
 
@@ -1128,6 +1321,12 @@ function collapseModuleField(field: HTMLElement, height: number, marginBlockStar
 
 function refresh({ animateModuleExit = false } = {}) {
   moduleExitAnimation?.cancel()
+  const previousParameters = document.getElementById('operator-parameters')
+  const switchingPlan = previousParameters !== null && previousParameters.dataset.plan !== String(state.editing)
+  const parameterAnimations = previousParameters?.getAnimations() ?? []
+  const parameterHeight = allowMotion.matches && (switchingPlan || parameterAnimations.length > 0)
+    ? previousParameters?.getBoundingClientRect().height : undefined
+  for (const animation of parameterAnimations) animation.cancel()
   const scenario = current()
   const moduleField = animateModuleExit && allowMotion.matches && scenario.operator && !profile(scenario).moduleIds.length
     ? app.querySelector('[data-select-field="module"]')?.closest<HTMLElement>('.field-select') : undefined
@@ -1136,11 +1335,21 @@ function refresh({ animateModuleExit = false } = {}) {
   const openSections = [...openPickers.values()].filter(({ key }) => isIndependentPicker(key))
     .map(({ key, group, search, list }) => ({ key, group, query: search.value, scrollTop: list.scrollTop }))
   for (const picker of openPickers.values()) closePicker(picker)
-  renderControls()
+  renderControls(switchingPlan)
   if (moduleField && moduleHeight > 0) collapseModuleField(moduleField, moduleHeight, moduleMargin)
   for (const view of openSections) {
     const button = app.querySelector<HTMLButtonElement>('[data-key="' + view.key + '"]')
     if (button) openPicker(button, view)
+  }
+  if (parameterHeight !== undefined) {
+    const parameters = element('operator-parameters')
+    const height = parameters.getBoundingClientRect().height
+    if (Math.abs(height - parameterHeight) >= 1) {
+      parameters.animate([
+        { blockSize: `${parameterHeight}px`, overflow: 'clip' },
+        { blockSize: `${height}px`, overflow: 'clip' },
+      ], { duration: 160, easing: 'ease-out', fill: 'backwards' })
+    }
   }
   alignSectionHighlights()
   renderResult()
@@ -1186,6 +1395,56 @@ function operatorRow(id: string) {
   const actor = operators[id]
   return { id, name: actor.name, keyword: actor.alias, description: `${catalog.roman[actor.defaultTier]} 阶 · ${actor.source}` }
 }
+
+const batchDialog = element<HTMLDialogElement>('batch-dialog')
+const batchSearch = element<HTMLInputElement>('batch-search')
+const batchSelection = new Set<string>()
+
+function updateBatchCount() {
+  element('batch-count').textContent = `已选 ${batchSelection.size} / ${availablePlans(state)} 名`
+  element<HTMLButtonElement>('batch-submit').disabled = !batchSelection.size
+}
+
+function renderBatchOperators() {
+  const query = batchSearch.value.trim().toLowerCase()
+  element('batch-operators').innerHTML = operatorIds.map(operatorRow)
+    .filter(row => `${row.name} ${row.keyword ?? ''}`.toLowerCase().includes(query))
+    .map(({ id, name, description }) => `<label class="batch-operator">
+      <input type="checkbox" data-batch-operator="${escape(id)}"${batchSelection.has(id) ? ' checked' : ''} aria-label="添加${escape(name)}">
+      <span>${escape(name)}<small>${escape(description)}</small></span>
+    </label>`).join('') || '<p class="empty">没有匹配的干员。</p>'
+  element('batch-operators').scrollTop = 0
+}
+
+function openBatch() {
+  if (!availablePlans(state)) return
+  batchSelection.clear()
+  batchSearch.value = ''
+  renderBatchOperators()
+  updateBatchCount()
+  batchDialog.showModal()
+  batchSearch.focus()
+}
+
+batchSearch.addEventListener('input', renderBatchOperators)
+batchDialog.addEventListener('close', () => {
+  const trigger = element<HTMLButtonElement>('batch-add')
+  const returnFocus = trigger.disabled ? element('show-comparison') : trigger
+  returnFocus.focus({ preventScroll: true })
+})
+element('batch-form').addEventListener('submit', event => {
+  event.preventDefault()
+  const scenario = current()
+  const { boss, hp, trackHp, targetDistance, bondSettings, coreBonds, activeBondKinds: kinds,
+    strategy, carrionStacks, eliteCount, supports, supportAttack } = scenario
+  const shared = { boss, hp, trackHp, targetDistance, bondSettings, coreBonds, activeBondKinds: kinds,
+    strategy, carrionStacks, eliteCount, supports, supportAttack }
+  const added = addPlans(state, Array.from(batchSelection, operator => Object.assign(createScenario(operator), structuredClone(shared))))
+  if (!added.length) return
+  batchDialog.close()
+  refresh()
+  showNotice(`已添加 ${added.length} 套方案`)
+})
 
 function pickerRows(key: string, group: string): PickerRow[] {
   if (key === 'operator') return operatorIds.map(operatorRow)
@@ -1468,6 +1727,7 @@ const headerActions = app.querySelector('.header-actions')!
 
 function dismissOutsideDropdowns(event: Event) {
   if (!(event.target instanceof Node)) return
+  if (comparisonMenuTrigger && !comparisonMenuTrigger.contains(event.target) && !comparisonMenu.contains(event.target)) closeComparisonMenu()
   const field = openedFieldSelect()
   if (field && !field.closest('.field-select')!.contains(event.target)) closeFieldSelect(field)
   const transient = transientPicker()
@@ -1512,8 +1772,11 @@ function alignSectionHighlights() {
 
 new ResizeObserver(alignSectionHighlights).observe(element('form-controls'))
 window.addEventListener('scroll', alignSectionHighlights, { passive: true })
+window.addEventListener('scroll', placeComparisonMenu, { passive: true, capture: true })
 window.addEventListener('resize', () => {
   alignSectionHighlights()
+  finishComparisonFold()
+  placeComparisonMenu()
   const field = openedFieldSelect()
   if (field) placeFieldMenu(field)
   for (const picker of openPickers.values()) {
@@ -1563,8 +1826,8 @@ function renderImportPreview() {
   const boss = bosses[imported.boss]
   element('import-summary').textContent = [operator.name, skill, boss.label, boss.mode].filter(Boolean).join(' · ')
   const comparison = element('import-compare')
-  comparison.hidden = !state.a.operator || state.editing === 'b'
-  comparison.textContent = state.b ? '替换方案 B 对比' : '作为对比方案'
+  comparison.hidden = !current().operator || !availablePlans(state)
+  comparison.textContent = '添加为对比方案'
 }
 
 importCode.addEventListener('input', resetImportPreview)
@@ -1604,14 +1867,14 @@ async function copyScenario(asCode: boolean) {
 function importScenario(asComparison: boolean) {
   const imported = readScenarioCode(importCode.value)
   if (!imported) return
-  const slot = asComparison && state.a.operator ? 'b' : state.editing
-  state[slot] = imported
-  state.editing = slot
+  if (asComparison) {
+    if (!addPlans(state, [imported]).length) return
+  } else activePlan(state).scenario = imported
   importCode.value = ''
   resetImportPreview()
   setHeaderPanel('share', false, true)
   refresh()
-  showNotice(`已载入方案 ${slot.toUpperCase()}`)
+  showNotice(`已载入${planName(state.editing)}`)
 }
 
 app.addEventListener('click', event => {
@@ -1623,7 +1886,12 @@ app.addEventListener('click', event => {
     return
   }
   const button = event.target.closest<HTMLButtonElement>('button[data-action]')
-  if (!button) return
+  if (!button) {
+    if (!event.target.closest('label, input')) {
+      event.target.closest('.comparison-table tbody tr')?.querySelector<HTMLButtonElement>('[data-action="edit-plan"]')?.click()
+    }
+    return
+  }
   const action = button.dataset.action
   if (action === 'field-select') {
     toggleFieldSelect(button)
@@ -1663,6 +1931,26 @@ app.addEventListener('click', event => {
     element('result-title').scrollIntoView({ block: 'start' })
     return
   }
+  if (action === 'batch-add') {
+    const picker = transientPicker()
+    if (picker) closePicker(picker)
+    openBatch()
+    return
+  }
+  if (action === 'close-batch') {
+    batchDialog.close()
+    return
+  }
+  if (action === 'show-comparison') {
+    const title = element('comparison-title')
+    title.scrollIntoView({ block: 'start' })
+    title.focus({ preventScroll: true })
+    return
+  }
+  if (action === 'comparison-fold') {
+    toggleComparisonFold()
+    return
+  }
   if (action === 'choose') {
     togglePicker(button)
     return
@@ -1675,6 +1963,35 @@ app.addEventListener('click', event => {
     return
   }
   const scenario = current()
+  if (action === 'copy-plan') {
+    if (!scenario.operator || !addPlans(state, [structuredClone(scenario)]).length) return
+    refresh()
+    showNotice(`已复制为${planName(state.editing)}`)
+    if (button.disabled) element('show-comparison').focus({ preventScroll: true })
+    return
+  }
+  if (button.dataset.planId !== undefined) {
+    const id = Number(button.dataset.planId)
+    if (!state.plans.some(plan => plan.id === id)) return
+    if (action === 'plan-menu') {
+      toggleComparisonMenu(button, id)
+      return
+    }
+    closeComparisonMenu()
+    if (action === 'edit-plan') state.editing = id
+    else if (action === 'set-baseline') state.baseline = id
+    else if (action === 'remove-plan') removePlan(state, id)
+    refresh()
+    if (action === 'edit-plan' && matchMedia('(max-width: 1000px)').matches) {
+      element('form-controls').scrollIntoView({ block: 'start' })
+      app.querySelector<HTMLElement>('[data-key="operator"]')?.focus({ preventScroll: true })
+    } else {
+      const focusId = action === 'remove-plan' ? state.editing : id
+      const next = app.querySelector<HTMLElement>(`[data-action="edit-plan"][data-plan-id="${focusId}"]`) ?? element('copy-plan')
+      next.focus({ preventScroll: true })
+    }
+    return
+  }
   if (action === 'pick') {
     const picker = pickerContaining(button)
     if (!picker?.list.contains(button)) return
@@ -1694,13 +2011,6 @@ app.addEventListener('click', event => {
     return
   }
   switch (action) {
-    case 'compare':
-      if (!scenario.operator) return
-      state = state.b ? { ...state, b: null, editing: 'a' }
-        : { ...state, b: structuredClone(state.a), editing: 'b' }
-      break
-    case 'scenario-a': state.editing = 'a'; break
-    case 'scenario-b': state.editing = 'b'; break
     case 'support-toggle': {
       const id = button.dataset.id
       if (!isSupportId(id)) return
@@ -1763,7 +2073,7 @@ app.addEventListener('click', event => {
   }
   const switchingOperatorState = action === 'normal' || action === 'elite'
   refresh({ animateModuleExit: switchingOperatorState })
-  if (action === 'scenario-a' || action === 'scenario-b' || switchingOperatorState) {
+  if (switchingOperatorState) {
     app.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)?.focus({ preventScroll: true })
   }
 })
@@ -1959,6 +2269,26 @@ app.addEventListener('input', event => {
 
 app.addEventListener('change', event => {
   const input = event.target
+  if (input instanceof HTMLInputElement && input.dataset.batchOperator) {
+    const id = input.dataset.batchOperator
+    if (!input.checked) batchSelection.delete(id)
+    else if (batchSelection.size < availablePlans(state)) batchSelection.add(id)
+    else input.checked = false
+    updateBatchCount()
+    return
+  }
+  if (input instanceof HTMLInputElement && input.dataset.chartPlan !== undefined) {
+    const id = Number(input.dataset.chartPlan)
+    if (!state.plans.some(plan => plan.id === id)) return
+    if (!setChartPlan(state, id, input.checked)) {
+      input.checked = false
+      showNotice(`最多同时显示 ${maxChartPlans} 条曲线`)
+      return
+    }
+    renderResult()
+    app.querySelector<HTMLInputElement>(`[data-chart-plan="${id}"]`)?.focus({ preventScroll: true })
+    return
+  }
   const scenario = current()
   if (input instanceof HTMLSelectElement && input.id === 'nearl-blocker') {
     const blocker = input.value
@@ -2035,6 +2365,11 @@ app.addEventListener('change', event => {
 app.addEventListener('keydown', event => {
   const target = event.target
   if (!(target instanceof HTMLElement) || event.isComposing) return
+  if (event.key === 'Escape' && comparisonMenuTrigger) {
+    closeComparisonMenu(true)
+    event.preventDefault()
+    return
+  }
   if (target instanceof HTMLButtonElement && target.dataset.selectField && handleFieldSelectKey(event, target)) return
   const picker = pickerContaining(target)
   if (event.key === 'Escape') {
@@ -2076,7 +2411,7 @@ const screenshotTrigger = element<HTMLButtonElement>('screenshot-import-button')
 screenshotTrigger.addEventListener('click', () => setHeaderPanel('share', false, true))
 
 mountScreenshotImport(app, [screenshotTrigger], current, (scenario, selection) => {
-  if (scenario !== state.a && scenario !== state.b) {
+  if (!state.plans.some(plan => plan.scenario === scenario)) {
     showNotice('原方案已更换，请重新导入截图')
     return
   }
