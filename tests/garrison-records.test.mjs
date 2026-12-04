@@ -34,7 +34,7 @@ test('同精英化阶段的两种卡按等级区分，应用对局配置后保�
   assert.equal(record.bondSettings.victoriaShip.stacks, 72)
 })
 
-test('校验文件赛季，按时间排序并保留无法匹配的干员提示', () => {
+test('校验战绩赛季，按时间排序并保留无法匹配的干员提示', () => {
   assert.throws(() => garrison.readGarrisonRecords({ activityId: 'old', records: [] }), /当前赛季/)
   assert.throws(() => garrison.readGarrisonRecords({ activityId: 'act3autochess', records: [null] }), /阵容数据/)
   const result = garrison.readGarrisonRecords({ activityId: 'act3autochess', historyCoverage: { careerTotalBattles: 5 }, records: [
@@ -45,4 +45,23 @@ test('校验文件赛季，按时间排序并保留无法匹配的干员提示',
   assert.equal(result.records[0].startedAt, Date.parse('2026-11-23T12:00:00Z'))
   assert.equal(result.records[0].members[0].loadout, undefined)
   assert.match(result.records[0].members[0].notes[0], /无法匹配/)
+})
+
+test('待缓存的战绩只包含选局和计算所需的数据', () => {
+  const accountValue = '不应进入缓存的测试字段'
+  const input = {
+    activityId: 'act3autochess', uid: accountValue, cred: accountValue,
+    historyCoverage: { careerTotalBattles: 5, token: accountValue },
+    records: [{
+      startedAt: '2026-11-22T12:00:00Z', round: 13, cleared: true, owner: accountValue,
+      squad: [{ ...wisdel, session: accountValue }],
+      bonds: [{ id: 'victoriaShip', active: true, layer: 72, extra: accountValue }],
+    }],
+  }
+  const result = garrison.readGarrisonRecords(input)
+  const stored = JSON.stringify(result.snapshot)
+  assert.equal(stored.includes(accountValue), false)
+  const restored = garrison.readGarrisonRecords(JSON.parse(stored))
+  assert.deepEqual(asJson(restored.records), asJson(result.records))
+  assert.equal(restored.careerTotalBattles, result.careerTotalBattles)
 })

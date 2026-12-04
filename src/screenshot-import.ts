@@ -1,6 +1,7 @@
 import './screenshot-import.css'
 import type { BondSetting, Scenario } from './calculator'
 import { bonds, modeledBonds, operators } from './catalog'
+import { bondIconUrl } from './ocr-image-assets'
 import { planScreenshotBonds } from './screenshot-bonds'
 import type { ScreenshotBond, ScreenshotCard } from './screenshot-layout'
 
@@ -13,7 +14,6 @@ export type ScreenshotSelection = {
 type PortraitUrl = typeof import('./screenshot-portraits').portraitUrl
 type MatchedCard = ScreenshotCard & { operatorId: string }
 type SelectedCard = Omit<ScreenshotSelection, 'bonds'> & { slot: number }
-const bondIcons = import.meta.glob<string>('./data/ocr/bond-icons/*.png', { eager: true, query: '?url&no-inline', import: 'default' })
 
 async function readImageBytes(file: File) {
   if (file.size > 20 * 1024 * 1024) throw new Error('图片超过 20 MB，请缩小后再试。')
@@ -154,7 +154,7 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
       row.className = 'ocr-bond-row bond-parameter'
       const name = document.createElement('dt')
       name.className = 'ocr-bond-name bond-name'
-      const icon = bondIcons[`./data/ocr/bond-icons/${id}.png`]
+      const icon = bondIconUrl(id)
       if (icon) {
         const image = new Image(24, 24)
         image.src = icon
@@ -308,11 +308,11 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
 
   // 页面级的拖拽与粘贴入口：弹窗没开时，任何位置丢进一张战绩图都会直接开始识别。
   document.addEventListener('dragenter', event => {
-    if (dialog.open || !event.dataTransfer?.types.includes('Files')) return
+    if (document.querySelector('dialog:modal') || !event.dataTransfer?.types.includes('Files')) return
     veil.hidden = false
   })
   document.addEventListener('dragover', event => {
-    if (dialog.open || !event.dataTransfer?.types.includes('Files')) return
+    if (document.querySelector('dialog:modal') || !event.dataTransfer?.types.includes('Files')) return
     event.preventDefault()
     event.dataTransfer.dropEffect = 'copy'
     veil.hidden = false
@@ -324,7 +324,7 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
     if (outside) hideVeil()
   })
   document.addEventListener('drop', event => {
-    if (dialog.open) return
+    if (document.querySelector('dialog:modal')) return
     const file = droppedImage(event.dataTransfer)
     hideVeil()
     if (!file) return
@@ -332,7 +332,7 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
     open(file)
   })
   document.addEventListener('paste', event => {
-    if (dialog.open) return
+    if (document.querySelector('dialog:modal')) return
     const source = event.target
     if (source instanceof HTMLElement && source.closest('input, textarea, [contenteditable=""], [contenteditable="true"]')) return
     const clipboard = event.clipboardData

@@ -4,3 +4,4 @@ dist/
 .workbuddy/
 /data-snapshots/garrison/
 .build-*/
+/output/playwright/*.png

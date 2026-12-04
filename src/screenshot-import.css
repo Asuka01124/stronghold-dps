@@ -162,7 +162,7 @@
   .toolbar { flex-wrap: wrap; gap: 4px 12px; }
 }
 
-.ocr-dialog:has(.ocr-results[hidden]) {
+.ocr-dialog--compact, .ocr-dialog:has(.ocr-results[hidden]) {
   --ocr-height-limit: calc(100dvh - 2 * var(--ocr-edge));
   --ocr-upload-inset: clamp(16px, 2.2vw, 28px);
   --ocr-upload-padding: clamp(12px, 1.6dvh, 18px);

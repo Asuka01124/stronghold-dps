@@ -19,6 +19,10 @@ npm run dev
 
 盟约数字识别使用 [PaddlePaddle PP-OCRv6 Tiny ONNX](https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx)（Apache 2.0）。盟约匹配特征和展示图标取自 [PRTS 盟约报告](https://prts.wiki/w/卫戍协议·规程/PRTS盟约记录/盟约报告)所收录的游戏图标。干员头像来自 [罗德指数](https://asuka01124.github.io/RhodesIndex/) 采集的 PRTS 头像。导入结果只加载识别出的全尺寸展示素材。游戏素材版权归原权利人所有。
 
+在页眉选择「卫戍战绩」，即可查看此浏览器上次同步的对局和干员配置。首次点击「同步战绩」授权，之后可用「同步最新战绩」更新列表。选好对局和干员后，点击「带入计算器」将配置应用到当前方案。「清除本地战绩」可以删除浏览器缓存。
+
+扫码或粘贴凭证成功后，可以设一个 6 位以上的 PIN「记住此设备」：凭证用 PIN 经 PBKDF2 派生的密钥加密后存进 IndexedDB，30 天内再同步只需输入 PIN，不必重新扫码。明文凭证只在当前标签页内存中停留，刷新即失效。「忘记此设备」会删除加密凭证，缓存对局可在战绩页单独清除。忘记 PIN 只能重新扫码。PIN 防的是设备丢失、浏览器资料被复制或云同步、磁盘取证；能执行同源脚本的代码在解锁后仍可读到明文，这种情况只能靠不把凭证交给页面来解决。
+
 ### 本地导出战绩
 
 `node scripts/fetch-garrison-records.mjs --uid <游戏UID>` 可将战绩导出到本地的 `data-snapshots/garrison/`。游戏 UID 也可通过 `SKLAND_UID` 提供。脚本从 `SKLAND_CRED` 或 `.workbuddy/skland-cred.txt` 读取森空岛登录凭据。凭据和导出的真实数据均在 Git 忽略范围内。

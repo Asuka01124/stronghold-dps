@@ -151,7 +151,11 @@ async function readJson(response: Response): Promise<Json> {
   try {
     return JSON.parse(text) as Json
   } catch {
-    throw new SklandError(`服务返回了非 JSON 内容（HTTP ${response.status}）`)
+    const { status } = response
+    let hint = '同步服务返回了无法识别的内容'
+    if (status === 404) hint = '找不到同步接口，请检查同步服务地址'
+    else if (status >= 500) hint = '同步服务暂时不可用，请稍后重试'
+    throw new SklandError(`${hint}（HTTP ${status}）`)
   }
 }
 
@@ -180,19 +184,33 @@ export async function createScan(signal?: AbortSignal) {
 
 /* ---------------- ② 轮询扫码 ---------------- */
 
+function waitForNextPoll(signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted()
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', cancel)
+      resolve()
+    }, 2000)
+    function cancel() {
+      clearTimeout(timer)
+      reject(signal?.reason)
+    }
+    signal?.addEventListener('abort', cancel, { once: true })
+  })
+}
+
 export async function pollScanCode(scanId: string, signal?: AbortSignal) {
   const startedAt = Date.now()
   while (Date.now() - startedAt < 300_000) {
-    await new Promise(resolve => setTimeout(resolve, 2000))
-    if (signal?.aborted) throw new SklandError('已取消')
-    let json: Json
+    await waitForNextPoll(signal)
+    let response: Response
     try {
-      const response = await fetch(`${AS}/general/v1/scan_status?scanId=${encodeURIComponent(scanId)}`, { signal })
-      json = await readJson(response)
+      response = await fetch(`${AS}/general/v1/scan_status?scanId=${encodeURIComponent(scanId)}`, { signal })
     } catch {
+      signal?.throwIfAborted()
       continue
     }
-    const data = dataOf(json)
+    const data = dataOf(await readJson(response))
     if (typeof data.scanCode === 'string' && data.scanCode) return data.scanCode
     if (data.status === 2 || data.status === -1) throw new SklandError('二维码已失效，请重新生成')
   }
@@ -415,7 +433,7 @@ export function normalizeGarrison(payload: Json) {
 export type SyncEvent =
   | { kind: 'qr'; scanUrl: string }
   | { kind: 'scanned' }
-  | { kind: 'cred' }
+  | { kind: 'cred'; cred: string }
   | { kind: 'records'; count: number }
 
 export type SyncResult = {
@@ -452,7 +470,7 @@ export async function syncGarrison(
   onEvent({ kind: 'scanned' })
 
   const cred = await scanCodeToCred(scanCode, signal)
-  onEvent({ kind: 'cred' })
+  onEvent({ kind: 'cred', cred })
 
   return loadRecords(cred, options)
 }
@@ -464,6 +482,6 @@ export async function syncFromCred(
 ): Promise<SyncResult> {
   const cred = credInput.trim()
   if (!cred) throw new SklandError('请先填入 cred')
-  options.onEvent({ kind: 'cred' })
+  options.onEvent({ kind: 'cred', cred })
   return loadRecords(cred, options)
 }

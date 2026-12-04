@@ -1,0 +1,49 @@
+.records-toolbar, .records-actions, .records-list-foot {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px;
+}
+.records-toolbar, .records-list-foot { justify-content: space-between; }
+.records-toolbar .current-plan { min-height: 0; font-weight: 500; }
+.records-note { color: var(--muted); font-size: var(--font-small); overflow-wrap: anywhere; }
+.records-toolbar h2 + .records-note { margin-block-start: 4px; }
+.records-page [data-records-status] { margin-block-end: var(--section-gap); }
+.records-page [data-records-status]:empty { display: none; }
+
+.records-sidebar, .records-detail { min-width: 0; }
+.records-filters { flex-wrap: wrap; }
+.records-list { text-align: start; }
+.records-list.picker-list { --picker-row-height: max(48px, var(--control-height)); padding-inline: 4px; }
+.records-list.picker-list .picker-row[aria-current="true"] {
+  position: relative;
+  background: var(--control-hover);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 10%);
+}
+.records-list-frame:has(.picker-scroll-next[hidden]) { padding-block-end: 0; }
+.records-list-foot { margin-block-start: 8px; }
+.records-details-link { display: none; }
+
+.records-crew .ocr-cards { max-width: 550px; }
+.records-crew .ocr-card-name small { display: block; margin-block-start: 3px; color: var(--muted); }
+.ocr-card-portrait.records-portrait-placeholder { display: grid; place-items: center; color: var(--muted); }
+.records-loadout .ocr-profile { margin-block-start: 0; flex-wrap: wrap; }
+.records-loadout-fields { display: grid; gap: 6px 12px; margin-block-start: 8px; }
+.records-loadout-fields > div { display: grid; grid-template-columns: 3em minmax(0, 1fr); gap: 8px; }
+.records-loadout-fields dt { color: var(--muted); }
+.records-loadout-fields dd { margin: 0; overflow-wrap: anywhere; }
+.records-apply {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px 12px;
+  margin-block-start: var(--section-gap); padding-block-start: 10px; border-top: 1px solid var(--separator);
+}
+.records-apply .ocr-button { flex: none; }
+
+@media (min-width: 1001px) {
+  .records-workbench { grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); }
+  .records-list.picker-list { max-block-size: calc(10 * var(--picker-row-height)); }
+}
+@media (max-width: 1000px) {
+  .records-list.picker-list { max-block-size: calc(4 * var(--picker-row-height)); }
+  .records-details-link { display: inline-flex; align-items: center; }
+}
+@media (max-width: 480px) {
+  .records-actions { width: 100%; }
+  .records-crew .ocr-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

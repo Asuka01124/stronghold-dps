@@ -1,67 +1,64 @@
-.ocr-dialog.garrison-dialog { width: min(540px, calc(100% - 2 * var(--ocr-edge))); }
-.garrison-dialog .ocr-button { min-height: 44px; }
-.garrison-dialog .ocr-close { width: 44px; }
-.garrison-dialog .ocr-header { padding-block: 10px; }
-.garrison-body { display: grid; gap: 12px; }
-.garrison-hint, .garrison-status { margin: 0; font-size: var(--font-small); overflow-wrap: anywhere; }
+.garrison-dialog { position: fixed; inset: 0; }
+.garrison-dialog .garrison-body { display: grid; gap: 14px; }
+.garrison-body h3 { min-height: 0; }
+.garrison-hint, .garrison-dialog .garrison-status { margin: 0; font-size: var(--font-small); overflow-wrap: anywhere; }
 .garrison-hint { color: var(--muted); }
-.garrison-status:empty { display: none; }
-.garrison-dialog .garrison-file-button { justify-self: start; border: 1px solid #ddd; }
-.garrison-demo { display: grid; grid-template-columns: 156px minmax(0, 1fr); gap: 18px; align-items: center; }
-.garrison-demo-visual { display: grid; min-height: 156px; place-items: center; border: 1px solid #ddd; border-radius: 10px; }
-.garrison-demo-visual img { display: block; width: 144px; height: 144px; image-rendering: pixelated; }
-.garrison-demo-content { min-width: 0; }
-.garrison-demo-content h3 { font-size: var(--font-section); margin-bottom: 5px; }
-.garrison-demo-content p { font-size: var(--font-small); color: var(--muted); margin-bottom: 12px; }
-.garrison-demo-content a { display: inline-flex; align-items: center; text-decoration: none; }
-.garrison-cred { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid #ddd; border-radius: 10px; }
-.garrison-cred h3 { font-size: var(--font-section); margin: 0; }
+.garrison-status:empty,
+.garrison-footer:not(:has(.ocr-button:not([hidden]))) { display: none; }
+
+.garrison-scan {
+  display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 18px; align-items: center;
+}
+.garrison-scan-frame {
+  display: grid; inline-size: 140px; aspect-ratio: 1; place-items: center;
+  border: 1px solid var(--separator); border-radius: 7px;
+}
+.garrison-scan-frame:has(img[hidden]) { background: var(--control-hover); }
+.garrison-scan-frame img { display: block; width: 132px; height: 132px; image-rendering: pixelated; }
+.garrison-scan-copy, .garrison-completion { display: grid; gap: 6px; }
+.garrison-scan-copy .ocr-button { justify-self: start; }
+.garrison-scan-progress {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  margin-block-start: 4px; color: var(--muted); font-size: var(--font-small);
+}
+.garrison-scan-progress .dot { background: var(--dot); }
+.garrison-scan-progress:has(.ocr-error) .dot { background: #a33131; }
+.garrison-scan-progress [data-scan-timer]::before { content: '·'; margin-inline-end: 6px; }
+
+.garrison-scan:has([data-restart-sync]:not([hidden])) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.garrison-scan:has([data-restart-sync]:not([hidden])) :is(.garrison-scan-frame, .garrison-hint) { display: none; }
+
+.garrison-completion .garrison-hint { margin-inline-start: 15px; }
+.garrison-cred, .garrison-vault, .garrison-remember { display: grid; gap: 8px; }
+.garrison-remember,
+.garrison-scan:not([hidden]) + .garrison-cred:not([hidden]) {
+  padding-block-start: 12px; border-block-start: 1px solid var(--separator);
+}
+.garrison-vault-meta {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px;
+}
 .garrison-cred-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; }
 .garrison-cred-row input {
-  min-width: 0;
-  min-height: 44px;
-  padding: 5px 10px;
-  border: 1px solid #d4d4d4;
-  border-radius: 7px;
-  background: #fff;
-  color: inherit;
-  font: inherit;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  letter-spacing: .02em;
+  width: 100%; min-width: 0; min-height: 44px; padding-inline: 10px;
+  border-radius: 7px; background: var(--control-hover);
 }
-.garrison-cred-row input:focus-visible { outline: 2px solid #555; outline-offset: 2px; }
-.garrison-pickers { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px; }
-.garrison-pickers label { display: grid; min-width: 0; gap: 5px; font-size: var(--font-control); }
-.garrison-pickers select {
-  min-width: 0;
-  width: 100%;
-  min-height: 44px;
-  padding: 5px 8px;
-  border: 1px solid #d4d4d4;
-  border-radius: 7px;
-  background: #fff;
-  color: inherit;
-  font: inherit;
-  text-overflow: ellipsis;
+.garrison-cred-row input::placeholder { color: var(--muted); opacity: 1; }
+.garrison-cred-row :is([data-pin-input], [data-pin-new]):focus {
+  outline: none;
+  background: var(--control-selected);
 }
-.garrison-pickers select:disabled { color: var(--muted); background: #f6f6f6; }
-.garrison-dialog :is(button, select):focus-visible { outline: 2px solid #555; outline-offset: 2px; }
-.garrison-preview {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 6px 16px;
-  margin: 0;
-  padding: 12px 14px;
-  border-radius: 7px;
-  background: #f6f6f6;
-  font-size: var(--font-control);
+.garrison-cred-row .ocr-button { text-align: center; }
+.garrison-dialog .garrison-vault-forget {
+  padding-inline: 6px; color: var(--muted); font-size: var(--font-small); text-underline-offset: 2px;
 }
-.garrison-preview dt { color: var(--muted); }
-.garrison-preview dd { margin: 0; overflow-wrap: anywhere; }
+.garrison-dialog .garrison-vault-forget:hover { text-decoration: underline; }
+
 @media (max-width: 480px) {
-  .garrison-demo { grid-template-columns: minmax(0, 1fr); }
-  .garrison-demo-visual { width: 156px; justify-self: center; }
-  .garrison-demo-content { text-align: center; }
-  .garrison-pickers { grid-template-columns: minmax(0, 1fr); }
-  .garrison-cred-row { grid-template-columns: minmax(0, 1fr); }
+  .garrison-scan:not(:has([data-restart-sync]:not([hidden]))) {
+    grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 12px; text-align: center;
+  }
+  .garrison-scan-progress { justify-content: center; }
+  .garrison-scan:has([data-restart-sync]:not([hidden])) .garrison-scan-progress { justify-content: start; }
 }

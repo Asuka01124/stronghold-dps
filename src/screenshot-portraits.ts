@@ -1,16 +1,14 @@
 import { operators } from './catalog'
 import atlas from './data/ocr/operator-portraits.json'
 import atlasUrl from './data/ocr/operator-portraits.webp?url'
+import { portraitUrl } from './ocr-image-assets'
 import type { ScreenshotReport } from './screenshot-layout'
+
+export { portraitUrl } from './ocr-image-assets'
 
 const sampleSize = 14
 const pixelCount = sampleSize ** 2
 const { columns, size, ids } = atlas
-const portraits = import.meta.glob<string>('./data/ocr/operator-images/*.webp', { eager: true, query: '?url&no-inline', import: 'default' })
-
-export function portraitUrl(id: string) {
-  return portraits[`./data/ocr/operator-images/${id}.webp`]
-}
 
 type Template = {
   id: string

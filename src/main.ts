@@ -8,8 +8,11 @@ import {
 import { bonds, bosses, carrionStrategy, catalog, equipment, hasOutputModel, modeledBonds, modeledStrategies, modules, operators, solidarityStrategy, strategies, type Profile, type Skill } from './catalog'
 import { mountChart } from './chart'
 import { coreBondSettings, type CoreBondSetting } from './core-bonds'
-import { mountGarrisonImport } from './garrison-import'
-import { scanAvailable } from './skland-sync'
+import { mountGarrisonSync } from './garrison-import'
+import { applyGarrisonLoadout } from './garrison-records'
+import { mountGarrisonView } from './garrison-view'
+import { pickerScrollButton, updatePickerScrollHint } from './picker-scroll'
+import { escapeHtml as escape } from './html'
 import { lapplandLimits, lapplandSkillIds } from './lappland'
 import { lemuenLimits, lemuenSkillIds } from './lemuen'
 import { morphsLimits, morphsTokenLimit } from './morphs'
@@ -40,7 +43,6 @@ const signed = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, signDi
 const paths = {
   mark: '<path d="M10 10H6a4 4 0 1 1 4-4v4Zm4 0V6a4 4 0 1 1 4 4h-4ZM10 14v4a4 4 0 1 1-4-4h4Zm4 0h4a4 4 0 1 1-4 4v-4Z"/>',
   folder: '<path d="M3 6h6l2 2h10v12H3z"/><path d="M3 10h18"/>',
-  scan: '<path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3M6 12h12"/>',
   search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>',
   link: '<path d="M10 13a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7l-1.7 1.7m.4 4.6a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7l1.7-1.7"/>',
@@ -57,7 +59,10 @@ app.innerHTML = `
   <header class="site-header">
     <h1 class="heading"><a class="brand" href="./">${icon('mark')}卫戍伤害实验室</a></h1>
     <div class="header-actions" role="group" aria-label="页眉操作">
-      ${inlinePicker('examples', '示例', '载入示例', 'header-action')}
+      <div class="header-nav" id="workspace-tabs" role="tablist" aria-label="主视图">
+        <button class="header-action" id="calculator-tab" type="button" role="tab" aria-selected="true" aria-controls="workbench">计算器</button>
+        <button class="header-action" id="records-tab" type="button" role="tab" aria-selected="false" aria-controls="records-panel" tabindex="-1">卫戍战绩</button>
+      </div>
       ${inlinePicker('reference', '赛季资料', '赛季资料', 'header-action')}
       <button id="share-toggle" class="header-action" type="button" data-action="share" aria-expanded="false" aria-controls="share-panel">分享与导入</button>
       <div id="share-panel" class="share-panel header-detail" role="region" aria-labelledby="share-toggle" hidden inert>
@@ -86,15 +91,9 @@ app.innerHTML = `
           </div>
         </div>
         <div class="share-scan">
-          <button class="share-scan-button" type="button" id="garrison-sync-button" aria-haspopup="dialog">
-            ${icon('scan')}${scanAvailable ? '扫码同步战绩' : '同步战绩'}
-          </button>
           <button class="share-scan-button" type="button" id="screenshot-import-button" aria-haspopup="dialog">
             <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
             从战绩截图识别<span class="share-scan-hint">拖入图片或 Ctrl + V</span>
-          </button>
-          <button class="share-scan-button" type="button" id="garrison-import-button" aria-haspopup="dialog">
-            ${icon('folder')}从战绩文件导入<span class="share-scan-hint">JSON</span>
           </button>
         </div>
       </div>
@@ -119,7 +118,8 @@ app.innerHTML = `
       </dl>
     </div>
   </header>
-  <main id="workbench" class="page">
+  <main>
+  <section id="workbench" class="page" role="tabpanel" aria-labelledby="calculator-tab" tabindex="0">
     <div class="toolbar"><div id="scenario-tabs"></div><button id="compare-button" data-action="compare"></button></div>
     <div class="workbench">
       <section class="configuration" aria-label="作战配置">
@@ -164,8 +164,10 @@ app.innerHTML = `
         </div>
       </section>
     </div>
+    <div class="mobile-result"><span><i class="dot"></i><strong id="mobile-dps" aria-hidden="true"></strong><span id="mobile-dps-reading" class="visually-hidden"></span> DPS</span><button data-action="result">查看结果 ↓</button></div>
+  </section>
+  <section id="records-panel" role="tabpanel" aria-labelledby="records-tab" tabindex="0" hidden></section>
   </main>
-  <div class="mobile-result"><span><i class="dot"></i><strong id="mobile-dps" aria-hidden="true"></strong><span id="mobile-dps-reading" class="visually-hidden"></span> DPS</span><button data-action="result">查看结果 ↓</button></div>
   <div class="notice" id="notice" role="status" hidden></div>
   <div class="tooltip hover-tooltip" id="hover-tooltip" role="tooltip" hidden></div>
 `
@@ -190,10 +192,6 @@ allowMotion.addEventListener('change', () => {
   }
 })
 type FieldChoice = { id: string; name: string; code?: string; detail?: string }
-
-function escape(value: string) {
-  return value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!)
-}
 
 function fieldChoiceText({ name, code, detail }: FieldChoice) {
   return `<span class="field-choice">
@@ -233,10 +231,6 @@ function selectField(key: string, label: string, value: string, choices: FieldCh
 
 function isPlainPicker(key: string) {
   return key === 'operator' || key === 'boss' || key === 'support' || key.startsWith('gear-')
-}
-
-function pickerScrollButton(label: string) {
-  return `<button class="picker-scroll-next" type="button" data-action="picker-scroll-next" aria-label="查看更多${label}" hidden><i class="chevron" aria-hidden="true"></i></button>`
 }
 
 function inlinePicker(key: string, label: string, content: string, className = 'picker-trigger') {
@@ -704,7 +698,7 @@ function renderControls() {
     </details>
     <details id="strategy-group">
       <summary class="section-trigger">${sectionHeading('策略', strategies[scenario.strategy]?.name, 'strategy-selection-summary')}<i class="chevron" aria-hidden="true"></i></summary>
-      <div class="picker-list-frame strategy-list-frame">
+      <div class="picker-list-frame picker-list-frame--with-footer strategy-list-frame">
         <div class="selection-tags picker-list" id="strategy-tags" role="group" aria-label="策略列表" tabindex="0">
           ${strategyIds.map(id => selectionTag('strategy', id, strategies[id], scenario.strategy === id, modeledStrategies.has(id))).join('')}
         </div>
@@ -1012,8 +1006,6 @@ function pickerRows(key: string, group: string): PickerRow[] {
       description: `${skill.name} · ${description} · ${skill.duration} 秒`,
     }
   })
-  if (key === 'examples') return ['acrbot', 'wisdel', 'heyak', 'chess_char_4_02_a', 'chess_char_6_16_a',
-    'chess_char_5_03_a', 'chess_char_6_13_a', 'chess_char_6_14_a'].map(operatorRow)
   if (key === 'boss') {
     const ids = group === 'enemy' ? enemyIds : catalog.targetGroups[group]?.targets ?? []
     return ['trainingDummy', ...ids].map(id => {
@@ -1040,14 +1032,6 @@ function pickerRows(key: string, group: string): PickerRow[] {
   return Object.entries(equipment).filter(([, item]) => ['EQUIP', 'none'].includes(item.kind)).map(([id, item]) => ({
     id, name: item.label, description: item.description, tag: item.modeled ? '' : '待建模',
   }))
-}
-
-function updatePickerScrollHint(list: HTMLElement) {
-  const scrollNext = list.nextElementSibling
-  if (!(scrollNext instanceof HTMLButtonElement) || !scrollNext.matches('.picker-scroll-next')) return
-  const atEnd = list.scrollHeight - list.clientHeight - list.scrollTop <= 1
-  if (atEnd && scrollNext === document.activeElement) list.querySelector<HTMLButtonElement>('button:last-child')?.focus({ preventScroll: true })
-  scrollNext.hidden = atEnd
 }
 
 function renderPicker(picker: Picker) {
@@ -1559,11 +1543,7 @@ app.addEventListener('click', event => {
         closePicker(picker, true)
         return
       }
-      if (key === 'examples') {
-        if (state.editing === 'b') state.b = example(id)
-        else state.a = example(id)
-        showNotice('已载入示例')
-      } else if (key === 'operator') selectOperator(scenario, id)
+      if (key === 'operator') selectOperator(scenario, id)
       else if (key === 'boss') scenario.boss = id
       else scenario.gear[Number(key.slice(5))] = id
       closePicker(picker)
@@ -1857,9 +1837,14 @@ app.addEventListener('keydown', event => {
 })
 
 window.addEventListener('hashchange', () => {
+  if (location.hash === '#records') {
+    selectView(recordsTab)
+    return
+  }
   const shared = restoreState()
   if (!shared) return
   state = shared
+  selectView(calculatorTab)
   refresh()
 })
 
@@ -1883,13 +1868,50 @@ mountScreenshotImport(app, [screenshotTrigger], current, (scenario, selection) =
   showNotice('已应用截图配置')
 })
 
-const garrisonTrigger = element<HTMLButtonElement>('garrison-import-button')
-const garrisonSyncTrigger = document.querySelector<HTMLButtonElement>('#garrison-sync-button')
-garrisonTrigger.addEventListener('click', () => setHeaderPanel('share', false, true))
-garrisonSyncTrigger?.addEventListener('click', () => setHeaderPanel('share', false, true))
-mountGarrisonImport(app, garrisonTrigger, garrisonSyncTrigger, element('share-toggle'), current, () => {
+const tabs = element('workspace-tabs')
+const calculatorTab = element<HTMLButtonElement>('calculator-tab')
+const recordsTab = element<HTMLButtonElement>('records-tab')
+const calculatorPanel = element('workbench')
+const recordsPanel = element('records-panel')
+const garrisonView = mountGarrisonView(recordsPanel, (record, loadout) => {
+  applyGarrisonLoadout(current(), record, loadout)
+  selectView(calculatorTab)
   refresh()
+  calculatorTab.focus()
   showNotice('已应用战绩配置')
+})
+mountGarrisonSync(app, garrisonView.syncTrigger, garrisonView.showSyncedRecords)
+
+function selectView(tab: HTMLButtonElement) {
+  if (tab.getAttribute('aria-selected') === 'true') return
+  closeFieldSelect()
+  const picker = transientPicker()
+  if (picker) closePicker(picker)
+  setHeaderPanel('rules', false)
+  setHeaderPanel('share', false)
+
+  const showRecords = tab === recordsTab
+  calculatorPanel.hidden = showRecords
+  recordsPanel.hidden = !showRecords
+  calculatorTab.setAttribute('aria-selected', String(!showRecords))
+  recordsTab.setAttribute('aria-selected', String(showRecords))
+  calculatorTab.tabIndex = showRecords ? -1 : 0
+  recordsTab.tabIndex = showRecords ? 0 : -1
+}
+
+calculatorTab.addEventListener('click', () => selectView(calculatorTab))
+recordsTab.addEventListener('click', () => selectView(recordsTab))
+tabs.addEventListener('keydown', event => {
+  let target: HTMLButtonElement
+  if (event.key === 'Home') target = calculatorTab
+  else if (event.key === 'End') target = recordsTab
+  else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    target = event.target === calculatorTab ? recordsTab : calculatorTab
+  } else return
+  event.preventDefault()
+  selectView(target)
+  target.focus()
 })
 
 refresh()
+if (location.hash === '#records') selectView(recordsTab)

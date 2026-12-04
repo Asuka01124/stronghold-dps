@@ -18,6 +18,31 @@ function fields(value: unknown): Fields | undefined {
   if (value && typeof value === 'object' && !Array.isArray(value)) return value as Fields
 }
 
+function scalarFields(source: Fields, keys: string[]) {
+  const result: Fields = {}
+  for (const key of keys) {
+    const value = source[key]
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') result[key] = value
+  }
+  return result
+}
+
+function snapshotRecord(record: Fields) {
+  const bonds = Array.isArray(record.bonds) ? record.bonds.flatMap(entry => {
+    const bond = fields(entry)
+    return bond ? [scalarFields(bond, ['id', 'layer', 'active'])] : []
+  }) : []
+  const squad = (Array.isArray(record.squad) ? record.squad : []).flatMap(entry => {
+    const member = fields(entry)
+    if (!member) return []
+    return [{
+      ...scalarFields(member, ['charId', 'name', 'chessLevel', 'charLevel', 'evolvePhase', 'skillId', 'moduleId']),
+      ...(Array.isArray(member.equips) ? { equips: member.equips.map(id => typeof id === 'string' ? id : null) } : {}),
+    }]
+  })
+  return { ...scalarFields(record, ['startedAt', 'round', 'cleared']), bonds, squad }
+}
+
 function integer(value: unknown) {
   const number = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value
   return typeof number === 'number' && Number.isSafeInteger(number) && number >= 0 ? number : null
@@ -100,17 +125,20 @@ function recordFrom(value: Fields): GarrisonRecord {
 }
 
 export function readGarrisonRecords(input: unknown) {
-  const file = fields(input)
-  if (file?.activityId !== 'act3autochess' || !Array.isArray(file.records)) {
-    throw new Error('请选择当前赛季的 records-act3autochess.json。')
+  const data = fields(input)
+  if (data?.activityId !== 'act3autochess' || !Array.isArray(data.records)) {
+    throw new Error('收到的战绩数据与当前赛季格式不符。')
   }
-  const records = file.records.flatMap(entry => {
+  const rows = data.records.flatMap(entry => {
     const record = fields(entry)
-    return record && Array.isArray(record.squad) ? [recordFrom(record)] : []
+    return record && Array.isArray(record.squad) ? [snapshotRecord(record)] : []
   })
-  if (file.records.length && !records.length) throw new Error('战绩文件里没有有效的阵容数据。')
+  if (data.records.length && !rows.length) throw new Error('战绩里没有有效的阵容数据。')
+  const records = rows.map(recordFrom)
   records.sort((a, b) => (b.startedAt ?? -Infinity) - (a.startedAt ?? -Infinity))
-  return { records, careerTotalBattles: integer(fields(file.historyCoverage)?.careerTotalBattles) }
+  const careerTotalBattles = integer(fields(data.historyCoverage)?.careerTotalBattles)
+  const snapshot = { activityId: data.activityId, historyCoverage: { careerTotalBattles }, records: rows }
+  return { records, careerTotalBattles, snapshot }
 }
 
 export function applyGarrisonLoadout(target: Scenario, record: GarrisonRecord, loadout: Loadout) {
