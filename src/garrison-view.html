@@ -1,0 +1,35 @@
+<div class="page records-page">
+  <div class="toolbar records-toolbar">
+    <div>
+      <h2 class="current-plan">卫戍战绩</h2>
+      <p class="records-note">卫戍协议 · 规程 · 序列Ⅰ</p>
+    </div>
+    <div class="records-actions">
+      <button class="share-button" id="sync-open" type="button" aria-haspopup="dialog">同步战绩</button>
+      <button class="dialog-button" id="clear-records" type="button" hidden>清除本地战绩</button>
+    </div>
+  </div>
+  <p class="records-note" data-records-status role="status"></p>
+  <section class="form-group records-empty" aria-labelledby="records-empty-title">
+    <h3 id="records-empty-title">暂无本地战绩</h3>
+    <p class="records-note">同步后可在这里查看本赛季对局和干员配置。</p>
+  </section>
+  <div class="workbench records-workbench" hidden>
+    <aside class="configuration records-sidebar" aria-labelledby="records-list-title">
+      <h3 id="records-list-title">对局记录</h3>
+      <div class="segments records-filters" id="records-filters" role="group" aria-label="筛选对局">
+        <button type="button" data-filter="all" aria-pressed="true">全部</button>
+        <button type="button" data-filter="won" aria-pressed="false">已通关</button>
+        <button type="button" data-filter="lost" aria-pressed="false">未通关</button>
+      </div>
+      <div class="inline-picker--plain picker-list-frame picker-list-frame--with-footer records-list-frame">
+        <div class="picker-list records-list" id="records-match-list" role="group" aria-label="对局列表"></div>
+      </div>
+      <div class="records-list-foot">
+        <p class="records-note" id="match-count" role="status"></p>
+        <button class="dialog-button records-details-link" id="records-details-link" type="button" aria-controls="records-detail" hidden>查看详情 ↓</button>
+      </div>
+    </aside>
+    <article class="records-detail" aria-label="对局详情" id="records-detail" tabindex="-1"></article>
+  </div>
+</div>

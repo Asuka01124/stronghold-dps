@@ -8,11 +8,16 @@ import {
 import { bonds, bosses, carrionStrategy, catalog, equipment, hasOutputModel, modeledBonds, modeledStrategies, modules, operators, solidarityStrategy, strategies, type Profile, type Skill } from './catalog'
 import { mountChart, type ChartLine } from './chart'
 import { coreBondSettings, type CoreBondSetting } from './core-bonds'
+import { mountGarrisonSync } from './garrison-import'
+import { applyGarrisonLoadout } from './garrison-records'
+import { mountGarrisonView } from './garrison-view'
 import { combineEquipment, gearHammerKinds, hammerOptions } from './gear-model'
+import { escapeHtml as escape } from './html'
 import { lapplandLimits, lapplandSkillIds } from './lappland'
 import { lemuenLimits, lemuenSkillIds } from './lemuen'
 import { morphsLimits, morphsTokenLimit } from './morphs'
 import { clearNumber, easeOutTransition, interpolate, resultTransitionDuration, stageNumber, type ResultTransition } from './result-motion'
+import { pickerScrollButton, updatePickerScrollHint } from './picker-scroll'
 import { mountHoverTooltips } from './tooltip'
 import { readScenarioCode, writeScenarioCode } from './scenario-share'
 import { hasTierSixModel } from './tier-six'
@@ -90,6 +95,10 @@ app.innerHTML = `
   <header class="site-header">
     <h1 class="heading"><a class="brand" href="./">${icon('mark')}卫戍伤害实验室</a></h1>
     <div class="header-actions" role="group" aria-label="页眉操作">
+      <div class="header-nav" role="tablist" aria-label="主视图">
+        <button class="header-action" id="calculator-tab" type="button" role="tab" aria-selected="true" aria-controls="workbench">计算器</button>
+        <button class="header-action" id="records-tab" type="button" role="tab" aria-selected="false" aria-controls="records-panel" tabindex="-1">卫戍战绩</button>
+      </div>
       ${inlinePicker('reference', '赛季资料', '赛季资料', 'header-action')}
       <button id="share-toggle" class="header-action" type="button" data-action="share" aria-expanded="false" aria-controls="share-panel">分享与导入</button>
       <div id="share-panel" class="share-panel header-detail" role="region" aria-labelledby="share-toggle" hidden inert>
@@ -151,97 +160,100 @@ app.innerHTML = `
       </dl>
     </div>
   </header>
-  <main id="workbench" class="page">
-    <div class="toolbar">
-      <span class="current-plan" id="current-plan"></span>
-      <button type="button" id="copy-plan" data-action="copy-plan">复制当前方案</button>
-      <button type="button" id="batch-add" data-action="batch-add" aria-haspopup="dialog">批量添加干员</button>
-      <button type="button" id="show-comparison" data-action="show-comparison" hidden>查看对比 ↓</button>
-    </div>
-    <div class="workbench">
-      <section class="configuration" aria-label="作战配置">
-        <div id="form-controls"></div>
-      </section>
-      <details class="output" id="result-panel" open>
-        <summary class="section-trigger" id="result-title">${sectionHeading('理论输出')}<i class="chevron" aria-hidden="true"></i></summary>
-        <div id="result-content">
-          <div class="summary" id="summary">
-            <span class="visually-hidden" id="result-reading" aria-live="polite"></span>
-            <p class="dps-value" id="dps-value" aria-hidden="true"><span id="dps-number"></span> <small>DPS</small></p>
-            <p class="result-note" id="result-unavailable" hidden></p>
-            <div class="metrics" id="result-metrics">
-              ${['total', 'shots', 'cadence'].map(key => `<div id="result-metric-${key}"><span></span>
-                <strong><span></span><small></small></strong>
-              </div>`).join('')}
-            </div>
-          </div>
-          <section class="comparison" id="result-comparison" aria-labelledby="comparison-title" hidden>
-            <div class="subheading"><h3 id="comparison-title" tabindex="-1">方案对比</h3><span id="comparison-count"></span></div>
-            <div class="comparison-notes">
-              <p id="comparison-common" hidden><span>共同条件</span><b id="comparison-shared-target"></b></p>
-              <p id="comparison-window-note" hidden>${icon('info')}<span id="comparison-window-note-text"></span></p>
-            </div>
-            <div class="comparison-scroll" id="comparison-scroll" role="region" aria-label="方案对比表" tabindex="0">
-              <table class="comparison-table" role="table" aria-labelledby="comparison-title">
-                <colgroup><col class="comparison-plan-col"><col class="comparison-window-col"><col class="comparison-dps-col">
-                  <col class="comparison-total-col"><col class="comparison-delta-col"><col class="comparison-curve-col"><col class="comparison-actions-col"></colgroup>
-                <thead role="rowgroup"><tr role="row"><th scope="col">方案</th><th scope="col">统计窗口</th><th scope="col">DPS</th><th scope="col">总伤</th>
-                  <th scope="col" id="comparison-delta-heading">较基准</th><th scope="col">曲线</th><th scope="col"><span class="visually-hidden">操作</span></th></tr></thead>
-                <tbody id="comparison-rows" role="rowgroup"></tbody>
-                <tbody id="comparison-extra-rows" role="rowgroup" hidden></tbody>
-              </table>
-            </div>
-            <button type="button" class="comparison-fold" id="comparison-fold" data-action="comparison-fold"
-              aria-expanded="false" aria-controls="comparison-extra-rows" hidden><span id="comparison-fold-label"></span><i class="chevron" aria-hidden="true"></i></button>
-          </section>
-          <div class="result-size-area" id="result-chart-area"><div class="result-charts" id="result-charts">
-            <section class="result-section" aria-labelledby="trend-title">
-              <div class="subheading"><h3 id="trend-title">累计伤害</h3><div class="chart-legend" id="legend"></div></div>
-              <div class="chart">
-                <canvas id="damage-chart" role="img" aria-label="计算窗口内的累计伤害趋势" aria-describedby="chart-keyboard" tabindex="0"></canvas>
-                <span class="tooltip chart-tooltip" id="chart-tooltip" aria-hidden="true" hidden></span>
-                <span class="chart-accessible" id="chart-reading" role="status"></span>
+  <main>
+    <section id="workbench" class="page" role="tabpanel" aria-labelledby="calculator-tab" tabindex="0">
+      <div class="toolbar">
+        <span class="current-plan" id="current-plan"></span>
+        <button type="button" id="copy-plan" data-action="copy-plan">复制当前方案</button>
+        <button type="button" id="batch-add" data-action="batch-add" aria-haspopup="dialog">批量添加干员</button>
+        <button type="button" id="show-comparison" data-action="show-comparison" hidden>查看对比 ↓</button>
+      </div>
+      <div class="workbench">
+        <section class="configuration" aria-label="作战配置">
+          <div id="form-controls"></div>
+        </section>
+        <details class="output" id="result-panel" open>
+          <summary class="section-trigger" id="result-title">${sectionHeading('理论输出')}<i class="chevron" aria-hidden="true"></i></summary>
+          <div id="result-content">
+            <div class="summary" id="summary">
+              <span class="visually-hidden" id="result-reading" aria-live="polite"></span>
+              <p class="dps-value" id="dps-value" aria-hidden="true"><span id="dps-number"></span> <small>DPS</small></p>
+              <p class="result-note" id="result-unavailable" hidden></p>
+              <div class="metrics" id="result-metrics">
+                ${['total', 'shots', 'cadence'].map(key => `<div id="result-metric-${key}"><span></span>
+                  <strong><span></span><small></small></strong>
+                </div>`).join('')}
               </div>
-            </section>
-            <section class="result-section" aria-labelledby="dps-trend-title">
-              <div class="subheading">
-                <h3 id="dps-trend-title">DPS 变化</h3>
-                <div class="chart-legend"><span>最近 1 秒 · 平滑</span><div class="chart-legend" id="dps-legend" hidden></div></div>
-              </div>
-              <div class="chart">
-                <canvas id="dps-chart" role="img" aria-label="最近一秒的 DPS 随时间变化（已平滑）" aria-describedby="chart-keyboard" tabindex="0"></canvas>
-                <span class="tooltip chart-tooltip" id="dps-chart-tooltip" aria-hidden="true" hidden></span>
-                <span class="chart-accessible" id="dps-chart-reading" role="status"></span>
-              </div>
-            </section>
-          </div></div>
-          <span id="chart-keyboard" hidden>用左右方向键查看各时点数值。</span>
-          <div class="result-size-area" id="result-breakdown-area"><details class="result-section breakdown">
-            <summary><span class="section-heading-label">伤害明细<span id="damage-caption"></span></span><i class="chevron" aria-hidden="true"></i></summary>
-            <div id="damage-rows">
-              <table aria-label="伤害明细" id="damage-summary-table">
-                <thead><tr><th scope="col">来源</th><th scope="col">类型</th><th scope="col">命中段数</th><th scope="col">伤害合计</th></tr></thead>
-                <tbody id="damage-summary-rows"></tbody>
-              </table>
-              <p class="empty" id="damage-summary-empty" hidden>这个窗口没有计入伤害。</p>
             </div>
-            <p class="result-note" id="result-note"></p>
-            <p class="result-note" id="element-bursts" hidden></p>
-            <details id="damage-events">
-              <summary>逐击记录<i class="chevron" aria-hidden="true"></i></summary>
-              <div id="damage-event-rows"><div class="damage-event-scroll" id="damage-event-scroll" role="region" aria-label="逐击记录" tabindex="0">
-                <table aria-label="逐击伤害">
-                  <thead><tr><th scope="col">时点</th><th scope="col">来源</th><th scope="col">原始</th><th scope="col">防抗后</th><th scope="col">计入</th></tr></thead>
-                  <tbody id="damage-event-body"></tbody>
+            <section class="comparison" id="result-comparison" aria-labelledby="comparison-title" hidden>
+              <div class="subheading"><h3 id="comparison-title" tabindex="-1">方案对比</h3><span id="comparison-count"></span></div>
+              <div class="comparison-notes">
+                <p id="comparison-common" hidden><span>共同条件</span><b id="comparison-shared-target"></b></p>
+                <p id="comparison-window-note" hidden>${icon('info')}<span id="comparison-window-note-text"></span></p>
+              </div>
+              <div class="comparison-scroll" id="comparison-scroll" role="region" aria-label="方案对比表" tabindex="0">
+                <table class="comparison-table" role="table" aria-labelledby="comparison-title">
+                  <colgroup><col class="comparison-plan-col"><col class="comparison-window-col"><col class="comparison-dps-col">
+                    <col class="comparison-total-col"><col class="comparison-delta-col"><col class="comparison-curve-col"><col class="comparison-actions-col"></colgroup>
+                  <thead role="rowgroup"><tr role="row"><th scope="col">方案</th><th scope="col">统计窗口</th><th scope="col">DPS</th><th scope="col">总伤</th>
+                    <th scope="col" id="comparison-delta-heading">较基准</th><th scope="col">曲线</th><th scope="col"><span class="visually-hidden">操作</span></th></tr></thead>
+                  <tbody id="comparison-rows" role="rowgroup"></tbody>
+                  <tbody id="comparison-extra-rows" role="rowgroup" hidden></tbody>
                 </table>
-              </div></div>
-            </details>
-          </details></div>
-        </div>
-      </details>
-    </div>
+              </div>
+              <button type="button" class="comparison-fold" id="comparison-fold" data-action="comparison-fold"
+                aria-expanded="false" aria-controls="comparison-extra-rows" hidden><span id="comparison-fold-label"></span><i class="chevron" aria-hidden="true"></i></button>
+            </section>
+            <div class="result-size-area" id="result-chart-area"><div class="result-charts" id="result-charts">
+              <section class="result-section" aria-labelledby="trend-title">
+                <div class="subheading"><h3 id="trend-title">累计伤害</h3><div class="chart-legend" id="legend"></div></div>
+                <div class="chart">
+                  <canvas id="damage-chart" role="img" aria-label="计算窗口内的累计伤害趋势" aria-describedby="chart-keyboard" tabindex="0"></canvas>
+                  <span class="tooltip chart-tooltip" id="chart-tooltip" aria-hidden="true" hidden></span>
+                  <span class="chart-accessible" id="chart-reading" role="status"></span>
+                </div>
+              </section>
+              <section class="result-section" aria-labelledby="dps-trend-title">
+                <div class="subheading">
+                  <h3 id="dps-trend-title">DPS 变化</h3>
+                  <div class="chart-legend"><span>最近 1 秒 · 平滑</span><div class="chart-legend" id="dps-legend" hidden></div></div>
+                </div>
+                <div class="chart">
+                  <canvas id="dps-chart" role="img" aria-label="最近一秒的 DPS 随时间变化（已平滑）" aria-describedby="chart-keyboard" tabindex="0"></canvas>
+                  <span class="tooltip chart-tooltip" id="dps-chart-tooltip" aria-hidden="true" hidden></span>
+                  <span class="chart-accessible" id="dps-chart-reading" role="status"></span>
+                </div>
+              </section>
+            </div></div>
+            <span id="chart-keyboard" hidden>用左右方向键查看各时点数值。</span>
+            <div class="result-size-area" id="result-breakdown-area"><details class="result-section breakdown">
+              <summary><span class="section-heading-label">伤害明细<span id="damage-caption"></span></span><i class="chevron" aria-hidden="true"></i></summary>
+              <div id="damage-rows">
+                <table aria-label="伤害明细" id="damage-summary-table">
+                  <thead><tr><th scope="col">来源</th><th scope="col">类型</th><th scope="col">命中段数</th><th scope="col">伤害合计</th></tr></thead>
+                  <tbody id="damage-summary-rows"></tbody>
+                </table>
+                <p class="empty" id="damage-summary-empty" hidden>这个窗口没有计入伤害。</p>
+              </div>
+              <p class="result-note" id="result-note"></p>
+              <p class="result-note" id="element-bursts" hidden></p>
+              <details id="damage-events">
+                <summary>逐击记录<i class="chevron" aria-hidden="true"></i></summary>
+                <div id="damage-event-rows"><div class="damage-event-scroll" id="damage-event-scroll" role="region" aria-label="逐击记录" tabindex="0">
+                  <table aria-label="逐击伤害">
+                    <thead><tr><th scope="col">时点</th><th scope="col">来源</th><th scope="col">原始</th><th scope="col">防抗后</th><th scope="col">计入</th></tr></thead>
+                    <tbody id="damage-event-body"></tbody>
+                  </table>
+                </div></div>
+              </details>
+            </details></div>
+          </div>
+        </details>
+      </div>
+    <div class="mobile-result"><span><i class="dot"></i><strong id="mobile-dps" aria-hidden="true"></strong><span id="mobile-dps-reading" class="visually-hidden"></span> DPS</span><button data-action="result">查看结果 ↓</button></div>
+    </section>
+    <section id="records-panel" role="tabpanel" aria-labelledby="records-tab" tabindex="0" hidden></section>
   </main>
-  <div class="mobile-result"><span><i class="dot"></i><strong id="mobile-dps" aria-hidden="true"></strong><span id="mobile-dps-reading" class="visually-hidden"></span> DPS</span><button data-action="result">查看结果 ↓</button></div>
   <dialog class="dialog-panel batch-dialog" id="batch-dialog" aria-labelledby="batch-title">
     <form class="dialog-form" id="batch-form">
       <header class="dialog-header"><h2 id="batch-title">批量添加干员</h2><button class="dialog-button dialog-close" type="button" data-action="close-batch" aria-label="关闭"><span aria-hidden="true">×</span></button></header>
@@ -285,10 +297,6 @@ allowMotion.addEventListener('change', () => {
 })
 type FieldChoice = { id: string; name: string; code?: string; detail?: string }
 
-function escape(value: string) {
-  return value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!)
-}
-
 function fieldChoiceText({ name, code, detail }: FieldChoice) {
   return `<span class="field-choice">
     ${code ? `<span class="field-choice-meta">${escape(code)}</span>` : ''}
@@ -327,10 +335,6 @@ function selectField(key: string, label: string, value: string, choices: FieldCh
 
 function isPlainPicker(key: string) {
   return key === 'operator' || key === 'boss' || key === 'support' || key.startsWith('gear-')
-}
-
-function pickerScrollButton(label: string) {
-  return `<button class="picker-scroll-next" type="button" data-action="picker-scroll-next" aria-label="查看更多${label}" hidden><i class="chevron" aria-hidden="true"></i></button>`
 }
 
 function pickerSearch(input: string) {
@@ -848,7 +852,7 @@ function renderControls(switchingPlan: boolean) {
     </details>
     <details id="strategy-group">
       <summary class="section-trigger">${sectionHeading('策略', strategies[scenario.strategy]?.name, 'strategy-selection-summary')}<i class="chevron" aria-hidden="true"></i></summary>
-      <div class="picker-list-frame strategy-list-frame">
+      <div class="picker-list-frame picker-list-frame--with-footer strategy-list-frame">
         <div class="selection-tags picker-list" id="strategy-tags" role="group" aria-label="策略列表" tabindex="0">
           ${strategyIds.map(id => selectionTag('strategy', id, strategies[id], scenario.strategy === id, modeledStrategies.has(id))).join('')}
         </div>
@@ -1499,14 +1503,6 @@ function pickerRows(key: string, group: string): PickerRow[] {
   return Object.entries(equipment).filter(([, item]) => ['EQUIP', 'none'].includes(item.kind)).map(([id, item]) => ({
     id, name: item.label, description: item.description, tag: item.modeled ? '' : '待建模',
   }))
-}
-
-function updatePickerScrollHint(list: HTMLElement) {
-  const scrollNext = list.nextElementSibling
-  if (!(scrollNext instanceof HTMLButtonElement) || !scrollNext.matches('.picker-scroll-next')) return
-  const atEnd = list.scrollHeight - list.clientHeight - list.scrollTop <= 1
-  if (atEnd && scrollNext === document.activeElement) list.querySelector<HTMLButtonElement>('button:last-child')?.focus({ preventScroll: true })
-  scrollNext.hidden = atEnd
 }
 
 function renderPicker(picker: Picker) {
@@ -2440,11 +2436,16 @@ app.addEventListener('keydown', event => {
 })
 
 window.addEventListener('hashchange', () => {
+  if (location.hash === '#records') {
+    selectView(recordsTab)
+    return
+  }
   const shared = readSharedWorkspace()
   if (!shared) return
   if (noticeUndo) hideNotice()
   state = shared
   lastWorkspace = JSON.stringify(shared)
+  selectView(calculatorTab)
   refresh()
 })
 
@@ -2468,4 +2469,49 @@ mountScreenshotImport(app, [screenshotTrigger], current, (scenario, selection) =
   showNotice('已应用截图配置')
 })
 
+const calculatorTab = element<HTMLButtonElement>('calculator-tab')
+const recordsTab = element<HTMLButtonElement>('records-tab')
+const calculatorPanel = element('workbench')
+const recordsPanel = element('records-panel')
+const garrisonView = mountGarrisonView(recordsPanel, (record, loadout) => {
+  applyGarrisonLoadout(current(), record, loadout)
+  selectView(calculatorTab)
+  refresh()
+  calculatorTab.focus()
+  showNotice('已应用战绩配置')
+})
+mountGarrisonSync(app, garrisonView.syncTrigger, garrisonView.showSyncedRecords)
+
+function selectView(tab: HTMLButtonElement) {
+  if (tab.getAttribute('aria-selected') === 'true') return
+  closeFieldSelect()
+  const picker = transientPicker()
+  if (picker) closePicker(picker)
+  setHeaderPanel('rules', false)
+  setHeaderPanel('share', false)
+
+  const showRecords = tab === recordsTab
+  calculatorPanel.hidden = showRecords
+  recordsPanel.hidden = !showRecords
+  calculatorTab.setAttribute('aria-selected', String(!showRecords))
+  recordsTab.setAttribute('aria-selected', String(showRecords))
+  calculatorTab.tabIndex = showRecords ? -1 : 0
+  recordsTab.tabIndex = showRecords ? 0 : -1
+}
+
+calculatorTab.addEventListener('click', () => selectView(calculatorTab))
+recordsTab.addEventListener('click', () => selectView(recordsTab))
+calculatorTab.parentElement!.addEventListener('keydown', event => {
+  let target: HTMLButtonElement
+  if (event.key === 'Home') target = calculatorTab
+  else if (event.key === 'End') target = recordsTab
+  else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    target = event.target === calculatorTab ? recordsTab : calculatorTab
+  } else return
+  event.preventDefault()
+  selectView(target)
+  target.focus()
+})
+
 refresh()
+if (location.hash === '#records') selectView(recordsTab)
