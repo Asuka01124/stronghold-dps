@@ -2,3 +2,10 @@ node_modules/
 dist/
 *.local
 .workbuddy/
+
+# 本地配置、战绩导出和浏览器预览产物
+.env
+.env.*
+!.env.example
+/data-snapshots/garrison/
+/output/playwright/
