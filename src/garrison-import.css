@@ -1,0 +1,64 @@
+.garrison-dialog { position: fixed; inset: 0; }
+.garrison-dialog .garrison-body { display: grid; gap: 14px; }
+.garrison-body h3 { min-height: 0; }
+.garrison-hint, .garrison-dialog .garrison-status { margin: 0; font-size: var(--font-small); overflow-wrap: anywhere; }
+.garrison-hint { color: var(--muted); }
+.garrison-status:empty,
+.garrison-footer:not(:has(.dialog-button:not([hidden]))) { display: none; }
+
+.garrison-scan {
+  display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 18px; align-items: center;
+}
+.garrison-scan-frame {
+  display: grid; inline-size: 140px; aspect-ratio: 1; place-items: center;
+  border: 1px solid var(--separator); border-radius: 7px;
+}
+.garrison-scan-frame:has(img[hidden]) { background: var(--control-hover); }
+.garrison-scan-frame img { display: block; width: 132px; height: 132px; image-rendering: pixelated; }
+.garrison-scan-copy, .garrison-completion { display: grid; gap: 6px; }
+.garrison-scan-copy .dialog-button { justify-self: start; }
+.garrison-scan-progress {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  margin-block-start: 4px; color: var(--muted); font-size: var(--font-small);
+}
+.garrison-scan-progress .dot { background: var(--dot); }
+.garrison-scan-progress:has(.ocr-error) .dot { background: #a33131; }
+.garrison-scan-progress [data-scan-timer]::before { content: '·'; margin-inline-end: 6px; }
+
+.garrison-scan:has([data-restart-sync]:not([hidden])) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.garrison-scan:has([data-restart-sync]:not([hidden])) :is(.garrison-scan-frame, .garrison-hint) { display: none; }
+
+.garrison-completion .garrison-hint { margin-inline-start: 15px; }
+.garrison-cred, .garrison-vault, .garrison-remember { display: grid; gap: 8px; }
+.garrison-remember,
+.garrison-scan:not([hidden]) + .garrison-cred:not([hidden]) {
+  padding-block-start: 12px; border-block-start: 1px solid var(--separator);
+}
+.garrison-vault-meta {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px;
+}
+.garrison-cred-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; }
+.garrison-cred-row input {
+  width: 100%; min-width: 0; min-height: 44px; padding-inline: 10px;
+  border-radius: 7px; background: var(--control-hover);
+}
+.garrison-cred-row input::placeholder { color: var(--muted); opacity: 1; }
+.garrison-cred-row :is([data-pin-input], [data-pin-new]):focus {
+  outline: none;
+  background: var(--control-selected);
+}
+.garrison-cred-row .dialog-button { text-align: center; }
+.garrison-dialog .garrison-vault-forget {
+  padding-inline: 6px; color: var(--muted); font-size: var(--font-small); text-underline-offset: 2px;
+}
+.garrison-dialog .garrison-vault-forget:hover { text-decoration: underline; }
+
+@media (max-width: 480px) {
+  .garrison-scan:not(:has([data-restart-sync]:not([hidden]))) {
+    grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 12px; text-align: center;
+  }
+  .garrison-scan-progress { justify-content: center; }
+  .garrison-scan:has([data-restart-sync]:not([hidden])) .garrison-scan-progress { justify-content: start; }
+}
