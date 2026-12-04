@@ -20,7 +20,7 @@ import { mountScreenshotImport } from './screenshot-import'
 import { defaultSupportAttack, isSupportId, supportAttackRange, supports } from './support'
 import {
   activePlan, addPlans, availablePlans, firstWorkspace, maxChartPlans, maxPlans, planName,
-  readWorkspaceState, removePlan, setChartPlan, type WorkspacePlan, type WorkspaceState,
+  readWorkspaceState, removePlan, restorePlan, setChartPlan, type WorkspacePlan, type WorkspaceState,
 } from './workspace-state'
 
 const workspaceStorageKey = 'stronghold-dps:workspace:v1'
@@ -61,6 +61,7 @@ function saveWorkspace() {
 }
 
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
+let noticeUndo: (() => void) | undefined
 const bondErrorTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>()
 const current = () => activePlan(state).scenario
 const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
@@ -81,6 +82,8 @@ const paths = {
 function icon(name: keyof typeof paths) {
   return `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`
 }
+
+const sectionHighlight = '<svg class="section-highlight" aria-hidden="true"><rect width="100%" height="100%" rx="7" fill="#f5f5f5" shape-rendering="crispEdges"/></svg>'
 
 const app = document.querySelector<HTMLDivElement>('#app')!
 app.innerHTML = `
@@ -159,8 +162,8 @@ app.innerHTML = `
       <section class="configuration" aria-label="作战配置">
         <div id="form-controls"></div>
       </section>
-      <section class="output" aria-labelledby="result-title">
-        <h2 id="result-title">${icon('folder')}理论输出</h2>
+      <details class="output" id="result-panel" open>
+        <summary class="section-trigger" id="result-title">${sectionHeading('理论输出')}<i class="chevron" aria-hidden="true"></i></summary>
         <div id="result-content">
           <div class="summary" id="summary">
             <span class="visually-hidden" id="result-reading" aria-live="polite"></span>
@@ -235,21 +238,28 @@ app.innerHTML = `
             </details>
           </details></div>
         </div>
-      </section>
+      </details>
     </div>
   </main>
   <div class="mobile-result"><span><i class="dot"></i><strong id="mobile-dps" aria-hidden="true"></strong><span id="mobile-dps-reading" class="visually-hidden"></span> DPS</span><button data-action="result">查看结果 ↓</button></div>
-  <div class="comparison-menu" id="comparison-menu" role="group" popover="manual"></div>
-  <dialog class="batch-dialog" id="batch-dialog" aria-labelledby="batch-title">
-    <form id="batch-form">
-      <header><h2 id="batch-title">批量添加干员</h2><button type="button" data-action="close-batch" aria-label="关闭">×</button></header>
-      <p>沿用当前方案的目标、盟约、策略和辅助。每名干员使用默认技能与模组。</p>
-      <input id="batch-search" type="search" aria-label="搜索要添加的干员" placeholder="搜索名称或简称" autocomplete="off">
-      <div class="batch-operators" id="batch-operators" role="group" aria-label="要添加的干员"></div>
-      <footer><span id="batch-count" role="status"></span><button type="submit" id="batch-submit" disabled>添加方案</button></footer>
+  <dialog class="dialog-panel batch-dialog" id="batch-dialog" aria-labelledby="batch-title">
+    <form class="dialog-form" id="batch-form">
+      <header class="dialog-header"><h2 id="batch-title">批量添加干员</h2><button class="dialog-button dialog-close" type="button" data-action="close-batch" aria-label="关闭"><span aria-hidden="true">×</span></button></header>
+      <div class="batch-body inline-picker--plain">
+        <p>沿用当前方案的目标、盟约、策略和辅助。每名干员使用默认技能与模组。</p>
+        ${pickerSearch('<input id="batch-search" type="search" data-picker-search aria-label="搜索要添加的干员" placeholder="搜索名称或简称" aria-controls="batch-operators" autocomplete="off">')}
+        <div class="picker-list-frame">
+          <div class="picker-list batch-operators" id="batch-operators" role="group" aria-label="要添加的干员"></div>
+          ${pickerScrollButton('干员')}
+        </div>
+      </div>
+      <footer class="dialog-footer"><span id="batch-count" role="status"></span><button class="dialog-button dialog-primary" type="submit" id="batch-submit" disabled>添加方案</button></footer>
     </form>
   </dialog>
-  <div class="notice" id="notice" role="status" hidden></div>
+  <div class="notice" id="notice" hidden>
+    <span id="notice-text" role="status"></span>
+    <button class="dialog-button" id="notice-undo" type="button" data-action="undo-remove-plan" hidden>撤销</button>
+  </div>
   <div class="tooltip hover-tooltip" id="hover-tooltip" role="tooltip" hidden></div>
 `
 
@@ -323,6 +333,10 @@ function pickerScrollButton(label: string) {
   return `<button class="picker-scroll-next" type="button" data-action="picker-scroll-next" aria-label="查看更多${label}" hidden><i class="chevron" aria-hidden="true"></i></button>`
 }
 
+function pickerSearch(input: string) {
+  return `<label class="picker-search">${icon('search')}${input}</label>`
+}
+
 function inlinePicker(key: string, label: string, content: string, className = 'picker-trigger') {
   const headerAction = className === 'header-action'
   const plain = isPlainPicker(key)
@@ -331,7 +345,7 @@ function inlinePicker(key: string, label: string, content: string, className = '
   const searchInPanel = headerAction || gear
   const placeholder = key === 'operator' ? '搜索名称或简称' : gear || key === 'support' ? '搜索' + label : '搜索'
   const searchInput = `<input type="search" data-picker-search aria-label="搜索${label}" placeholder="${placeholder}" aria-controls="picker-${key}" autocomplete="off" hidden />`
-  const search = plain ? `<label class="picker-search">${icon('search')}${searchInput}</label>` : searchInput
+  const search = plain ? pickerSearch(searchInput) : searchInput
   const list = `<div class="${key === 'support' ? 'selection-tags' : 'picker-list'}" data-picker-list role="group" aria-label="${label}列表"></div>`
   return `<div class="inline-picker${plain ? ' inline-picker--plain' : ''}">
     <div class="picker-heading">
@@ -345,8 +359,6 @@ function inlinePicker(key: string, label: string, content: string, className = '
     </div>
   </div>`
 }
-
-const sectionHighlight = '<svg class="section-highlight" aria-hidden="true"><rect width="100%" height="100%" rx="7" fill="#f5f5f5" shape-rendering="crispEdges"/></svg>'
 
 function sectionHeading(label: string, value = '', summaryId?: string) {
   const selection = summaryId ? ` id="${summaryId}" class="section-selection"` : ''
@@ -898,45 +910,33 @@ let comparisonExpanded = false
 const comparisonScroll = element('comparison-scroll')
 const comparisonExtraRows = element('comparison-extra-rows')
 let comparisonFoldMotion: { size: Animation; fade: Animation } | undefined
-const comparisonMenu = element('comparison-menu')
-let comparisonMenuTrigger: HTMLButtonElement | null = null
 
-function closeComparisonMenu(returnFocus = false) {
-  const trigger = comparisonMenuTrigger
-  if (!trigger) return
-  comparisonMenuTrigger = null
-  comparisonMenu.hidePopover()
-  trigger.setAttribute('aria-expanded', 'false')
-  if (returnFocus) trigger.focus({ preventScroll: true })
+function focusComparisonPlan(id: number) {
+  const row = app.querySelector<HTMLElement>(`[data-action="edit-plan"][data-plan-id="${id}"]`)
+  const copy = element<HTMLButtonElement>('copy-plan')
+  const target = row && !row.closest('[hidden], details:not([open])') ? row : copy.disabled ? element('result-title') : copy
+  target.focus({ preventScroll: true })
 }
 
-function placeComparisonMenu() {
-  if (!comparisonMenuTrigger) return
-  const { left, right, top, bottom } = comparisonMenuTrigger.getBoundingClientRect()
-  if (bottom < 0 || top > innerHeight || right < 0 || left > innerWidth) {
-    closeComparisonMenu()
-    return
-  }
-  const width = comparisonMenu.offsetWidth, height = comparisonMenu.offsetHeight
-  const available = popupSpace(comparisonMenuTrigger)
-  const y = available.below < height && available.above > available.below ? top - height - 4 : bottom + 4
-  comparisonMenu.style.left = `${clamp(right - width, 8, Math.max(8, innerWidth - width - 8))}px`
-  comparisonMenu.style.top = `${clamp(y, 8, Math.max(8, innerHeight - height - 8))}px`
-}
-
-function toggleComparisonMenu(trigger: HTMLButtonElement, id: number) {
-  const alreadyOpen = comparisonMenuTrigger === trigger
-  closeComparisonMenu(alreadyOpen)
-  if (alreadyOpen) return
-  const label = planName(id)
-  comparisonMenu.setAttribute('aria-label', `${label}的操作`)
-  comparisonMenu.innerHTML = `${id === state.baseline ? '' : `<button type="button" data-action="set-baseline" data-plan-id="${id}">设为基准</button>`}
-    <button type="button" data-action="remove-plan" data-plan-id="${id}">移除方案</button>`
-  comparisonMenuTrigger = trigger
-  trigger.setAttribute('aria-expanded', 'true')
-  comparisonMenu.showPopover()
-  placeComparisonMenu()
-  comparisonMenu.querySelector('button')?.focus({ preventScroll: true })
+function removeComparisonPlan(id: number, focusUndo: boolean) {
+  const workspace = state
+  const removed = removePlan(workspace, id)
+  if (!removed) return
+  const name = operators[removed.plan.scenario.operator]?.name
+  const label = name ? `${planName(id)} · ${name}` : planName(id)
+  refresh()
+  showNotice(`已移除${label}`, () => {
+    if (state !== workspace || !restorePlan(workspace, removed)) {
+      showNotice('无法撤销这次移除')
+      focusComparisonPlan(state.editing)
+      return
+    }
+    refresh()
+    showNotice(`已恢复${label}`)
+    focusComparisonPlan(id)
+  })
+  if (focusUndo) element('notice-undo').focus({ preventScroll: true })
+  else focusComparisonPlan(state.editing)
 }
 
 function updateComparisonFold() {
@@ -966,7 +966,6 @@ function finishComparisonFold() {
 }
 
 function toggleComparisonFold() {
-  closeComparisonMenu()
   const animated = allowMotion.matches
   const fromSize = animated ? comparisonScroll.getBoundingClientRect().height : 0
   const fromOpacity = animated && !comparisonExtraRows.hidden ? Number(getComputedStyle(comparisonExtraRows).opacity) : 0
@@ -997,7 +996,6 @@ function updateComparison(plans: EvaluatedPlan[]) {
   const comparing = plans.length > 1
   element('result-comparison').hidden = !comparing
   if (!comparing) {
-    closeComparisonMenu()
     updateComparisonFold()
     return
   }
@@ -1025,6 +1023,7 @@ function updateComparison(plans: EvaluatedPlan[]) {
     const base = id === state.baseline
     const graphed = state.chartPlans.includes(id)
     const percent = change !== null && baseline && baseline.dps > 0 ? `${signed.format(change / baseline.dps * 100)}%` : '—'
+    const difference = change === null ? '' : signed.format(change)
     return `<tr role="row" data-plan="${id}"${id === state.editing ? ' class="comparison-active"' : ''}>
       <th scope="row" role="rowheader"><button type="button" class="comparison-plan" data-action="edit-plan" data-plan-id="${id}"
         aria-label="编辑${label} ${escape(operator)}" aria-pressed="${id === state.editing}">
@@ -1036,18 +1035,23 @@ function updateComparison(plans: EvaluatedPlan[]) {
       <td role="cell" class="comparison-context" data-column="统计窗口">${result ? `${number.format(result.window)}s<small>${result.windowStart}</small>` : '—'}</td>
       <td role="cell" data-column="DPS">${result ? dps.format(result.dps) : '<span class="comparison-muted">待建模</span>'}</td>
       <td role="cell" data-column="总伤">${result ? integer.format(result.total) : '—'}</td>
-      <td role="cell" data-column="较基准">${base ? '基准' : `<span${change !== null && change > 0 ? ' class="comparison-gain"' : ''}>${percent}</span>${change === null ? '' : `<small>${signed.format(change)}</small>`}`}</td>
+      <td role="cell" class="comparison-delta" data-column="较基准">
+        <button type="button" class="comparison-baseline" data-action="set-baseline" data-plan-id="${id}"
+          aria-label="设${label}为基准" aria-pressed="${base}"${base ? '' : ` aria-describedby="comparison-difference-${id}"`}>
+          <i class="dot comparison-baseline-marker" aria-hidden="true"></i>
+          <span id="comparison-difference-${id}">${base ? '基准' : `<span${change !== null && change > 0 ? ' class="comparison-gain"' : ''}>${percent}</span>${difference ? `<small>${difference}</small>` : ''}`}</span>
+        </button>
+      </td>
       <td role="cell" data-column="曲线"><label class="comparison-curve" style="--plan-color:${planColors[id]}">
         <input type="checkbox" data-chart-plan="${id}" aria-label="显示${label}曲线"${graphed ? ' checked' : ''}${!result && !graphed ? ' disabled' : ''}>
       </label></td>
-      <td role="cell" class="comparison-actions" data-column="操作">
-        <button type="button" class="comparison-more" data-action="plan-menu" data-plan-id="${id}"
-          aria-label="${label}的操作" aria-expanded="false" aria-controls="comparison-menu">⋯</button>
+      <td role="cell" class="comparison-actions">
+        <button type="button" class="dialog-button comparison-remove" data-action="remove-plan" data-plan-id="${id}"
+          aria-label="移除${label}">移除</button>
       </td></tr>`
   })
   const markup = rows.join('')
   if (markup !== comparisonMarkup) {
-    closeComparisonMenu()
     finishComparisonFold()
     element('comparison-rows').innerHTML = rows.slice(0, visibleComparisonPlans).join('')
     element('comparison-extra-rows').innerHTML = rows.slice(visibleComparisonPlans).join('')
@@ -1391,6 +1395,17 @@ function transientPicker() {
 
 type PickerRow = { id: string; name: string; description?: string; keyword?: string; tag?: string }
 
+function filterPickerRows(rows: PickerRow[], value: string) {
+  const query = value.trim().toLowerCase()
+  return rows.filter(row => `${row.name} ${row.keyword ?? ''}`.toLowerCase().includes(query))
+}
+
+function pickerRowLabel(name: string, description = '') {
+  return `<span class="picker-row-label"><strong>${escape(name)}</strong>${description ? `<small>${escape(description)}</small>` : ''}</span>`
+}
+
+const pickerCheck = '<span class="picker-check" aria-hidden="true">✓</span>'
+
 function operatorRow(id: string) {
   const actor = operators[id]
   return { id, name: actor.name, keyword: actor.alias, description: `${catalog.roman[actor.defaultTier]} 阶 · ${actor.source}` }
@@ -1398,6 +1413,7 @@ function operatorRow(id: string) {
 
 const batchDialog = element<HTMLDialogElement>('batch-dialog')
 const batchSearch = element<HTMLInputElement>('batch-search')
+const batchOperators = element('batch-operators')
 const batchSelection = new Set<string>()
 
 function updateBatchCount() {
@@ -1406,14 +1422,12 @@ function updateBatchCount() {
 }
 
 function renderBatchOperators() {
-  const query = batchSearch.value.trim().toLowerCase()
-  element('batch-operators').innerHTML = operatorIds.map(operatorRow)
-    .filter(row => `${row.name} ${row.keyword ?? ''}`.toLowerCase().includes(query))
-    .map(({ id, name, description }) => `<label class="batch-operator">
-      <input type="checkbox" data-batch-operator="${escape(id)}"${batchSelection.has(id) ? ' checked' : ''} aria-label="添加${escape(name)}">
-      <span>${escape(name)}<small>${escape(description)}</small></span>
-    </label>`).join('') || '<p class="empty">没有匹配的干员。</p>'
-  element('batch-operators').scrollTop = 0
+  batchOperators.innerHTML = filterPickerRows(pickerRows('operator', ''), batchSearch.value)
+    .map(({ id, name, description }) => `<button type="button" class="picker-row" data-action="batch-operator" data-id="${escape(id)}"
+      aria-pressed="${batchSelection.has(id)}">${pickerRowLabel(name, description)}${pickerCheck}</button>`)
+    .join('') || '<p class="empty" role="status">没有匹配的干员</p>'
+  batchOperators.scrollTop = 0
+  updatePickerScrollHint(batchOperators)
 }
 
 function openBatch() {
@@ -1423,6 +1437,7 @@ function openBatch() {
   renderBatchOperators()
   updateBatchCount()
   batchDialog.showModal()
+  updatePickerScrollHint(batchOperators)
   batchSearch.focus()
 }
 
@@ -1496,21 +1511,20 @@ function updatePickerScrollHint(list: HTMLElement) {
 
 function renderPicker(picker: Picker) {
   const { key, search, group, list } = picker
-  const query = search.value.trim().toLowerCase()
   const scenario = current()
   const selection = key === 'operator' ? scenario.operator : key === 'boss' ? scenario.boss
     : key.startsWith('gear-') ? scenario.gear[Number(key.slice(5))] ?? 'none' : ''
   const reference = key === 'reference'
   const plain = isPlainPicker(key)
-  const rows = pickerRows(key, group).filter(row => `${row.name} ${row.keyword ?? ''}`.toLowerCase().includes(query))
+  const rows = filterPickerRows(pickerRows(key, group), search.value)
   const renderRow = (row: PickerRow) => {
     if (key === 'support') return selectionTag('support', row.id, row, scenario.supports.some(id => id === row.id), true)
     const description = escape(row.description ?? '')
     const selected = row.id === selection
-    const summary = `<span class="picker-row-label"><strong>${escape(row.name)}</strong>${description && !plain ? `<small>${description}</small>` : ''}</span>`
+    const summary = pickerRowLabel(row.name, plain ? '' : row.description)
     const tag = row.tag ? `<span class="picker-tag">${escape(row.tag)}</span>` : ''
     if (reference) return `<details class="reference-item"><summary class="picker-row">${summary}${tag}<i class="chevron" aria-hidden="true"></i></summary><p>${description}</p></details>`
-    const check = plain && selected ? '<span class="picker-check" aria-hidden="true">✓</span>' : ''
+    const check = plain && selected ? pickerCheck : ''
     return `<button type="button" class="picker-row" data-action="pick" data-id="${escape(row.id)}"${selected ? ' aria-current="true"' : ''}${description ? ` data-tooltip="${description}"` : ''}>${summary}${tag}${check}</button>`
   }
   list.innerHTML = rows.map(renderRow).join('') || `<p class="empty" role="status">${key === 'operator' || key === 'support' ? '没有匹配的干员' : '没有匹配的记录'}</p>`
@@ -1579,12 +1593,24 @@ function openPicker(button: HTMLButtonElement, view?: PickerView) {
   } else search.focus({ preventScroll: true })
 }
 
-function showNotice(value: string) {
+function hideNotice() {
+  clearTimeout(noticeTimer)
+  noticeUndo = undefined
+  element('notice').hidden = true
+}
+
+function showNotice(value: string, onUndo?: () => void) {
   const area = element('notice')
-  area.textContent = value
+  noticeUndo = onUndo
+  element('notice-text').textContent = value
+  element('notice-undo').hidden = !onUndo
   area.hidden = false
   clearTimeout(noticeTimer)
-  noticeTimer = setTimeout(() => { area.hidden = true }, 2000)
+  const dismiss = () => {
+    if (noticeUndo && area.matches(':hover, :focus-within')) noticeTimer = setTimeout(dismiss, 2000)
+    else hideNotice()
+  }
+  noticeTimer = setTimeout(dismiss, onUndo ? 8000 : 2000)
 }
 
 function setHeaderPanel(key: 'rules' | 'share', open: boolean, restoreFocus = false) {
@@ -1727,7 +1753,6 @@ const headerActions = app.querySelector('.header-actions')!
 
 function dismissOutsideDropdowns(event: Event) {
   if (!(event.target instanceof Node)) return
-  if (comparisonMenuTrigger && !comparisonMenuTrigger.contains(event.target) && !comparisonMenu.contains(event.target)) closeComparisonMenu()
   const field = openedFieldSelect()
   if (field && !field.closest('.field-select')!.contains(event.target)) closeFieldSelect(field)
   const transient = transientPicker()
@@ -1759,7 +1784,7 @@ app.addEventListener('toggle', event => {
 // 灰底的上下边缘落在同一组屏幕像素边界上，缩放时标题高度不会差一像素。
 function alignSectionHighlights() {
   const scale = window.devicePixelRatio
-  const highlights = [...element('form-controls').querySelectorAll<SVGRectElement>('.section-highlight > rect')]
+  const highlights = [...app.querySelectorAll<SVGRectElement>('.section-highlight > rect')]
   const bounds = highlights.map(rect => rect.ownerSVGElement!.parentElement!.getBoundingClientRect())
   for (const [index, rect] of highlights.entries()) {
     const { top, height } = bounds[index]
@@ -1770,13 +1795,14 @@ function alignSectionHighlights() {
   }
 }
 
-new ResizeObserver(alignSectionHighlights).observe(element('form-controls'))
+const sectionHighlightObserver = new ResizeObserver(alignSectionHighlights)
+sectionHighlightObserver.observe(element('form-controls'))
+sectionHighlightObserver.observe(element('result-title'))
 window.addEventListener('scroll', alignSectionHighlights, { passive: true })
-window.addEventListener('scroll', placeComparisonMenu, { passive: true, capture: true })
 window.addEventListener('resize', () => {
   alignSectionHighlights()
+  if (batchDialog.open) updatePickerScrollHint(batchOperators)
   finishComparisonFold()
-  placeComparisonMenu()
   const field = openedFieldSelect()
   if (field) placeFieldMenu(field)
   for (const picker of openPickers.values()) {
@@ -1877,6 +1903,16 @@ function importScenario(asComparison: boolean) {
   showNotice(`已载入${planName(state.editing)}`)
 }
 
+function showOutput(target: HTMLElement, focus = false) {
+  const panel = element<HTMLDetailsElement>('result-panel')
+  // 先恢复内容高度，让快捷入口一次就能滚动到目标位置。
+  panel.classList.add('result-jump')
+  panel.open = true
+  target.scrollIntoView({ block: 'start' })
+  if (focus) target.focus({ preventScroll: true })
+  panel.classList.remove('result-jump')
+}
+
 app.addEventListener('click', event => {
   if (!(event.target instanceof Element)) return
   const fieldOption = event.target.closest<HTMLElement>('[data-field-option]')
@@ -1888,7 +1924,9 @@ app.addEventListener('click', event => {
   const button = event.target.closest<HTMLButtonElement>('button[data-action]')
   if (!button) {
     if (!event.target.closest('label, input')) {
-      event.target.closest('.comparison-table tbody tr')?.querySelector<HTMLButtonElement>('[data-action="edit-plan"]')?.click()
+      const delta = event.target.closest('.comparison-delta')
+      const target = delta ?? event.target.closest('.comparison-table tbody tr')
+      target?.querySelector<HTMLButtonElement>(delta ? '[data-action="set-baseline"]' : '[data-action="edit-plan"]')?.click()
     }
     return
   }
@@ -1928,7 +1966,7 @@ app.addEventListener('click', event => {
     return
   }
   if (action === 'result') {
-    element('result-title').scrollIntoView({ block: 'start' })
+    showOutput(element('result-title'))
     return
   }
   if (action === 'batch-add') {
@@ -1941,14 +1979,26 @@ app.addEventListener('click', event => {
     batchDialog.close()
     return
   }
+  if (action === 'batch-operator') {
+    const id = button.dataset.id!
+    if (!batchSelection.delete(id)) {
+      if (batchSelection.size >= availablePlans(state)) return
+      batchSelection.add(id)
+    }
+    button.setAttribute('aria-pressed', String(batchSelection.has(id)))
+    updateBatchCount()
+    return
+  }
   if (action === 'show-comparison') {
-    const title = element('comparison-title')
-    title.scrollIntoView({ block: 'start' })
-    title.focus({ preventScroll: true })
+    showOutput(element('comparison-title'), true)
     return
   }
   if (action === 'comparison-fold') {
     toggleComparisonFold()
+    return
+  }
+  if (action === 'undo-remove-plan') {
+    noticeUndo?.()
     return
   }
   if (action === 'choose') {
@@ -1973,22 +2023,25 @@ app.addEventListener('click', event => {
   if (button.dataset.planId !== undefined) {
     const id = Number(button.dataset.planId)
     if (!state.plans.some(plan => plan.id === id)) return
-    if (action === 'plan-menu') {
-      toggleComparisonMenu(button, id)
+    if (action === 'remove-plan') {
+      removeComparisonPlan(id, button.matches(':focus-visible'))
       return
     }
-    closeComparisonMenu()
-    if (action === 'edit-plan') state.editing = id
-    else if (action === 'set-baseline') state.baseline = id
-    else if (action === 'remove-plan') removePlan(state, id)
+    if (action === 'set-baseline') {
+      if (state.baseline === id) return
+      state.baseline = id
+      renderResult()
+      app.querySelector<HTMLElement>(`[data-action="set-baseline"][data-plan-id="${id}"]`)?.focus({ preventScroll: true })
+      return
+    }
+    if (action !== 'edit-plan') return
+    state.editing = id
     refresh()
-    if (action === 'edit-plan' && matchMedia('(max-width: 1000px)').matches) {
+    if (matchMedia('(max-width: 1000px)').matches) {
       element('form-controls').scrollIntoView({ block: 'start' })
       app.querySelector<HTMLElement>('[data-key="operator"]')?.focus({ preventScroll: true })
     } else {
-      const focusId = action === 'remove-plan' ? state.editing : id
-      const next = app.querySelector<HTMLElement>(`[data-action="edit-plan"][data-plan-id="${focusId}"]`) ?? element('copy-plan')
-      next.focus({ preventScroll: true })
+      focusComparisonPlan(id)
     }
     return
   }
@@ -2269,14 +2322,6 @@ app.addEventListener('input', event => {
 
 app.addEventListener('change', event => {
   const input = event.target
-  if (input instanceof HTMLInputElement && input.dataset.batchOperator) {
-    const id = input.dataset.batchOperator
-    if (!input.checked) batchSelection.delete(id)
-    else if (batchSelection.size < availablePlans(state)) batchSelection.add(id)
-    else input.checked = false
-    updateBatchCount()
-    return
-  }
   if (input instanceof HTMLInputElement && input.dataset.chartPlan !== undefined) {
     const id = Number(input.dataset.chartPlan)
     if (!state.plans.some(plan => plan.id === id)) return
@@ -2365,11 +2410,6 @@ app.addEventListener('change', event => {
 app.addEventListener('keydown', event => {
   const target = event.target
   if (!(target instanceof HTMLElement) || event.isComposing) return
-  if (event.key === 'Escape' && comparisonMenuTrigger) {
-    closeComparisonMenu(true)
-    event.preventDefault()
-    return
-  }
   if (target instanceof HTMLButtonElement && target.dataset.selectField && handleFieldSelectKey(event, target)) return
   const picker = pickerContaining(target)
   if (event.key === 'Escape') {
@@ -2380,11 +2420,12 @@ app.addEventListener('keydown', event => {
     event.preventDefault()
     return
   }
-  if (!picker) return
-  const { search, list } = picker
+  const navigation = picker ?? (batchDialog.contains(target) ? { search: batchSearch, list: batchOperators } : undefined)
+  if (!navigation) return
+  const { search, list } = navigation
   if (event.key !== 'Enter' && event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
   const rows = Array.from(list.querySelectorAll<HTMLElement>('.picker-row, .selection-tag'))
-  if (target === search && event.key === 'Enter') {
+  if (picker && target === search && event.key === 'Enter') {
     event.preventDefault()
     rows[0]?.click()
     return
@@ -2401,6 +2442,7 @@ app.addEventListener('keydown', event => {
 window.addEventListener('hashchange', () => {
   const shared = readSharedWorkspace()
   if (!shared) return
+  if (noticeUndo) hideNotice()
   state = shared
   lastWorkspace = JSON.stringify(shared)
   refresh()

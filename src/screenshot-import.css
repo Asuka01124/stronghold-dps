@@ -1,30 +1,8 @@
-:root:has(.ocr-dialog[open]) {
-  overflow: hidden;
-  /* 页面滚动条槽位于遮罩之外，用遮罩叠在白底上的颜色补齐。 */
-  background-color: #cbcbcb;
-}
-
-:root:has(.ocr-dialog[open]) > body {
-  min-block-size: 100dvh;
-  background-color: white;
-}
-
 .ocr-dialog {
   --ocr-edge: clamp(12px, 2vw, 28px);
-  --ocr-height-limit: min(980px, calc(100dvh - 2 * var(--ocr-edge)));
-  box-sizing: border-box;
+  --dialog-height-limit: min(980px, calc(100dvh - 2 * var(--ocr-edge)));
   width: min(clamp(760px, 65vw, 1020px), calc(100% - 2 * var(--ocr-edge)));
-  max-height: var(--ocr-height-limit);
-  padding: 0;
-  color: inherit;
-  background: white;
-  border: 1px solid #ececec;
-  border-radius: 14px;
-  box-shadow: 0 24px 80px rgb(0 0 0 / 12%), 0 4px 14px rgb(0 0 0 / 5%);
-  overflow: hidden;
 }
-
-.ocr-dialog::backdrop { background: rgb(20 20 20 / 22%); }
 
 .ocr-drop-veil {
   position: fixed;
@@ -47,51 +25,11 @@
   border-radius: 16px;
 }
 
-.ocr-form { display: flex; flex-direction: column; max-height: var(--ocr-height-limit); }
-.ocr-header, .ocr-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex: 0 0 auto;
-  gap: 12px;
-  padding: 14px 22px;
-}
-.ocr-header { border-bottom: 1px solid #f0f0f0; }
-.ocr-header:has([data-ocr="upload"]:not([hidden])) { align-items: baseline; }
-.ocr-footer { justify-content: flex-end; border-top: 1px solid #f0f0f0; }
+.ocr-dialog .dialog-header:has([data-ocr="upload"]:not([hidden])) { align-items: baseline; }
 .ocr-actions { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
-.ocr-header h2 {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: var(--font-section);
-  font-weight: 500;
-  color: #606060;
-}
-.ocr-header h2 svg { flex: none; align-self: center; }
-.ocr-actions > .ocr-button { display: inline-flex; align-items: center; }
+.ocr-dialog .dialog-header h2 svg { flex: none; align-self: center; }
+.ocr-actions > .dialog-button { display: inline-flex; align-items: center; }
 .ocr-body { overflow: auto; overscroll-behavior: contain; padding: 20px 22px 24px; }
-.ocr-button {
-  min-height: 36px;
-  padding-inline: 10px;
-  border-radius: 7px;
-  color: #4e4e4e;
-  font-size: var(--font-control);
-  white-space: nowrap;
-}
-.ocr-button:hover { background: #f5f5f5; color: #000; }
-.ocr-close {
-  justify-content: center;
-  inline-size: 32px;
-  min-height: 32px;
-  padding: 0;
-  color: #777;
-  font-size: 17px;
-  line-height: 1;
-}
-.ocr-primary { background: #1b1b1b; color: white; padding-inline: 14px; }
-.ocr-primary:hover { background: #333; color: white; }
-.ocr-primary:disabled { background: #ededed; color: #626262; cursor: default; }
 .ocr-drop {
   display: flex;
   flex-direction: column;
@@ -148,22 +86,18 @@
 .ocr-bond-values .bond-control { white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 690px) {
-  .ocr-dialog { --ocr-height-limit: 95dvh; width: 100%; max-width: none; margin: auto 0 0; border-radius: 14px 14px 0 0; }
+  .ocr-dialog { --dialog-height-limit: 95dvh; width: 100%; max-width: none; margin: auto 0 0; border-radius: 14px 14px 0 0; }
   .ocr-results { grid-template-columns: minmax(0, 1fr); gap: 22px; }
-  .ocr-header, .ocr-body, .ocr-footer { padding-inline: 14px; }
-  .ocr-footer { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+  .ocr-body { padding-inline: 14px; }
   .ocr-actions { gap: 6px; }
-  .ocr-button { min-height: 44px; }
 }
 
 @media (max-width: 380px) {
-  .ocr-header h2 { font-size: var(--font-base); }
-  .ocr-button { padding-inline: 6px; }
   .toolbar { flex-wrap: wrap; gap: 4px 12px; }
 }
 
 .ocr-dialog:has(.ocr-results[hidden]) {
-  --ocr-height-limit: calc(100dvh - 2 * var(--ocr-edge));
+  --dialog-height-limit: calc(100dvh - 2 * var(--ocr-edge));
   --ocr-upload-inset: clamp(16px, 2.2vw, 28px);
   --ocr-upload-padding: clamp(12px, 1.6dvh, 18px);
   width: min(clamp(420px, calc(240px + min(22vw, 44dvh)), 740px), calc(100% - 2 * var(--ocr-edge)));
@@ -172,13 +106,12 @@
   border-radius: 12px;
   box-shadow: 0 12px 35px rgb(0 0 0 / 8%);
 }
-.ocr-dialog:has(.ocr-results[hidden]) .ocr-header {
+.ocr-dialog:has(.ocr-results[hidden]) .dialog-header {
   padding: var(--ocr-upload-padding) calc(var(--ocr-upload-inset) - 4px) var(--ocr-upload-padding) var(--ocr-upload-inset);
   border-bottom: 0;
 }
 .ocr-dialog:has(.ocr-results[hidden]) .ocr-body { padding: 0 var(--ocr-upload-inset) var(--ocr-upload-inset); }
 
 @media (max-width: 690px), (pointer: coarse) {
-  .ocr-close { inline-size: 44px; min-height: 44px; }
-  .ocr-dialog:has(.ocr-results[hidden]) .ocr-header { padding-block: 8px; padding-inline-end: calc(var(--ocr-upload-inset) - 6px); }
+  .ocr-dialog:has(.ocr-results[hidden]) .dialog-header { padding-block: 8px; padding-inline-end: calc(var(--ocr-upload-inset) - 6px); }
 }

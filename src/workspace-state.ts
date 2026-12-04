@@ -6,6 +6,10 @@ const planIds = Array.from({ length: maxPlans }, (_, id) => id)
 
 export type WorkspacePlan = { id: number; scenario: Scenario }
 export type WorkspaceState = { plans: WorkspacePlan[]; editing: number; baseline: number; chartPlans: number[] }
+type RemovedPlan = {
+  plan: WorkspacePlan; index: number; fallback: number
+  wasEditing: boolean; wasBaseline: boolean; chartIndex: number
+}
 
 export function planName(id: number) {
   return `方案 ${String.fromCharCode(65 + id)}`
@@ -38,13 +42,28 @@ export function addPlans(state: WorkspaceState, scenarios: Scenario[]) {
   return added
 }
 
-export function removePlan(state: WorkspaceState, id: number) {
+export function removePlan(state: WorkspaceState, id: number): RemovedPlan | undefined {
   if (state.plans.length === 1) return
-  state.plans = state.plans.filter(plan => plan.id !== id)
+  const index = state.plans.findIndex(plan => plan.id === id)
+  if (index < 0) return
+  const [plan] = state.plans.splice(index, 1)
   const fallback = state.plans[0].id
-  if (state.editing === id) state.editing = fallback
-  if (state.baseline === id) state.baseline = fallback
+  const wasEditing = state.editing === id
+  const wasBaseline = state.baseline === id
+  const chartIndex = state.chartPlans.indexOf(id)
+  if (wasEditing) state.editing = fallback
+  if (wasBaseline) state.baseline = fallback
   state.chartPlans = state.chartPlans.filter(value => value !== id)
+  return { plan, index, fallback, wasEditing, wasBaseline, chartIndex }
+}
+
+export function restorePlan(state: WorkspaceState, { plan, index, fallback, wasEditing, wasBaseline, chartIndex }: RemovedPlan) {
+  if (state.plans.length >= maxPlans || state.plans.some(item => item.id === plan.id)) return false
+  state.plans.splice(index, 0, plan)
+  if (wasEditing && state.editing === fallback) state.editing = plan.id
+  if (wasBaseline && state.baseline === fallback) state.baseline = plan.id
+  if (chartIndex >= 0 && state.chartPlans.length < maxChartPlans) state.chartPlans.splice(chartIndex, 0, plan.id)
+  return true
 }
 
 export function setChartPlan(state: WorkspaceState, id: number, show: boolean) {

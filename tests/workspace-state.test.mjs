@@ -99,3 +99,32 @@ test('对比窗口区分部署回技和开技输出', () => {
   assert.equal(burst.windowStart, '开技起算')
   assert.equal(burst.window, 20)
 })
+
+test('撤销移除按原顺序恢复方案、编辑项、基准和曲线', () => {
+  const a = calculator.createScenario('acrbot')
+  const state = workspace.firstWorkspace(a)
+  const b = calculator.createScenario('chess_char_6_16_a')
+  const [planB] = workspace.addPlans(state, [b, calculator.createScenario('acrbot')])
+  state.baseline = planB.id
+  const removed = workspace.removePlan(state, planB.id)
+  assert.equal(state.baseline, 0)
+  assert.equal(workspace.restorePlan(state, removed), true)
+  assert.deepEqual(Array.from(state.plans, plan => plan.id), [0, 1, 2])
+  assert.equal(workspace.activePlan(state).scenario, b)
+  assert.equal(state.baseline, 1)
+  assert.deepEqual(Array.from(state.chartPlans), [0, 1, 2])
+})
+
+test('撤销移除保留后续基准和其他方案的修改，并维持曲线上限', () => {
+  const state = workspace.firstWorkspace(calculator.createScenario('acrbot'))
+  workspace.addPlans(state, Array.from({ length: 4 }, () => calculator.createScenario('acrbot')))
+  const removed = workspace.removePlan(state, 0)
+  state.baseline = state.editing = 2
+  workspace.activePlan(state).scenario.hp = 50
+  assert.equal(workspace.setChartPlan(state, 4, true), true)
+  assert.equal(workspace.restorePlan(state, removed), true)
+  assert.equal(state.baseline, 2)
+  assert.equal(workspace.activePlan(state).scenario.hp, 50)
+  assert.deepEqual(Array.from(state.chartPlans), [1, 2, 3, 4])
+  assert.equal(workspace.restorePlan(state, removed), false)
+})

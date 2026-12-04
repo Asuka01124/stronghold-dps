@@ -27,15 +27,15 @@ async function readImageBytes(file: File) {
 export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[], getTarget: () => Scenario,
   apply: (target: Scenario, value: ScreenshotSelection) => void) {
   const dialog = document.createElement('dialog')
-  dialog.className = 'ocr-dialog configuration'
+  dialog.className = 'dialog-panel ocr-dialog configuration'
   dialog.setAttribute('aria-labelledby', 'ocr-title')
   dialog.innerHTML = `
-    <form class="ocr-form">
-      <header class="ocr-header">
+    <form class="dialog-form">
+      <header class="dialog-header">
         <h2 id="ocr-title"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg><span>从截图导入</span></h2>
         <div class="ocr-actions">
-          <button class="ocr-button" type="button" data-ocr="upload" data-tooltip="将战绩图拖到这里即可自动识别" hidden><span>更换图片</span></button>
-          <button class="ocr-button ocr-close" type="button" data-ocr="close" aria-label="关闭"><span aria-hidden="true">×</span></button>
+          <button class="dialog-button" type="button" data-ocr="upload" data-tooltip="将战绩图拖到这里即可自动识别" hidden><span>更换图片</span></button>
+          <button class="dialog-button dialog-close" type="button" data-ocr="close" aria-label="关闭"><span aria-hidden="true">×</span></button>
         </div>
       </header>
       <div class="ocr-body">
@@ -66,8 +66,8 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
           </section>
         </div>
       </div>
-      <footer class="ocr-footer" hidden>
-        <button class="ocr-button ocr-primary" type="submit" disabled>应用配置</button>
+      <footer class="dialog-footer" hidden>
+        <button class="dialog-button dialog-primary" type="submit" disabled>应用配置</button>
       </footer>
     </form>`
   host.append(dialog)
@@ -93,7 +93,7 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
   const profile = dialog.querySelector<HTMLElement>('.ocr-profile')!
   const phaseLabel = profile.querySelector<HTMLElement>('.ocr-phase')!
   const tierLabel = profile.querySelector<HTMLElement>('.ocr-tier')!
-  const footer = dialog.querySelector<HTMLElement>('.ocr-footer')!
+  const footer = dialog.querySelector<HTMLElement>('.dialog-footer')!
   const submit = dialog.querySelector<HTMLButtonElement>('[type=submit]')!
   let sequence = 0
   let lastTrigger: HTMLElement | undefined
