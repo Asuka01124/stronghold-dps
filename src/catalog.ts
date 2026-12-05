@@ -56,11 +56,11 @@ export type Gear = {
   advanced?: boolean
   model?: 'stats' | 'hammer' | 'arcane' | 'scope' | 'morph' | 'active-bonds' | 'sp-rate' | 'deployment-sp' | 'burn-hammer'
     | 'elemental-reaction' | 'skill-casts' | 'weakness' | 'component' | 'on-damage' | 'redeployments' | 'paralysis'
-    | 'kinetic' | 'damage-proc' | 'during-skill' | 'ultimate-hammer' | 'deployment-damage'
+    | 'kinetic' | 'damage-proc' | 'during-skill' | 'ultimate-hammer' | 'deployment-damage' | 'defeat-sp'
   bond?: string
   attack?: number; speed?: number; radius?: number; multiplier?: number
   attackPerActiveBond?: number; maxBondKinds?: number
-  naturalSpRate?: number; deploymentSpEach?: number
+  naturalSpRate?: number; deploymentSpEach?: number; defeatSp?: number
   burnRatio?: number; burstMultiplier?: number
   hammer?: HammerKind
   castAttack?: { step: number; cap: number }; redeployAttack?: { step: number; cap: number }
@@ -126,6 +126,10 @@ export function hasOutputModel(operator: string, skill: string, tier: number) {
 }
 type BondUpgrade = { count: number; label?: string }
 
+export const harmonyBond = 'maniShip'
+export const coreBondIds = new Set(['victoriaShip', 'lethaniaShip', 'yanShip', 'sargonShip', 'kjeragShip',
+  'egirShip', 'siracusaShip', 'kazimierzShip', 'ursusShip', 'iberiaShip'])
+
 const stead = bonds.steadShip.values!
 const raid = bonds.raidShip.values!
 const sunt = bonds.suntShip.values!
@@ -150,13 +154,9 @@ export const modeledBonds = new Map<string, {
   ['suntShip', {
     upgrade: { count: sunt.ex_char_cnt, label: `${sunt.ex_char_cnt} 名精锐进阶` },
   }],
-  ['lethaniaShip', {
-    stacks: 0,
-    upgrade: { count: bonds.lethaniaShip.values!.power_bond_char_cnt },
-  }],
-  ...(['yanShip', 'sargonShip', 'kjeragShip', 'egirShip', 'siracusaShip',
-    'kazimierzShip', 'ursusShip', 'iberiaShip'] as const).map(id =>
+  ...[...coreBondIds].filter(id => id !== 'victoriaShip').map(id =>
     [id, { stacks: 0, upgrade: { count: bonds[id].values!.power_bond_char_cnt } }] as const),
+  [harmonyBond, { toggle: { tooltip: '调和干员享受已激活的核心盟约。核心盟约人数档按实际生效档位选择。' } }],
 ])
 export const commandStrategy = 'aceffect_band_17'
 export const solidarityStrategy = 'aceffect_band_22'

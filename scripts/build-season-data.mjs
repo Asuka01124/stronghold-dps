@@ -348,7 +348,7 @@ for (const row of Object.values(equipment.cards)) {
     '045': 'stats', '046': 'stats', '047': 'stats', '048': 'arcane',
     '050': 'sp-rate', '051': 'deployment-sp', '063': 'scope', '073': 'morph',
     '067': 'weakness', '117': 'stats', '118': 'component', '119': 'deployment-damage', '121': 'stats', '125': 'stats', '133': 'on-damage',
-    '138': 'redeployments', '140': 'paralysis', '141': 'active-bonds', '149': 'kinetic', '150': 'damage-proc',
+    '134': 'defeat-sp', '138': 'redeployments', '140': 'paralysis', '141': 'active-bonds', '149': 'kinetic', '150': 'damage-proc',
     '151': 'kinetic', '152': 'component', '153': 'stats', '154': 'during-skill', '155': 'ultimate-hammer',
     '156': 'on-damage', '158': 'elemental-reaction' }[number]
   const speed = number === '121'
@@ -383,6 +383,7 @@ for (const row of Object.values(equipment.cards)) {
     ...(model === 'active-bonds' ? { attackPerActiveBond: values.atk, maxBondKinds: values.max_layer } : {}),
     ...(model === 'sp-rate' ? { naturalSpRate: values.sp_recovery_per_sec } : {}),
     ...(model === 'deployment-sp' ? { deploymentSpEach: values.sp_each_person } : {}),
+    ...(model === 'defeat-sp' ? { defeatSp: values.sp } : {}),
     ...(model === 'burn-hammer' ? { attack: values.atk, burnRatio: values.damage_scale } : {}),
     ...(model === 'elemental-reaction' ? { burstMultiplier: values.damage_scale } : {}),
     ...(model === 'scope' ? { radius: values.radius, multiplier: values.damage_scale } : {}),

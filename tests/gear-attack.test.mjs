@@ -3,9 +3,9 @@ import { test } from 'node:test'
 import { loadModelWithTargetOverrides } from '../scripts/load-model.mjs'
 
 const boss = { name: '测试领袖', label: '测试领袖', kind: 'boss', hp: 1e9, defense: 0, resistance: 0, lowHp: false }
-const { calculator, catalog, 'scenario-share': share } = await loadModelWithTargetOverrides({
+const { calculator, catalog, 'scenario-share': share, 'gear-model': gearModel } = await loadModelWithTargetOverrides({
   gearTest: boss, gearArmor: { ...boss, defense: 800, resistance: 30 }, gearRes: { ...boss, resistance: 90 },
-}, 'calculator', 'catalog', 'scenario-share')
+}, 'calculator', 'catalog', 'scenario-share', 'gear-model')
 
 const item = (id, advanced = false) => `chess_item_${id}_e_${advanced ? 'b' : 'a'}`
 const scenario = (gear = [], overrides = {}) => calculator.readScenario({
@@ -15,6 +15,25 @@ const calc = (gear, overrides) => calculator.calculate(scenario(gear, overrides)
 const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-7, `${actual} ≠ ${expected}`)
 const panel = calculator.profile(scenario())
 const baseAttack = panel.attack * panel.attackMultiplier
+
+test('转职预设保留已有同盟约装备，先补空栏，再从末栏替换', () => {
+  const morph = item('6_03')
+  const scope = item('3_02')
+  const advanced = item('3_02', true)
+  const hammer = item('4_05')
+  const knife = item('3_03')
+  const gloves = item('2_10')
+  const gear = [advanced, hammer, 'none']
+  assert.deepEqual(Array.from(gearModel.conversionLoadout(gear, 3, 'preciShip')), [advanced, hammer, morph])
+  assert.deepEqual(gear, [advanced, hammer, 'none'])
+  assert.deepEqual(Array.from(gearModel.conversionLoadout([hammer, knife, gloves], 3, 'preciShip')), [hammer, scope, morph])
+  assert.deepEqual(Array.from(gearModel.conversionLoadout([morph, null], 2, 'preciShip')), [morph, scope])
+  assert.equal(gearModel.conversionLoadout([advanced], 1, 'preciShip'), null)
+
+  const converted = scenario(gearModel.conversionLoadout([hammer, 'none'], 2, 'preciShip'))
+  assert.equal(calculator.hasBond(converted, 'preciShip'), true)
+  assert.equal(gearModel.advancedScopeEquipment, advanced)
+})
 
 test('普通和进阶固定加攻按基础攻击力相加', () => {
   const empty = calc([])
@@ -49,6 +68,35 @@ test('竞技旗在技能窗口自动计入自然回技时间，并支持分享�
   const adjusted = scenario(gear, { ...options, gearFlagFieldSeconds: 15.55 })
   assert.equal(share.readScenarioCode(share.writeScenarioCode(adjusted)).gearFlagFieldSeconds, 15.55)
   assert.equal(share.readScenarioCode('SD4A').gearFlagFieldSeconds, null)
+})
+
+test('莱塔尼亚小鼓在部署窗口按击倒时点和装备品级回复技力', () => {
+  const ordinary = item('4_09')
+  const advanced = item('4_09', true)
+  const times = { gearDrumDefeatTimes: [1.1, 1.1, 10] }
+  const firstHit = (result, name) => result.damageEvents.find(event => event.label === name).frame
+
+  const base = calc([ordinary])
+  const early = calc([ordinary], times)
+  const stronger = calc([advanced], times)
+  assert.equal(early.windowStart, '部署起算')
+  assert.equal(early.window, 30)
+  assert.equal(firstHit(base, '鞘击'), 130)
+  assert.equal(firstHit(early, '鞘击'), 52)
+  assert.equal(firstHit(stronger, '鞘击'), 26)
+  assert.ok(stronger.total > early.total)
+  assert.equal(calc([advanced], { gearDrumDefeatTimes: [30, 30] }).total, base.total)
+  assert.equal(calc([], times).total, base.total)
+
+  const ifrit = { operator: 'char_134_ifrit', skill: 'skchr_ifrit_2' }
+  assert.equal(firstHit(calc([advanced], { ...ifrit, ...times }), '炎爆'), 58)
+  assert.equal(firstHit(calc([], ifrit), '炎爆'), 174)
+  const fixed = { skill: 'skchr_chen_2' }
+  assert.equal(calc([advanced], { ...fixed, ...times }).total, calc([], fixed).total)
+
+  const configured = scenario([advanced], { gearDrumDefeatTimes: [10, -1, 1.1, 1.1, 31, '5'] })
+  const code = share.writeScenarioCode(configured)
+  assert.deepEqual(Array.from(share.readScenarioCode(code).gearDrumDefeatTimes), [1.1, 1.1, 10])
 })
 
 test('炎国短刀只在开技能时叠层，当前释放立即吃到攻击力且十层封顶', () => {

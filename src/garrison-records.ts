@@ -1,9 +1,13 @@
-import { bondNumberFields, normalizeBondSetting, selectOperator, updateProfile, type Scenario } from './calculator'
-import { bonds, equipment, modeledBonds, modules, operators } from './catalog'
+import { bondNumberFields, maxActiveBondKinds, normalizeBondSetting, selectOperator, updateProfile, type Scenario } from './calculator'
+import { bonds, equipment, harmonyBond, modeledBonds, modules, operators } from './catalog'
+import { combineEquipment, equipmentBondIds, gearHammerKinds, hammerOptions } from './gear-model'
+import { rosterBondCounts, rosterBondCount, type RosterBondTier } from './roster-bonds'
+import { civilightOperatorId, civilightProfile, supportIds, supports, type SupportId } from './support'
 
 type Fields = Record<string, unknown>
 type Loadout = Pick<Scenario, 'operator' | 'tier' | 'elite' | 'skill' | 'moduleId' | 'gear'>
-type Member = { name: string; loadout?: Loadout; notes: string[] }
+type Member = { name: string; loadout?: Loadout; notes: string[]; equipmentKnown?: boolean; skillKnown?: boolean }
+export type GarrisonSupport = { id: SupportId; member: Member }
 
 export type GarrisonRecord = {
   startedAt: number | null
@@ -11,6 +15,8 @@ export type GarrisonRecord = {
   cleared: boolean | null
   members: Member[]
   bondSettings: Scenario['bondSettings']
+  bondTiers: Record<string, RosterBondTier>
+  activeBondKinds: number | null
   skippedBonds: string[]
 }
 
@@ -34,7 +40,7 @@ function snapshotRecord(record: Fields) {
   }) : []
   const squad = (Array.isArray(record.squad) ? record.squad : []).flatMap(entry => {
     const member = fields(entry)
-    if (!member) return []
+    if (!member) return [{}]
     return [{
       ...scalarFields(member, ['charId', 'name', 'chessLevel', 'charLevel', 'evolvePhase', 'skillId', 'moduleId']),
       ...(Array.isArray(member.equips) ? { equips: member.equips.map(id => typeof id === 'string' ? id : null) } : {}),
@@ -80,6 +86,7 @@ function memberFrom(value: Fields): Member {
       (profile.moduleLevel > 0 || !Object.hasOwn(modules, value.moduleId))) notes.push('战绩中的模组无法导入')
 
   const gear: string[] = []
+  let equipmentKnown = false
   if (Array.isArray(value.equips)) {
     let skipped = value.equips.length > profile.equipmentSlots
     for (const id of value.equips.slice(0, profile.equipmentSlots)) {
@@ -89,39 +96,83 @@ function memberFrom(value: Fields): Member {
         gear.push('none')
       }
     }
+    equipmentKnown = !skipped
     if (skipped) notes.push('部分装备无法导入')
   }
-  return { name: operators[operator].name, notes, loadout: { operator, tier, elite: profile === profiles[1], skill, moduleId, gear } }
+  return {
+    name: operators[operator].name, notes, equipmentKnown, skillKnown: Boolean(availableSkill),
+    loadout: { operator, tier, elite: profile === profiles[1], skill, moduleId, gear },
+  }
 }
+
 
 function recordFrom(value: Fields): GarrisonRecord {
   const timestamp = typeof value.startedAt === 'string' ? Date.parse(value.startedAt) : NaN
+  const members = (Array.isArray(value.squad) ? value.squad : []).flatMap(entry => {
+    const member = fields(entry)
+    return member ? [memberFrom(member)] : []
+  })
+  const complete = members.length > 0 && members.every(member => member.equipmentKnown)
+  const counts = rosterBondCounts(members.flatMap(({ loadout }) => {
+    if (!loadout) return []
+    const { operator, tier, elite, gear } = loadout
+    const { bondIds } = operators[operator].tiers[tier][Number(elite)]
+    const worn = combineEquipment(gear).wornIds.map(id => equipment[id]).filter(Boolean)
+    return [{ operator, elite, bondIds: [...bondIds, ...equipmentBondIds(worn)] }]
+  }))
+  const activeBonds = new Map<string, number | null>()
+  for (const entry of Array.isArray(value.bonds) ? value.bonds : []) {
+    const bond = fields(entry)
+    if (bond?.active === true && typeof bond.id === 'string' && bond.id) activeBonds.set(bond.id, integer(bond.layer))
+  }
+
   const bondSettings: GarrisonRecord['bondSettings'] = {}
+  const bondTiers: GarrisonRecord['bondTiers'] = {}
   const skippedBonds = new Set<string>()
-  if (Array.isArray(value.bonds)) {
-    for (const entry of value.bonds) {
-      const bond = fields(entry)
-      if (!bond || bond.active !== true || typeof bond.id !== 'string') continue
-      const model = modeledBonds.get(bond.id)
-      const layer = integer(bond.layer)
-      const usesLayers = model?.stacks !== undefined || model?.toggle?.stacks !== undefined
-      const layerValid = layer !== null && layer >= bondNumberFields.stacks[0] && layer <= bondNumberFields.stacks[1]
-      const setting = usesLayers && !layerValid ? undefined : normalizeBondSetting(bond.id, undefined, layer)
-      if (setting) bondSettings[bond.id] = setting
-      else skippedBonds.add(Object.hasOwn(bonds, bond.id) ? bonds[bond.id].name : bond.id)
+  for (const [id, layer] of activeBonds) {
+    const model = modeledBonds.get(id)
+    const usesLayers = model?.stacks !== undefined || model?.toggle?.stacks !== undefined
+    const layerValid = layer !== null && layer >= bondNumberFields.stacks[0] && layer <= bondNumberFields.stacks[1]
+    if (!model || (usesLayers && !layerValid)) {
+      skippedBonds.add(Object.hasOwn(bonds, id) ? bonds[id].name : id)
+      continue
     }
+
+    const baseCount = bonds[id].count
+    const advancedAt = model.upgrade?.count ?? model.toggle?.count
+    let count = baseCount
+    if (advancedAt !== undefined && advancedAt > baseCount) {
+      const inferred = rosterBondCount(counts, id, activeBonds.has(harmonyBond))
+      const known = complete && inferred >= baseCount
+      bondTiers[id] = { count: known ? inferred : null, advancedAt, layer }
+      if (known) count = inferred
+    }
+    const setting = normalizeBondSetting(id, count, layer)
+    if (setting) bondSettings[id] = setting
+    else if (!bondTiers[id]) skippedBonds.add(bonds[id].name)
   }
   return {
     startedAt: Number.isFinite(timestamp) ? timestamp : null,
     round: integer(value.round),
     cleared: typeof value.cleared === 'boolean' ? value.cleared : null,
-    members: Array.isArray(value.squad) ? value.squad.flatMap(entry => {
-      const member = fields(entry)
-      return member ? [memberFrom(member)] : []
-    }) : [],
+    members,
     bondSettings,
+    bondTiers,
+    activeBondKinds: activeBonds.size ? Math.min(activeBonds.size, maxActiveBondKinds) : null,
     skippedBonds: [...skippedBonds],
   }
+}
+
+export function resolveGarrisonBonds(record: GarrisonRecord, overrides: ReadonlyMap<string, boolean>) {
+  const settings = { ...record.bondSettings }
+  for (const [id, advanced] of overrides) {
+    const tier = record.bondTiers[id]
+    if (!tier) continue
+    const setting = normalizeBondSetting(id, advanced ? tier.advancedAt : bonds[id].count, tier.layer)
+    if (setting) settings[id] = setting
+    else delete settings[id]
+  }
+  return settings
 }
 
 export function readGarrisonRecords(input: unknown) {
@@ -141,9 +192,46 @@ export function readGarrisonRecords(input: unknown) {
   return { records, careerTotalBattles, snapshot }
 }
 
-export function applyGarrisonLoadout(target: Scenario, record: GarrisonRecord, loadout: Loadout) {
+export function garrisonSupportOptions(record: GarrisonRecord, loadouts: readonly Loadout[]): GarrisonSupport[] {
+  return record.members.flatMap(member => {
+    const { loadout, skillKnown } = member
+    if (!loadout || !skillKnown || !loadouts.some(output => output.operator !== loadout.operator)) return []
+    const id = supportIds.find(id => supports[id].operatorId === loadout.operator && supports[id].skill.id === loadout.skill)
+    return id ? [{ id, member }] : []
+  })
+}
+
+export function applyGarrisonLoadout(target: Scenario, record: GarrisonRecord, loadout: Loadout,
+  chosenSupports: readonly GarrisonSupport[] = []) {
   if (target.operator !== loadout.operator) selectOperator(target, loadout.operator)
+  target.activeBondKinds = record.activeBondKinds
   target.bondSettings = Object.fromEntries(Object.entries(record.bondSettings).map(([id, setting]) => [id, { ...setting }]))
   Object.assign(target, loadout, { gear: [...loadout.gear], arcaneMember: false })
   updateProfile(target)
+
+  const selected = new Map<string, GarrisonSupport>()
+  for (const choice of chosenSupports) {
+    const operator = supports[choice.id].operatorId
+    if (operator !== target.operator) selected.set(operator, choice)
+  }
+  target.supports = [...selected.values()].map(choice => choice.id)
+
+  if (target.operator === civilightOperatorId) return
+  const allies = record.members.filter(({ loadout }) => loadout?.operator === civilightOperatorId)
+  const supporters = allies.filter(({ loadout, skillKnown }) => skillKnown && loadout?.skill === supports.civilight.skill.id)
+  const member = selected.get(civilightOperatorId)?.member
+    ?? (supporters.length === 1 ? supporters[0] : allies.length === 1 ? allies[0] : undefined)
+  if (!member?.loadout) return
+
+  const { loadout: ally, equipmentKnown } = member
+  const teamGear = record.members.flatMap(entry => entry === member || !entry.loadout ? []
+    : combineEquipment(entry.loadout.gear).wornIds.map(id => equipment[id]))
+  const hammers = gearHammerKinds(teamGear)
+  const hammerMask = hammerOptions.reduce((mask, { kind }, i) => hammers.has(kind) ? mask | (1 << i) : mask, 0)
+  target.civilightLoadout = {
+    elite: ally.elite, moduleId: ally.moduleId,
+    gear: equipmentKnown ? [...ally.gear] : Array.from({ length: civilightProfile(ally.elite).equipmentSlots }, (_, i) =>
+      ally.gear[i] === 'none' ? null : ally.gear[i] ?? null),
+    ...(hammerMask ? { hammerMask } : {}),
+  }
 }

@@ -1,4 +1,4 @@
-import { bosses, bonds, carrionStrategy, catalog, commandStrategy, equipment, hasOutputModel, modeledBonds, modeledStrategies, modules, operators, solidarityStrategy, strategies, victoriaStrategy, type Gear } from './catalog'
+import { bosses, bonds, carrionStrategy, catalog, commandStrategy, coreBondIds, equipment, harmonyBond, hasOutputModel, modeledBonds, modeledStrategies, modules, operators, solidarityStrategy, strategies, victoriaStrategy, type Gear } from './catalog'
 import { createAttackRecovery } from './attack-recovery'
 import { createBasicAttack, defaultDirectAttackConditions, type BasicAttackConditions, type DirectAttackConditions } from './basic-attacks'
 import { createCombatTimeline } from './combat-timeline'
@@ -8,7 +8,7 @@ import { degenbrecherAttackBonus, degenbrecherTimeline } from './degenbrecher'
 import { createElementalState, type ElementBurst, type ElementKind } from './elemental-state'
 import { elementalSkill } from './elemental-skills'
 import { createGuardTimeline } from './guard-timelines'
-import { combineEquipment, createGearModel, defaultGearConditions, type GearConditions } from './gear-model'
+import { combineEquipment, createGearModel, defaultGearConditions, equipmentBondIds, type GearConditions } from './gear-model'
 import { ireneTimeline } from './irene'
 import { createLapplandModel, defaultLappland, lapplandTimeline, readLappland } from './lappland'
 import { createLemuenModel, defaultLemuenConditions, lemuenLimits, lemuenSkillIds, type LemuenConditions } from './lemuen'
@@ -16,7 +16,7 @@ import { createLogosModel, logosTimeline } from './logos'
 import { createMorphsModel, defaultMorphs, readMorphs, type MorphsHit, type MorphsSettings } from './morphs'
 import { periodicSkillTimeline } from './periodic-skills'
 import { surtrModifiers, surtrTimeline } from './surtr'
-import { defaultSupportAttack, isSupportId, supportAttackRange, supports, type SupportEffect, type SupportId } from './support'
+import { canUseSupport, civilightOperatorId, civilightProfile, civilightTier, createCivilightLoadout, defaultCivilightAttack, defaultSkadiAttack, defaultSupportAttack, isSupportId, readCivilightAttack, readCivilightLoadout, supportAttackRange, supportIds, supports, type CivilightLoadout, type SupportEffect, type SupportId, type SupportSkill } from './support'
 import { createThorn2Model, defaultThorn2Conditions, type Thorn2Conditions } from './thorn2'
 import { createTierSixModel, defaultTierSixConditions, type TierSixConditions } from './tier-six'
 import type { TimelineDamage } from './skill-timeline'
@@ -31,7 +31,11 @@ export type Scenario = BasicAttackConditions & DirectAttackConditions & Thorn2Co
   overloadHits: number; heyakHitGapFrames: number; trackHp: boolean
   talulahWaveHits: number; talulahFlightFrames: number; talulahTrail: boolean
   surtrBlocked: boolean; degenbrecherBlocked: boolean
-  supports: SupportId[]; supportAttack: number | null
+  supports: SupportId[]; supportAttack: number | null; civilightAttack: typeof defaultCivilightAttack
+  civilightLoadout: CivilightLoadout | null
+  skadiAttack: number | null
+  supportStartTimes: Partial<Record<SupportId, number>>
+  gearDrumDefeatTimes: number[]
   carrionStacks: number
   targetDistance: number | null; activeBondKinds: number | null
   sameBondAllies: number
@@ -65,7 +69,7 @@ export const sourceLinks = [
 
 export const defaultBoss = 'mode_multi_abyss:boss_1'
 export const bossFps = 20
-const recoveryWindowSeconds = 30
+export const recoveryWindowSeconds = 30
 // 维什戴尔攻击与弹体预制体的固定延迟（秒）。
 const wisdelTiming = { shotGap: 0.1, s2ProjectileDelay: 0.1, aftershockDelay: 0.15, s1ExtraAftershocks: [0.5, 0.65] }
 // 技能预制体的触发间隔为原始战斗帧 80 / 60 帧（30 帧/秒），每波单独映射到页面时间轴。
@@ -109,7 +113,8 @@ export function createScenario(operator = ''): Scenario {
     owned: false, eliteCount: 4, extraSpeed: 0, hp: 100,
     overloadHits: 4, heyakHitGapFrames: 0, trackHp: false,
     talulahWaveHits: 1, talulahFlightFrames: 0, talulahTrail: false, surtrBlocked: false, degenbrecherBlocked: false,
-    supports: [], supportAttack: null,
+    supports: [], supportAttack: null, civilightAttack: { ...defaultCivilightAttack }, civilightLoadout: null,
+    skadiAttack: null, supportStartTimes: {},
     carrionStacks: 0, targetDistance: null, activeBondKinds: null, sameBondAllies: 0,
     pallasHp: 100, pallasBlocked: false, pallasFrontAlly: false,
     nearlBlocker: 'none', nearlDeploymentHits: 1, nearlSunHits: true,
@@ -121,6 +126,7 @@ export function createScenario(operator = ''): Scenario {
     ...defaultLemuenConditions,
     ...defaultTierSixConditions,
     ...defaultGearConditions,
+    gearDrumDefeatTimes: [],
   }
   if (operator) updateProfile(scenario, true)
   return scenario
@@ -147,11 +153,17 @@ export function worn(scenario: Scenario) {
   return combineEquipment(scenario.gear.slice(0, slotCount(scenario))).wornIds.map(id => equipment[id]).filter(Boolean)
 }
 
+function harmonyActive(scenario: Scenario) {
+  return (scenario.bondSettings[harmonyBond]?.count ?? 0) >= bonds[harmonyBond].count
+}
+
 export function hasBond(scenario: Scenario, id: string) {
   if (!scenario.operator) return false
   const gear = worn(scenario)
-  return profile(scenario).bondIds.includes(id)
-    || (gear.some(item => item.model === 'morph') && gear.some(item => item.bond === id))
+  const { bondIds } = profile(scenario)
+  return bondIds.includes(id)
+    || (coreBondIds.has(id) && bondIds.includes(harmonyBond) && harmonyActive(scenario))
+    || equipmentBondIds(gear).includes(id)
 }
 
 export function hasArcane(scenario: Scenario) {
@@ -208,6 +220,12 @@ export function normalizeBondSetting(id: string, count: unknown, stacks: unknown
   return enabled
 }
 
+export function readDrumDefeatTimes(value: unknown): number[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((time): time is number =>
+    typeof time === 'number' && time >= 0 && time <= recoveryWindowSeconds).sort((a, b) => a - b)
+}
+
 export function readScenario(input: unknown, allowUnselected = false): Scenario | null {
   if (!input || typeof input !== 'object') return null
   const raw = input as Record<string, unknown>
@@ -230,12 +248,29 @@ export function readScenario(input: unknown, allowUnselected = false): Scenario 
   }
   if (operator && typeof raw.skill === 'string') result.skill = raw.skill
   if (operator && typeof raw.moduleId === 'string') result.moduleId = raw.moduleId
-  if (typeof raw.strategy === 'string' && Object.hasOwn(strategies, raw.strategy)) result.strategy = raw.strategy
+  if (typeof raw.strategy === 'string' && modeledStrategies.has(raw.strategy)) result.strategy = raw.strategy
   const selectedSupports = isSupportId(raw.support) ? [raw.support] : raw.supports
-  if (Array.isArray(selectedSupports)) result.supports = [...new Set(selectedSupports.filter(isSupportId))]
+  if (Array.isArray(selectedSupports)) {
+    const unique = new Map<string, SupportId>()
+    for (const id of selectedSupports.filter(isSupportId)) unique.set(supports[id].operatorId, id)
+    result.supports = [...unique.values()]
+  }
+  if (typeof raw.skadiAttack === 'number' && Number.isFinite(raw.skadiAttack)) {
+    result.skadiAttack = Math.round(clamp(raw.skadiAttack, ...supportAttackRange))
+  }
+  if (raw.supportStartTimes && typeof raw.supportStartTimes === 'object') {
+    const times = raw.supportStartTimes as Record<string, unknown>
+    for (const id of supportIds) {
+      const value = times[id]
+      if (typeof value === 'number' && Number.isFinite(value) && value > 0) result.supportStartTimes[id] = value
+    }
+  }
   if (result.supports.includes('civilight') && typeof raw.supportAttack === 'number' && Number.isFinite(raw.supportAttack)) {
     result.supportAttack = Math.round(clamp(raw.supportAttack, ...supportAttackRange))
   }
+  result.civilightAttack = readCivilightAttack(raw.civilightAttack)
+  result.civilightLoadout = readCivilightLoadout(raw.civilightLoadout)
+  result.gearDrumDefeatTimes = readDrumDefeatTimes(raw.gearDrumDefeatTimes)
   if (raw.nearlBlocker === 'self' || raw.nearlBlocker === 'sun' || raw.nearlBlocker === 'ally') result.nearlBlocker = raw.nearlBlocker
   result.morphs = readMorphs(raw.morphs)
   result.lappland = readLappland(raw.lappland)
@@ -312,6 +347,54 @@ type BondEffect = {
   arcaneScale?: number; resistanceLoss?: { step: number; cap: number }
 }
 
+function hasVictoriaAttack(count: number, strategy: string) {
+  return count >= bonds.victoriaShip.values!.power_bond_char_cnt && strategy !== victoriaStrategy
+}
+
+function equipmentBondAttack(gear: Gear[], activeKinds: number) {
+  return gear.reduce((sum, item) => sum
+    + (item.attackPerActiveBond ?? 0) * Math.min(activeKinds, item.maxBondKinds ?? 0), 0)
+}
+
+export function civilightSupportAttack(scenario: Scenario) {
+  const loadout = scenario.civilightLoadout ?? createCivilightLoadout()
+  const ally: Scenario = {
+    ...scenario, ...loadout, operator: civilightOperatorId, tier: civilightTier,
+    skill: supports.civilight.skill.id, gear: loadout.gear.map(id => id ?? 'none'),
+  }
+  const op = civilightProfile(loadout.elite)
+  const skill = op.skillOptions.find(option => option.id === ally.skill)!
+  const inspiration = skill.params['attack@atk']
+  const member = (id: string) => hasBond(ally, id)
+  const egir = member('egirShip') && (scenario.bondSettings.egirShip?.count ?? 0) >= bonds.egirShip.count
+  const victoria = member('victoriaShip') && hasVictoriaAttack(scenario.bondSettings.victoriaShip?.count ?? 0, scenario.strategy)
+  const result = { egir, victoria, inspiration, duration: skill.duration }
+  if (scenario.supportAttack !== null) return { ...result, attack: scenario.supportAttack }
+
+  const { egirAttack, normalEquipment, advancedEquipment } = scenario.civilightAttack
+  const core = createCoreBondModel({
+    settings: scenario.bondSettings, conditions: { ...scenario.coreBonds, egirAttack }, member, age: 0, fps: bossFps,
+  })
+  const gear = worn(ally)
+  const gearModel = createGearModel(gear, { ...defaultGearConditions, gearHammerMask: loadout.hammerMask ?? 0 }, bossFps)
+  gearModel.cast(0)
+  const { preciShip, victoriaShip, suntShip } = scenario.bondSettings
+  const preciseAttack = preciShip ? bondEffect(ally, gear, 'preciShip', preciShip).attack ?? 0 : 0
+  const eliteAttack = suntShip ? bondEffect(ally, gear, 'suntShip', suntShip).attack ?? 0 : 0
+  const data = bonds.victoriaShip.values!
+  const victoriaAttack = victoria && victoriaShip
+    ? scenario.civilightLoadout ? bondEffect(ally, gear, 'victoriaShip', victoriaShip).attack ?? 0
+      : (normalEquipment + advancedEquipment) * data.atk_normal_equip + advancedEquipment * data.atk_golden_equip
+    : 0
+  const moduleAttack = modules[loadout.moduleId]?.phases[op.moduleLevel]?.stats.atk ?? 0
+  const baseAttack = scenario.civilightLoadout ? (op.attack + moduleAttack) * op.attackMultiplier : defaultSupportAttack
+  const bonus = core.attackBonus + preciseAttack + eliteAttack + victoriaAttack
+    + gearModel.baseAttack + gearModel.attackAt(0, true) + equipmentBondAttack(gear, activeBondKinds(scenario))
+  const panelAttack = (baseAttack + core.baseAttack) * (1 + bonus)
+  // 避免百分比的浮点误差把恰好半点的面板攻击向下取整。
+  return { ...result, attack: Math.round(panelAttack + panelAttack * Number.EPSILON) }
+}
+
 function bondEffect(scenario: Scenario, gear: Gear[], id: string, { count, stacks }: BondSetting): BondEffect {
   const bond = bonds[id]
   const data = bond.values!
@@ -341,7 +424,7 @@ function bondEffect(scenario: Scenario, gear: Gear[], id: string, { count, stack
       if (!hasBond(scenario, id)) return {}
       const equipped = gear.filter(item => item.kind === 'EQUIP')
       if (!equipped.length) return {}
-      const powered = count >= data.power_bond_char_cnt && scenario.strategy !== victoriaStrategy
+      const powered = hasVictoriaAttack(count, scenario.strategy)
       const attack = powered ? equipped.reduce((sum, item) =>
         sum + data.atk_normal_equip + (item.advanced ? data.atk_golden_equip : 0), 0) : 0
       return { attack, damage: data.base_damage_scale + stacks * data.damage_scale_per_stack }
@@ -412,6 +495,9 @@ export function calculate(scenario: Scenario): Result | null {
   const costRatio = effects.find(effect => effect.spRatio)?.spRatio ?? 1
   const naturalBonus = gear.reduce((sum, item) => sum + (item.naturalSpRate ?? 0), 0)
   const initialBonus = gear.reduce((sum, item) => sum + (item.deploymentSpEach ?? 0), 0) * (1 + scenario.sameBondAllies)
+  const drumAmount = gear.reduce((sum, item) => sum + (item.defeatSp ?? 0), 0)
+  const defeatSp = drumAmount > 0 && scenario.gearDrumDefeatTimes.length > 0
+    ? { frames: scenario.gearDrumDefeatTimes.map(seconds => Math.round(seconds * bossFps)), amount: drumAmount } : undefined
   const lemuenRecovery = skill.id === 'skchr_lemuen_1'
   const lemuenAiming = skill.id === 'skchr_lemuen_2'
   const deploymentWindow = wisdel === 'S1' || basicAttack?.mode === 'recovery' || morphs?.manualCycle || lemuenRecovery
@@ -444,8 +530,7 @@ export function calculate(scenario: Scenario): Result | null {
   const activeKinds = activeBondKinds(scenario)
   const solidarityAttack = scenario.strategy === solidarityStrategy
     ? catalog.solidarityTiers.reduce((attack, tier) => tier.count <= activeKinds ? tier.attack : attack, 0) : 0
-  const bonusAttack = gearModel.baseAttack + gear.reduce((sum, item) => sum
-    + (item.attackPerActiveBond ?? 0) * Math.min(activeKinds, item.maxBondKinds ?? 0), 0)
+  const bonusAttack = gearModel.baseAttack + equipmentBondAttack(gear, activeKinds)
     + (scenario.owned ? 0.1 : 0)
     + (scenario.elite && scenario.strategy === commandStrategy ? scenario.eliteCount * catalog.commandAttack : 0)
     + (scenario.strategy === carrionStrategy.id ? scenario.carrionStacks * carrionStrategy.attackPerStack : 0)
@@ -461,15 +546,36 @@ export function calculate(scenario: Scenario): Result | null {
     + (irene && moduleId === 'uniequip_002_irene' && op.moduleLevel >= 2 ? (op.moduleLevel >= 3 ? 0.05 : 0.03) * (boss.seaMonster ? 2 : 1) : 0)
   const baseAttack = (op.attack + (moduleStats.atk ?? 0)) * op.attackMultiplier + core.baseAttack
   const staticAttack = baseAttack * (1 + (thorn2 || tierSix?.ignoreSkillAttack || skill.id === 'skchr_huang_3' ? 0 : skill.params.atk ?? 0) + bonusAttack)
-  const selectedSupports = scenario.supports.map(id => supports[id])
+  const activeSupports = scenario.supports.filter(id => canUseSupport(id, scenario.operator)).map(id => {
+    const support: SupportSkill = supports[id]
+    const civilight = id === 'civilight' ? civilightSupportAttack(scenario) : undefined
+    const value = civilight?.inspiration ?? support.value
+    const start = Math.round((scenario.supportStartTimes[id] ?? 0) * bossFps)
+    const duration = civilight?.duration ?? support.skill.duration
+    const frames = duration < 0 ? Infinity : Math.round(duration * bossFps)
+    const interval = support.repeat ? Math.max(1, Math.round(support.repeat.interval * bossFps)) : 0
+    const refresh = Math.round((support.repeat?.duration ?? 0) * bossFps)
+    const inspirationAttack = support.effect === 'inspiration'
+      ? (civilight?.attack ?? scenario.skadiAttack ?? defaultSkadiAttack) * value : 0
+    const active = (frame: number) => {
+      const elapsed = frame - start
+      if (elapsed < 0) return false
+      if (!interval) return elapsed < frames
+      const lastHit = Math.floor(Math.min(elapsed, frames - 1) / interval) * interval
+      return elapsed - lastHit < refresh
+    }
+    return { effect: support.effect, value, resistanceReduction: support.resistanceReduction ?? 0, inspirationAttack, active }
+  })
   const supportEffect = (effect: SupportEffect) => {
-    const support = selectedSupports.find(item => item.effect === effect)
-    const endFrame = Math.round((support?.skill.duration ?? 0) * bossFps)
-    const value = support?.value ?? 0
-    return (frame: number) => frame < endFrame ? value : 0
+    const matching = activeSupports.filter(item => item.effect === effect)
+    return (frame: number) => matching.reduce((value, item) => item.active(frame) ? Math.max(value, item.value) : value, 0)
   }
-  const inspirationAt = supportEffect('inspiration')
-  const inspirationAttack = scenario.supportAttack ?? defaultSupportAttack
+  const inspiration = activeSupports.filter(item => item.effect === 'inspiration').sort((a, b) =>
+    b.value - a.value || b.inspirationAttack - a.inspirationAttack)
+  const inspirationAt = (frame: number) => inspiration.find(item => item.active(frame))?.inspirationAttack ?? 0
+  const mitigation = activeSupports.find(item => item.effect === 'mitigation')
+  const arts = supportEffect('arts')
+  const artsFragility = supportEffect('artsFragility')
   const bondFragility = Math.max(effects.find(effect => effect.fragility !== undefined)?.fragility ?? 0, tierSix?.enemyFragility ?? 0)
   const canActivateSkill = skill.skillType !== 'PASSIVE'
   const startsWithRecovery = deploymentWindow || tierSix?.recovery
@@ -479,7 +585,7 @@ export function calculate(scenario: Scenario): Result | null {
   const preInspirationAttackAt = (frame: number, skillHit = false) => staticAttack + baseAttack
     * (timedValue(attackModifiers?.timedAttack, frame) + (lemuen?.attackBonusAt(frame) ?? 0)
       + gearModel.attackAt(frame, skillActiveAt(frame) || Boolean(canActivateSkill && startsWithRecovery && skillHit)))
-  const attackAt = (frame: number, skillHit = false) => preInspirationAttackAt(frame, skillHit) + inspirationAttack * inspirationAt(frame)
+  const attackAt = (frame: number, skillHit = false) => preInspirationAttackAt(frame, skillHit) + inspirationAt(frame)
   const attack = preInspirationAttackAt(0)
   const baseSpeed = op.speed + scenario.extraSpeed + (moduleStats.attack_speed ?? 0)
     + (irene ? 18 * (boss.seaMonster ? 2 : 1) : 0)
@@ -508,14 +614,14 @@ export function calculate(scenario: Scenario): Result | null {
     : lemuen && skill.code === 'S3' ? lemuen.barrage()
     : guard ? guard.timeline
     : thorn2 ? thorn2.timeline(nextAttackFrames)
-    : tierSix ? tierSix.timeline(nextFrames, costRatio, naturalBonus, initialBonus)
+    : tierSix ? tierSix.timeline(nextFrames, costRatio, naturalBonus, initialBonus, defeatSp)
     : periodicSkillTimeline(skill, bossFps)
   if (timeline?.skillStarts) gearModel.setCasts(timeline.skillStarts)
   const fixedResPenetration = (moduleStats.magic_resist_penetrate_fixed ?? 0) + (surtrEffects?.resistanceIgnore ?? 0)
     + (attackModifiers?.resistanceIgnore ?? 0) + (tierSix?.resistanceIgnore ?? 0)
   const aftershockFrames = Math.round(wisdelTiming.aftershockDelay * bossFps)
   const attackRecovery = deploymentWindow
-    ? createAttackRecovery(skill, costRatio, { fps: bossFps, naturalBonus, initialBonus, periodicSp: attackModifiers?.periodicSp }) : undefined
+    ? createAttackRecovery(skill, costRatio, { fps: bossFps, naturalBonus, initialBonus, periodicSp: attackModifiers?.periodicSp, defeatSp }) : undefined
   const wisdelRounds: number[] = []
   if (wisdel === 'S3') {
     let frame = 0
@@ -557,7 +663,10 @@ export function calculate(scenario: Scenario): Result | null {
     target: boss, hp: scenario.hp, trackHp: scenario.trackHp && boss.hp > 0,
     baseResistance, fixedResPenetration, resistancePenetration: pierce ? precise.power_magic_resist_penetrate : 0,
     defenseIgnore: preciseDefenseIgnore, magicVulnerability: surtrEffects?.magicVulnerability ?? 1,
-    bondFragility, supportFragilityAt: supportEffect('fragility'), supportArtsVulnerabilityAt: supportEffect('arts'),
+    bondFragility, supportFragilityAt: supportEffect('fragility'),
+    supportArtsVulnerabilityAt: frame => arts(frame) + artsFragility(frame) * (1 + arts(frame)),
+    supportDefenseReductionAt: mitigation ? frame => mitigation.active(frame) ? mitigation.value : 0 : undefined,
+    supportResistanceReductionAt: mitigation ? frame => mitigation.active(frame) ? mitigation.resistanceReduction : 0 : undefined,
     stackingResistanceLoss: arcanePower,
   })
   const { scheduleAttack: scheduleAttackStart, scheduleHit, run } = createCombatTimeline<CombatImpact>(lastFrame)
@@ -667,7 +776,7 @@ export function calculate(scenario: Scenario): Result | null {
     const penetration = useGear ? gearModel.penetrationAt(frame) : undefined
     const weakness = hit.weakerDefense || (useGear && gearModel.weakness && (hit.type === '物理' || hit.type === '法术'))
     const type = hit.convertDuringBurst && hit.convertDuringBurst === activeElement ? '元素'
-      : weakness ? ledger.weakerType(raw, elements.defenseLoss, elements.resistanceLossAt(frame), hit, penetration) : hit.type
+      : weakness ? ledger.weakerType(raw, elements.defenseLoss, elements.resistanceLossAt(frame), hit, penetration, frame) : hit.type
     if (raw <= 0 && hit.injury?.basis === 'flat') {
       applyInjury(frame, hit.injury.kind, hit.injury.ratio * weight)
       return false
@@ -816,6 +925,7 @@ export function calculate(scenario: Scenario): Result | null {
       return true
     }
     if (lemuenRecovery && lemuen) {
+      if (lemuenAmmo > 0) attackRecovery?.discardDefeatsThrough(frame)
       if (lemuenAmmo === 0 && attackRecovery?.startAttack(frame)) {
         gearModel.cast(frame)
         lemuenAmmo = lemuen.ammoAt(frame)

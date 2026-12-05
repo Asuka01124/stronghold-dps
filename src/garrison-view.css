@@ -22,9 +22,13 @@
 .records-details-link { display: none; }
 
 .records-crew .ocr-cards { max-width: 550px; }
-.records-crew .ocr-card-name small { display: block; margin-block-start: 3px; color: var(--muted); }
 .ocr-card-portrait.records-portrait-placeholder { display: grid; place-items: center; color: var(--muted); }
 .records-loadout .ocr-profile { margin-block-start: 0; flex-wrap: wrap; }
+.records-loadout .ocr-bond-values {
+  --bond-control-padding: 8px;
+  --bond-control-gap: 4px;
+  justify-content: flex-end;
+}
 .records-loadout-fields { display: grid; gap: 6px 12px; margin-block-start: 8px; }
 .records-loadout-fields > div { display: grid; grid-template-columns: 3em minmax(0, 1fr); gap: 8px; }
 .records-loadout-fields dt { color: var(--muted); }

@@ -11,8 +11,9 @@ type RemovedPlan = {
   wasEditing: boolean; wasBaseline: boolean; chartIndex: number
 }
 
-export function planName(id: number) {
-  return `方案 ${String.fromCharCode(65 + id)}`
+export function planName(state: WorkspaceState, id: number) {
+  const index = state.plans.findIndex(plan => plan.id === id)
+  return index < 0 ? '方案' : `方案 ${String.fromCharCode(65 + index)}`
 }
 
 export function firstWorkspace(scenario: Scenario): WorkspaceState {

@@ -100,6 +100,32 @@ test('对比窗口区分部署回技和开技输出', () => {
   assert.equal(burst.window, 20)
 })
 
+test('移除方案后按剩余顺序显示连续字母，刷新后沿用该顺序', () => {
+  const state = workspace.firstWorkspace(calculator.createScenario('acrbot'))
+  workspace.addPlans(state, Array.from({ length: 3 }, () => calculator.createScenario('acrbot')))
+  state.baseline = 3
+  const labels = current => Array.from(current.plans, plan => workspace.planName(current, plan.id))
+  assert.deepEqual(labels(state), ['方案 A', '方案 B', '方案 C', '方案 D'])
+
+  workspace.removePlan(state, 0)
+  workspace.removePlan(state, 1)
+  assert.deepEqual(labels(state), ['方案 A', '方案 B'])
+  const removed = workspace.removePlan(state, 2)
+  assert.equal(workspace.planName(state, 3), '方案 A')
+  assert.equal(state.editing, 3)
+  assert.equal(state.baseline, 3)
+  assert.deepEqual(Array.from(state.chartPlans), [3])
+
+  const restored = workspace.readWorkspaceState(JSON.stringify(state))
+  assert.deepEqual(labels(restored), ['方案 A'])
+  const [added] = workspace.addPlans(restored, [calculator.createScenario('acrbot')])
+  assert.equal(workspace.planName(restored, added.id), '方案 B')
+
+  assert.equal(workspace.restorePlan(state, removed), true)
+  assert.deepEqual(labels(state), ['方案 A', '方案 B'])
+  assert.equal(workspace.planName(state, 3), '方案 B')
+})
+
 test('撤销移除按原顺序恢复方案、编辑项、基准和曲线', () => {
   const a = calculator.createScenario('acrbot')
   const state = workspace.firstWorkspace(a)

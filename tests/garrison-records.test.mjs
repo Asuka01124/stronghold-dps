@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { loadModel } from '../scripts/load-model.mjs'
 
-const { calculator, 'garrison-records': garrison } = await loadModel('calculator', 'garrison-records')
+const { calculator, catalog, 'garrison-records': garrison } = await loadModel('calculator', 'catalog', 'garrison-records')
 const asJson = value => JSON.parse(JSON.stringify(value))
 
 const wisdel = {
@@ -59,6 +59,120 @@ test('校验战绩赛季，按时间排序并保留无法匹配的干员提示',
   assert.equal(result.records[0].startedAt, Date.parse('2026-11-23T12:00:00Z'))
   assert.equal(result.records[0].members[0].loadout, undefined)
   assert.match(result.records[0].members[0].notes[0], /无法匹配/)
+})
+
+function rosterMember(operator, equips = []) {
+  const { name, defaultTier, tiers } = catalog.operators[operator]
+  const profile = tiers[defaultTier][1]
+  return {
+    charId: operator, name, chessLevel: defaultTier, evolvePhase: profile.phase, charLevel: profile.level,
+    skillId: profile.defaultSkill, equips,
+  }
+}
+
+test('确认加入同局魔王 S2 后，队友的辅助配置带入他的实际模组和装备', () => {
+  const ally = {
+    ...rosterMember('chess_char_6_12_a', ['chess_item_6_03_e_a', 'chess_item_3_02_e_a']),
+    skillId: 'skchr_cetsyr_2', moduleId: 'uniequip_002_cetsyr',
+  }
+  const [record] = garrison.readGarrisonRecords({ activityId: 'act3autochess', records: [{
+    squad: [wisdel, ally], bonds: [{ id: 'preciShip', active: true, layer: 100 }],
+  }] }).records
+  const output = record.members[0].loadout
+  const choices = garrison.garrisonSupportOptions(record, [output])
+  assert.deepEqual(asJson(choices.map(choice => choice.id)), ['civilight'])
+  const scenario = calculator.createScenario()
+  garrison.applyGarrisonLoadout(scenario, record, output, choices)
+  assert.deepEqual(asJson(scenario.supports), ['civilight'])
+  assert.deepEqual(asJson(scenario.civilightLoadout), { elite: true, moduleId: ally.moduleId, gear: ally.equips })
+  assert.equal(calculator.civilightSupportAttack(scenario).attack, 863)
+  scenario.civilightLoadout.gear[0] = 'none'
+  assert.equal(record.members[1].loadout.gear[0], ally.equips[0])
+
+  const self = calculator.createScenario()
+  garrison.applyGarrisonLoadout(self, record, record.members[1].loadout, choices)
+  assert.equal(self.civilightLoadout, null)
+  assert.equal(self.supports.includes('civilight'), false)
+
+  const [unknown] = garrison.readGarrisonRecords({ activityId: 'act3autochess', records: [{
+    squad: [wisdel, { ...ally, skillId: undefined }],
+  }] }).records
+  assert.equal(garrison.garrisonSupportOptions(unknown, [unknown.members[0].loadout]).length, 0)
+  const withoutSkill = calculator.createScenario()
+  garrison.applyGarrisonLoadout(withoutSkill, unknown, unknown.members[0].loadout)
+  assert.equal(withoutSkill.supports.includes('civilight'), false)
+  assert.deepEqual(asJson(withoutSkill.civilightLoadout.gear), ally.equips)
+
+  const [hammers] = garrison.readGarrisonRecords({ activityId: 'act3autochess', records: [{
+    squad: [{ ...wisdel, equips: ['chess_item_4_05_e_a'] }, { ...ally, equips: ['chess_item_6_11_e_a'] }],
+  }] }).records
+  const withHammer = calculator.createScenario()
+  garrison.applyGarrisonLoadout(withHammer, hammers, hammers.members[0].loadout)
+  assert.equal(calculator.civilightSupportAttack(withHammer).attack, 450)
+})
+
+test('只列出能给所选方案使用的实际辅助技能，并按勾选结果加入各套方案', () => {
+  const skadi = rosterMember('chess_char_6_03_a')
+  const correctReed = { ...rosterMember('char_1020_reed2'), skillId: 'skchr_reed2_3' }
+  const [record] = garrison.readGarrisonRecords({ activityId: 'act3autochess', records: [{
+    squad: [wisdel, { ...skadi, skillId: 'skchr_skadi2_2' }, { ...skadi, skillId: 'skchr_skadi2_3' },
+      { ...correctReed, skillId: 'skchr_reed2_2' }, correctReed],
+  }] }).records
+  const [damage, skadiOutput] = record.members.map(member => member.loadout)
+  const options = garrison.garrisonSupportOptions(record, [damage, skadiOutput])
+  assert.deepEqual(asJson(options.map(choice => choice.id)), ['skadiS2', 'skadiS3', 'reed'])
+  assert.deepEqual(asJson(garrison.garrisonSupportOptions(record, [skadiOutput]).map(choice => choice.id)), ['reed'])
+
+  const withSupport = calculator.createScenario()
+  garrison.applyGarrisonLoadout(withSupport, record, damage, options.slice(1))
+  assert.deepEqual(asJson(withSupport.supports), ['skadiS3', 'reed'])
+  const another = calculator.createScenario()
+  garrison.applyGarrisonLoadout(another, record, skadiOutput, options.slice(1))
+  assert.deepEqual(asJson(another.supports), ['reed'])
+
+  const skipped = calculator.createScenario()
+  garrison.applyGarrisonLoadout(skipped, record, damage, [])
+  assert.deepEqual(asJson(skipped.supports), [])
+})
+
+test('战绩按整局阵容计入转职与调和，调和共享效果不再增加一次人数', () => {
+  const roster = Object.entries(catalog.operators)
+  const nativeBonds = ([, operator]) => operator.tiers[operator.defaultTier][1].bondIds
+  const [first, second, third, fourth] = roster
+    .filter(entry => nativeBonds(entry).includes('yanShip') && entry[1].tiers[entry[1].defaultTier][1].equipmentSlots >= 2)
+    .map(([id]) => id)
+  const [converted] = roster.find(entry => !nativeBonds(entry).some(id => id === 'yanShip' || id === 'maniShip')
+    && entry[1].tiers[entry[1].defaultTier][1].equipmentSlots >= 2)
+  const [morph] = Object.entries(catalog.equipment).find(([, item]) => item.model === 'morph')
+  const [yanGear] = Object.entries(catalog.equipment).find(([, item]) => item.kind === 'EQUIP' && item.bond === 'yanShip')
+  const conversion = [morph, yanGear]
+  const native = rosterMember(first, conversion)
+  const members = [native, native, rosterMember(second), rosterMember('chess_char_6_12_a')]
+  const bonds = [{ id: 'yanShip', active: true, layer: 180 }, { id: 'maniShip', active: true }]
+  const [basic, advanced] = garrison.readGarrisonRecords({ activityId: 'act3autochess', records: [
+    { squad: members, bonds },
+    { squad: [...members, rosterMember(third), rosterMember(fourth), rosterMember(converted, conversion)], bonds },
+  ] }).records
+
+  assert.equal(basic.bondTiers.yanShip.count, 3)
+  assert.deepEqual(asJson(basic.bondSettings.yanShip), { count: 3, stacks: 180 })
+  assert.equal(advanced.bondTiers.yanShip.count, 6)
+  assert.deepEqual(asJson(advanced.bondSettings.yanShip), { count: 6, stacks: 180 })
+  assert.equal(advanced.activeBondKinds, 2)
+})
+
+test('阵容缺少信息时保留基础档，并允许统一手动选进阶档', () => {
+  const [record] = garrison.readGarrisonRecords({ activityId: 'act3autochess', records: [{
+    squad: [{ ...wisdel, equips: [null] }],
+    bonds: [{ id: 'victoriaShip', active: true, layer: 123 }, { id: 'steadShip', active: true, layer: 10 }],
+  }] }).records
+  assert.equal(record.bondTiers.victoriaShip.count, null)
+  assert.equal(record.bondSettings.victoriaShip.count, 3)
+  assert.equal(record.bondSettings.steadShip, undefined)
+  const corrected = garrison.resolveGarrisonBonds(record, new Map([['victoriaShip', true], ['steadShip', true]]))
+  assert.deepEqual(asJson(corrected.victoriaShip), { count: 6, stacks: 123 })
+  assert.equal(corrected.steadShip.count, 3)
+  assert.equal(record.bondSettings.victoriaShip.count, 3)
 })
 
 test('待缓存的战绩只包含选局和计算所需的数据', () => {

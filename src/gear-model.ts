@@ -1,4 +1,4 @@
-import type { Gear, HammerKind } from './catalog'
+import { equipment, type Gear, type HammerKind } from './catalog'
 
 export const defaultGearConditions = {
   gearPriorCasts: 0, gearRedeploys: 0, gearKineticStacks: 0, gearHammerMask: 0, gearPalsy: false, gearBossAttackInterval: 0,
@@ -32,6 +32,35 @@ export function combineEquipment(ids: string[]) {
     }
   }
   return { wornIds: result, combinedIds }
+}
+
+export function equipmentBondIds(gear: Gear[]) {
+  return gear.some(item => item.model === 'morph') ? gear.flatMap(item => item.bond ? [item.bond] : []) : []
+}
+
+const morphEquipment = 'chess_item_6_03_e_a'
+export const advancedScopeEquipment = 'chess_item_3_02_e_b'
+
+export const conversionEquipment = new Map<string, string>()
+for (const [id, item] of Object.entries(equipment)) {
+  if (item.kind === 'EQUIP' && item.bond && item.bond !== 'docShip' && !item.advanced && !conversionEquipment.has(item.bond)) {
+    conversionEquipment.set(item.bond, id)
+  }
+}
+
+export function conversionLoadout(currentGear: readonly (string | null)[], slots: number, bond: string) {
+  const companion = conversionEquipment.get(bond)
+  if (slots < 2 || !companion) return null
+  const gear = Array.from({ length: slots }, (_, i) => currentGear[i] === undefined ? 'none' : currentGear[i])
+  const morph = gear.indexOf(morphEquipment)
+  const donor = gear.findIndex(id => id !== null && equipment[id]?.bond === bond)
+  const available = gear.map((_, i) => i).filter(i => i !== morph && i !== donor)
+  const empty = available.filter(i => gear[i] === 'none' || gear[i] === null)
+  const used = available.filter(i => !empty.includes(i)).reverse()
+  const replacements = [...empty, ...used]
+  if (morph < 0) gear[replacements.shift()!] = morphEquipment
+  if (donor < 0) gear[replacements.shift()!] = companion
+  return gear
 }
 
 export function gearHammerKinds(gear: Gear[], mask = 0) {

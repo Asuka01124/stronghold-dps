@@ -341,7 +341,7 @@ export async function fetchGarrison(cred: string, uid: string, signal?: AbortSig
 
 /* ---------------- 归一化：原始响应 → import 模块认识的格式 ---------------- */
 
-type LoadoutSource = { charId: string; name: string; chessLevel: number | null; charLevel: number | null; evolvePhase: unknown; moduleId: string; skillId: string; equips: string[] }
+type LoadoutSource = { charId: string; name: string; chessLevel: number | null; charLevel: number | null; evolvePhase: unknown; moduleId: string; skillId: string; equips?: Array<string | null> }
 
 function pick(value: unknown, key: string) {
   return value && typeof value === 'object' ? (value as Json)[key] : undefined
@@ -361,12 +361,13 @@ function squadOf(record: Json): LoadoutSource[] {
     const chess = pick(entry, 'chessInfo')
     const charIdValue = pick(entry, 'charId') ?? pick(chess, 'charId')
     const nameValue = pick(chess, 'charName')
-    const equips = Array.isArray(pick(entry, 'equips'))
-      ? (pick(entry, 'equips') as unknown[]).flatMap(item => {
+    const rawEquipment = pick(entry, 'equips')
+    const equips = Array.isArray(rawEquipment)
+      ? rawEquipment.map(item => {
           const id = pick(item, 'equipId')
-          return typeof id === 'string' ? [id] : []
+          return typeof id === 'string' ? id : null
         })
-      : []
+      : undefined
     return [
       {
         charId: typeof charIdValue === 'string' ? charIdValue : '',

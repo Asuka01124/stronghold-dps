@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { loadModel } from '../scripts/load-model.mjs'
 
-const { calculator, 'screenshot-bonds': screenshot, 'scenario-share': share } = await loadModel(
-  'calculator', 'screenshot-bonds', 'scenario-share',
+const { calculator, catalog, 'screenshot-bonds': screenshot, 'scenario-share': share } = await loadModel(
+  'calculator', 'catalog', 'screenshot-bonds', 'scenario-share',
 )
 const plain = value => JSON.parse(JSON.stringify(value))
 
@@ -52,4 +52,25 @@ test('缺层数和重复的识别结果跳过，固定档位在导入和方案�
   scenario.bondSettings = plan.settings
   const restored = share.readScenarioCode(share.writeScenarioCode(scenario))
   assert.deepEqual(plain(restored.bondSettings), plain(plan.settings))
+})
+
+test('截图按已识别的全阵容推算进阶，证据不足时可手动选择', () => {
+  const yan = Object.entries(catalog.operators)
+    .filter(([, operator]) => operator.tiers[operator.defaultTier][1].bondIds.includes('yanShip'))
+    .slice(0, 5)
+    .map(([operatorId, operator], slot) => ({ slot, operatorId, tier: operator.defaultTier, elite: true }))
+  const harmony = { slot: 5, operatorId: 'chess_char_6_12_a', tier: 6, elite: true }
+  const recognized = [{ id: 'yanShip', stacks: 180 }, { id: 'maniShip', stacks: null }]
+  const counts = screenshot.screenshotRosterCounts([yan[0], yan[0], yan[1], harmony])
+  const incomplete = screenshot.planScreenshotBonds(recognized, {}, false, counts)
+  assert.equal(incomplete.settings.yanShip.count, 3)
+  assert.equal(incomplete.tiers.yanShip.count, null)
+
+  const full = screenshot.screenshotRosterCounts([...yan, harmony])
+  const advanced = screenshot.planScreenshotBonds(recognized, {}, false, full)
+  assert.equal(advanced.tiers.yanShip.count, 6)
+  assert.equal(advanced.settings.yanShip.count, 6)
+  const manual = screenshot.planScreenshotBonds(recognized, {}, false, full, new Map([['yanShip', false]]))
+  assert.equal(manual.settings.yanShip.count, 3)
+  assert.equal(advanced.settings.yanShip.count, 6)
 })

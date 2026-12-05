@@ -1,4 +1,4 @@
-import { createAttackRecovery } from './attack-recovery'
+import { createAttackRecovery, type DefeatSp } from './attack-recovery'
 import type { SkillTimeline, TimelineHit } from './skill-timeline'
 import { hits, intervals, pulse, supportOnly, talent, trait, weapon, type Context, type Rule } from './tier-six/shared'
 import {
@@ -96,10 +96,10 @@ export function createTierSixModel(operator: string, context: Context) {
   const { skill, target, fps } = context
   const duration = settings.duration ?? (settings.recovery || skill.duration <= 0 ? 30 : skill.duration)
   function timeline(nextFrames: (frame: number, extraSpeed?: number, attacks?: number) => number,
-    costRatio: number, naturalBonus: number, initialBonus: number): SkillTimeline {
+    costRatio: number, naturalBonus: number, initialBonus: number, defeatSp?: DefeatSp): SkillTimeline {
     const recovery = settings.recovery ? createAttackRecovery(skill, costRatio, {
       fps, naturalBonus: naturalBonus + (settings.naturalSp ?? 0), initialBonus: initialBonus + (settings.initialSp ?? 0),
-      periodicSp: settings.periodicSp,
+      periodicSp: settings.periodicSp, defeatSp,
     }) : undefined
     const attackFrames: number[] = []
     const skillStarts: number[] = []

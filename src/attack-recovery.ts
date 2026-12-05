@@ -1,8 +1,11 @@
 import type { Skill } from './catalog'
 
+export type DefeatSp = { frames: readonly number[]; amount: number }
+
 export function createAttackRecovery(skill: Skill, costRatio: number, clock?: {
   fps: number; naturalBonus: number; initialBonus: number
   periodicSp?: { frames: number; amount: number }
+  defeatSp?: DefeatSp
 }) {
   const cost = Math.max(1, Math.ceil((skill.spCost ?? 1) * costRatio))
   const capacity = cost * Math.max(1, skill.maxCharges ?? 1)
@@ -11,12 +14,22 @@ export function createAttackRecovery(skill: Skill, costRatio: number, clock?: {
   const tolerance = cost * Number.EPSILON * 64
   let points = Math.min(capacity, (skill.initSp ?? 0) + (clock?.initialBonus ?? 0))
   let lastAttack = 0
+  const defeats = clock?.defeatSp?.frames ?? []
+  const defeatAmount = clock?.defeatSp?.amount ?? 0
+  let nextDefeat = 0
+
+  function consumeDefeats(frame: number) {
+    const start = nextDefeat
+    while (nextDefeat < defeats.length && defeats[nextDefeat] <= frame) nextDefeat += 1
+    return nextDefeat - start
+  }
 
   return {
     startAttack(frame = 0) {
       const periodic = clock?.periodicSp
       const pulses = periodic ? Math.floor(frame / periodic.frames) - Math.floor(lastAttack / periodic.frames) : 0
-      points = Math.min(capacity, points + (frame - lastAttack) * perFrame + pulses * (periodic?.amount ?? 0))
+      points = Math.min(capacity, points + (frame - lastAttack) * perFrame + pulses * (periodic?.amount ?? 0)
+        + consumeDefeats(frame) * defeatAmount)
       lastAttack = frame
       if (points >= cost - tolerance) {
         points = Math.max(0, points - cost)
@@ -25,6 +38,7 @@ export function createAttackRecovery(skill: Skill, costRatio: number, clock?: {
       if (skill.spType === 'INCREASE_WHEN_ATTACK') points = Math.min(capacity, points + increment)
       return false
     },
+    discardDefeatsThrough(frame: number) { consumeDefeats(frame) },
     restore(amount: number) { points = Math.min(capacity, points + amount) },
     refill() { points = capacity },
   }

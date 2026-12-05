@@ -5,7 +5,7 @@
       <p class="records-note">卫戍协议 · 规程 · 序列Ⅰ</p>
     </div>
     <div class="records-actions">
-      <button class="share-button" id="sync-open" type="button" aria-haspopup="dialog">同步战绩</button>
+      <button class="share-button" id="sync-open" type="button" aria-haspopup="dialog" disabled>检查授权…</button>
       <button class="dialog-button" id="clear-records" type="button" hidden>清除本地战绩</button>
     </div>
   </div>
@@ -32,4 +32,19 @@
     </aside>
     <article class="records-detail" aria-label="对局详情" id="records-detail" tabindex="-1"></article>
   </div>
+  <dialog class="dialog-panel records-support-dialog" id="records-support-dialog" aria-labelledby="records-support-title">
+    <form class="dialog-form">
+      <header class="dialog-header">
+        <h2 id="records-support-title">加入本局辅助干员？</h2>
+        <button class="dialog-button dialog-close" type="button" data-record-support-close aria-label="关闭"><span aria-hidden="true">×</span></button>
+      </header>
+      <div class="batch-body">
+        <div class="bond-controls records-support-choices" role="group" aria-label="可加入的辅助技能"></div>
+      </div>
+      <footer class="dialog-footer">
+        <button class="dialog-button" type="submit" value="skip">仅计算</button>
+        <button class="dialog-button dialog-primary" type="submit" value="apply">加入并计算</button>
+      </footer>
+    </form>
+  </dialog>
 </div>

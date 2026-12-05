@@ -142,6 +142,133 @@ test('多位辅助同时生效，法术易伤和脆弱分别到期', () => {
   }
 })
 
+test('初雪在自己的技能窗口降低物防与法抗，窗口外恢复', () => {
+  const boss = catalog.bosses[calculator.defaultBoss]
+  for (const operator of ['char_010_chen', 'chess_char_6_13_a']) {
+    const options = operator === 'char_010_chen' ? { operator, skill: 'skchr_chen_1', tier: 6 } : { operator }
+    const input = scenario({ ...options, boss: calculator.defaultBoss, gear: [], bondSettings: {} })
+    const base = calculator.calculate(input)
+    const boosted = calculator.calculate({ ...input, supports: ['pramanix'], supportStartTimes: { pramanix: 4 } })
+    const start = 4 * calculator.bossFps
+    const end = (4 + 18) * calculator.bossFps
+    assert.ok(boosted.damageEvents.some(hit => hit.frame < start))
+    assert.ok(boosted.damageEvents.some(hit => hit.frame >= end))
+    for (const [index, hit] of boosted.damageEvents.entries()) {
+      if (hit.frame >= start && hit.frame < end) {
+        const expected = hit.type === '物理' ? Math.max(hit.raw * 0.05, hit.raw - boss.defense * 0.55)
+          : hit.raw * (1 - Math.max(0, boss.resistance * 0.74 - hit.fixedResPenetration) / 100)
+        closeTo(hit.afterMitigation, expected)
+      } else closeTo(hit.afterMitigation, base.damageEvents[index].afterMitigation)
+    }
+  }
+})
+
+test('灼痕和钙质化各自乘算，凛御银灰与铃兰脆弱取最高', () => {
+  const assists = ['reed', 'saria', 'silverash', 'suzuran']
+  const config = { supports: assists, supportStartTimes: { reed: 6, silverash: 10 }, gear: [], bondSettings: {} }
+  const result = calculator.calculate(scenario(config))
+  for (const hit of result.damageEvents) {
+    const t = hit.frame / calculator.bossFps
+    const saria = t < support.supports.saria.skill.duration ? 1.4 : 1
+    const reed = t >= 6 ? 1.3 : 1
+    const suzuran = t < support.supports.suzuran.skill.duration ? support.supports.suzuran.value : 0
+    closeTo(hit.artsVulnerability, saria * reed - 1)
+    closeTo(hit.fragility, Math.max(suzuran, t >= 10 ? 0.25 : 0))
+  }
+  const physical = calculator.calculate(scenario({ ...config, operator: 'char_010_chen', tier: 6, skill: 'skchr_chen_1' }))
+  assert.ok(physical.damageEvents.every(hit => hit.type === '物理' && hit.artsVulnerability === 0))
+})
+
+test('浊心斯卡蒂 S2 持续鼓舞，S3 限时，并与魔王按倍率覆盖', () => {
+  const input = scenario({ bondSettings: {}, gear: [] })
+  const baseResult = calculator.calculate(input)
+  const base = baseResult.damageEvents
+  const s2 = calculator.calculate({ ...input, supports: ['skadiS2'], skadiAttack: 1000 }).damageEvents
+  assert.ok(s2.at(-1).frame >= 20 * calculator.bossFps)
+  closeTo(s2.at(-1).raw - base.at(-1).raw, 450 * base.at(-1).raw / baseResult.attack)
+  const both = calculator.calculate({ ...input, supports: ['skadiS2', 'civilight'],
+    skadiAttack: 1000, supportAttack: 300, supportStartTimes: { civilight: 6 } }).damageEvents
+  for (const [i, hit] of both.entries()) {
+    const bonus = hit.frame < 6 * calculator.bossFps ? 450 : 240
+    closeTo(hit.raw - base[i].raw, bonus * base[i].raw / baseResult.attack)
+  }
+
+  const config = scenario({ supports: ['skadiS2', 'skadiS3'], skadiAttack: 1000, supportStartTimes: { skadiS3: 4 } })
+  const restored = share.readScenarioCode(share.writeScenarioCode(config))
+  assert.deepEqual(Array.from(restored.supports), ['skadiS3'])
+  assert.equal(restored.skadiAttack, 1000)
+  assert.equal(restored.supportStartTimes.skadiS3, 4)
+  const unassisted = calculator.calculate({ ...restored, supports: [] })
+  const fps = calculator.bossFps
+  for (const [i, hit] of calculator.calculate(restored).damageEvents.entries()) {
+    const bonus = hit.frame >= 4 * fps && hit.frame < 24 * fps ? 800 : 0
+    closeTo(hit.raw - unassisted.damageEvents[i].raw, bonus * unassisted.damageEvents[i].raw / unassisted.attack)
+  }
+})
+
+test('调和按核心盟约计算魔王的鼓舞，战斗面板手填值直接覆盖', () => {
+  const input = scenario({
+    supports: ['civilight'],
+    bondSettings: {
+      maniShip: { count: 1 }, yanShip: { count: 3, stacks: 100 }, kazimierzShip: { count: 3, stacks: 0 },
+      egirShip: { count: 3, stacks: 0 }, victoriaShip: { count: 6, stacks: 0 },
+    },
+    coreBonds: { kazimierzDeployments: 4, egirAttack: 900 },
+    civilightAttack: { egirAttack: 125, normalEquipment: 1, advancedEquipment: 1 },
+  })
+  const base = support.defaultSupportAttack
+  const expected = Math.round((base + 125) * (1 + 1.13 + 0.5 + 1.2))
+  assert.equal(calculator.civilightSupportAttack(input).attack, expected)
+  const unassisted = calculator.calculate({ ...input, supports: [] })
+  const assisted = calculator.calculate(input)
+  closeTo(assisted.damageEvents[0].raw - unassisted.damageEvents[0].raw, expected * support.supports.civilight.value)
+
+  const { maniShip: _, ...withoutHarmony } = input.bondSettings
+  assert.equal(calculator.civilightSupportAttack({ ...input, bondSettings: withoutHarmony }).attack, base)
+  assert.equal(calculator.civilightSupportAttack({ ...input, supportAttack: base }).attack, base)
+  assert.equal(calculator.civilightSupportAttack({ ...input, strategy: catalog.victoriaStrategy }).attack,
+    Math.round((base + 125) * (1 + 1.13 + 0.5)))
+
+  const restored = share.readScenarioCode(share.writeScenarioCode(input))
+  assert.deepEqual(restored.civilightAttack, input.civilightAttack)
+  assert.equal(calculator.civilightSupportAttack(restored).attack, expected)
+})
+
+test('魔王鼓舞使用自己的装备、转职盟约层数和精锐状态', () => {
+  const { civilightSupportAttack: attack } = calculator
+  const input = scenario({
+    supports: ['civilight'],
+    civilightLoadout: { elite: false, moduleId: '', gear: ['chess_item_6_03_e_a', 'chess_item_3_02_e_a'] },
+    bondSettings: { preciShip: { count: 2, stacks: 100 } },
+  })
+  const expected = Math.round(306 * (1 + 0.1 + 100 * 0.012))
+  assert.equal(attack(input).attack, expected)
+  assert.equal(attack(input).inspiration, 0.65)
+  const unassisted = calculator.calculate({ ...input, supports: [] })
+  closeTo(calculator.calculate(input).damageEvents[0].raw - unassisted.damageEvents[0].raw, expected * 0.65)
+
+  const noConversion = { ...input, civilightLoadout: { ...input.civilightLoadout, gear: ['chess_item_3_02_e_a'] } }
+  assert.equal(attack(noConversion).attack, 306)
+  assert.equal(attack({ ...noConversion, bondSettings: { preciShip: { count: 3, stacks: 100 } } }).attack, expected)
+
+  const armed = scenario({
+    supports: ['civilight'],
+    civilightLoadout: { elite: true, moduleId: 'uniequip_002_cetsyr', gear: ['chess_item_4_05_e_a', 'chess_item_3_03_e_b'] },
+    gearPriorCasts: 9,
+    bondSettings: {},
+  })
+  assert.equal(attack(armed).attack, Math.round(375 * (1 + 0.3 + 0.08)))
+  assert.equal(attack({ ...armed, supportAttack: 500 }).attack, 500)
+
+  const hammer = { ...armed, civilightLoadout: {
+    ...armed.civilightLoadout, gear: ['chess_item_6_11_e_a', 'chess_item_3_09_e_a'], hammerMask: 0b01100,
+  } }
+  assert.equal(attack(hammer).attack, Math.round(375 * (1 + 0.25 + 2 * 0.2)))
+  const restored = share.readScenarioCode(share.writeScenarioCode(input))
+  assert.equal(JSON.stringify(restored.civilightLoadout), JSON.stringify(input.civilightLoadout))
+  assert.equal(attack(restored).attack, expected)
+})
+
 test('多选辅助可以通过方案码恢复，旧单选方案码仍可读取', () => {
   const input = scenario({ supports: ['civilight', 'saria', 'saria', 'suzuran', 'unknown'], supportAttack: 1011 })
   const restored = share.readScenarioCode(share.writeScenarioCode(input))

@@ -7,6 +7,7 @@ import { defaultDirectAttackConditions } from './basic-attacks'
 import { defaultLemuenConditions } from './lemuen'
 import { defaultTierSixConditions } from './tier-six'
 import { defaultGearConditions } from './gear-model'
+import { defaultCivilightAttack } from './support'
 
 // 分享格式使用固定的字段顺序、默认值和盟约编号，与网站的示例配置分开。
 const defaults: Partial<Scenario> = {
@@ -28,6 +29,11 @@ const defaults: Partial<Scenario> = {
   ...defaultLemuenConditions,
   ...defaultTierSixConditions,
   ...defaultGearConditions,
+  civilightAttack: defaultCivilightAttack,
+  civilightLoadout: null,
+  gearDrumDefeatTimes: [],
+  skadiAttack: null,
+  supportStartTimes: {},
 }
 const fields = Object.keys(defaults) as (keyof Scenario)[]
 const bondIds = ['skillfulShip', 'arcaneShip', 'preciShip', 'steadShip', 'raidShip', 'emptyShip', 'suntShip', 'lethaniaShip', 'victoriaShip', 'visiShip']

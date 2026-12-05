@@ -1,8 +1,8 @@
 import './style.css'
 import { isAttackCycle } from './basic-attacks'
 import {
-  activeBondKinds, bondNumberFields, bossFps, calculate, clamp, createScenario, defaultBond, foresightRewards, hasBond, maxActiveBondKinds, numberFields,
-  profile, selectedSkill, selectOperator, slotCount, sourceLinks, unavailable, updateProfile, worn,
+  activeBondKinds, bondNumberFields, bossFps, calculate, civilightSupportAttack, clamp, createScenario, defaultBond, hasBond, maxActiveBondKinds, numberFields,
+  profile, readDrumDefeatTimes, recoveryWindowSeconds, selectedSkill, selectOperator, slotCount, sourceLinks, unavailable, updateProfile, worn,
   type BondSetting, type Result, type Scenario,
 } from './calculator'
 import { bonds, bosses, carrionStrategy, catalog, equipment, hasOutputModel, modeledBonds, modeledStrategies, modules, operators, solidarityStrategy, strategies, type Profile, type Skill } from './catalog'
@@ -11,7 +11,7 @@ import { coreBondSettings, type CoreBondSetting } from './core-bonds'
 import { mountGarrisonSync } from './garrison-import'
 import { applyGarrisonLoadout } from './garrison-records'
 import { mountGarrisonView } from './garrison-view'
-import { combineEquipment, gearHammerKinds, hammerOptions } from './gear-model'
+import { advancedScopeEquipment, combineEquipment, conversionEquipment, conversionLoadout, gearHammerKinds, hammerOptions } from './gear-model'
 import { escapeHtml as escape } from './html'
 import { lapplandLimits, lapplandSkillIds } from './lappland'
 import { lemuenLimits, lemuenSkillIds } from './lemuen'
@@ -22,7 +22,7 @@ import { mountHoverTooltips } from './tooltip'
 import { readScenarioCode, writeScenarioCode } from './scenario-share'
 import { hasTierSixModel } from './tier-six'
 import { mountScreenshotImport } from './screenshot-import'
-import { defaultSupportAttack, isSupportId, supportAttackRange, supports } from './support'
+import { canUseSupport, civilightAttackFields, civilightOperatorId, civilightProfile, createCivilightLoadout, defaultSkadiAttack, isSupportId, skadiOperatorId, supportAttackRange, supportIds, supports, type CivilightAttackField, type SupportSkill } from './support'
 import {
   activePlan, addPlans, availablePlans, firstWorkspace, maxChartPlans, maxPlans, planName,
   readWorkspaceState, removePlan, restorePlan, setChartPlan, type WorkspacePlan, type WorkspaceState,
@@ -99,7 +99,6 @@ app.innerHTML = `
         <button class="header-action" id="calculator-tab" type="button" role="tab" aria-selected="true" aria-controls="workbench">计算器</button>
         <button class="header-action" id="records-tab" type="button" role="tab" aria-selected="false" aria-controls="records-panel" tabindex="-1">卫戍战绩</button>
       </div>
-      ${inlinePicker('reference', '赛季资料', '赛季资料', 'header-action')}
       <button id="share-toggle" class="header-action" type="button" data-action="share" aria-expanded="false" aria-controls="share-panel">分享与导入</button>
       <div id="share-panel" class="share-panel header-detail" role="region" aria-labelledby="share-toggle" hidden inert>
         <div class="share-row share-copy-actions" id="share-copy-actions" role="group" aria-labelledby="share-copy-title">
@@ -305,16 +304,10 @@ function fieldChoiceText({ name, code, detail }: FieldChoice) {
   </span>`
 }
 
-type PickerFilter = 'target-group' | 'reference-group'
-
-function isPickerFilter(key: string): key is PickerFilter {
-  return key === 'target-group' || key === 'reference-group'
-}
-
 function selectField(key: string, label: string, value: string, choices: FieldChoice[], disabled = key === 'skill' && !value) {
   const chosen = choices.find(item => item.id === value) ?? choices[0] ?? { id: '', name: '未选择' }
   const menuId = `field-options-${key}`
-  const filter = isPickerFilter(key)
+  const filter = key === 'target-group'
   const name = filter ? `aria-label="${escape(label)}"` : `aria-labelledby="field-label-${key}"`
   return `<div class="field field-select${filter ? '' : ' field-select--borderless'}">
     ${filter ? '' : `<span id="field-label-${key}">${escape(label)}</span>`}
@@ -333,34 +326,36 @@ function selectField(key: string, label: string, value: string, choices: FieldCh
   </div>`
 }
 
-function isPlainPicker(key: string) {
-  return key === 'operator' || key === 'boss' || key === 'support' || key.startsWith('gear-')
-}
-
 function pickerSearch(input: string) {
   return `<label class="picker-search">${icon('search')}${input}</label>`
 }
 
 function inlinePicker(key: string, label: string, content: string, className = 'picker-trigger') {
-  const headerAction = className === 'header-action'
-  const plain = isPlainPicker(key)
   const gear = key.startsWith('gear-')
-  const filter = key === 'boss' || key === 'reference'
-  const searchInPanel = headerAction || gear
+  const filter = key === 'boss'
   const placeholder = key === 'operator' ? '搜索名称或简称' : gear || key === 'support' ? '搜索' + label : '搜索'
   const searchInput = `<input type="search" data-picker-search aria-label="搜索${label}" placeholder="${placeholder}" aria-controls="picker-${key}" autocomplete="off" hidden />`
-  const search = plain ? pickerSearch(searchInput) : searchInput
+  const search = pickerSearch(searchInput)
   const list = `<div class="${key === 'support' ? 'selection-tags' : 'picker-list'}" data-picker-list role="group" aria-label="${label}列表"></div>`
-  return `<div class="inline-picker${plain ? ' inline-picker--plain' : ''}">
+  return `<div class="inline-picker inline-picker--plain">
     <div class="picker-heading">
-      <button class="${className}" type="button" data-action="choose" data-key="${key}" aria-expanded="false" aria-controls="picker-${key}">${content}${headerAction ? '' : '<i class="chevron" aria-hidden="true"></i>'}</button>
-      ${searchInPanel ? '' : search}
+      <button class="${className}" type="button" data-action="choose" data-key="${key}" aria-expanded="false" aria-controls="picker-${key}">${content}<i class="chevron" aria-hidden="true"></i></button>
+      ${gear ? '' : search}
     </div>
     <div id="picker-${key}" class="picker-panel${gear ? ' gear-popover' : ''}" data-picker-panel hidden>
-      ${searchInPanel ? search : ''}
-      ${filter ? `<div class="picker-list-heading"><span>${key === 'reference' ? '资料列表' : label + '列表'}</span><div data-picker-filter></div></div>` : ''}
-      ${plain && !gear && key !== 'support' ? `<div class="picker-list-frame">${list}${pickerScrollButton(label)}</div>` : list}
+      ${gear ? search : ''}
+      ${filter ? `<div class="picker-list-heading"><span>${label}列表</span><div data-picker-filter></div></div>` : ''}
+      ${!gear && key !== 'support' ? `<div class="picker-list-frame">${list}${pickerScrollButton(label)}</div>` : list}
     </div>
+  </div>`
+}
+
+function gearPresetControls(target: 'main' | 'civilight', slots: number) {
+  if (!slots) return ''
+  return `<div class="gear-preset-actions selection-tags" role="group" aria-label="${target === 'civilight' ? '魔王装备预设' : '装备预设'}">
+    ${slots >= 2 ? inlinePicker(`gear-preset-${target}`, '转职盟约', '转职', 'selection-tag') : ''}
+    <button class="selection-tag" type="button" id="preset-scopes-${target}" data-action="preset-scopes"
+      data-gear-target="${target}">全装进阶狙击镜</button>
   </div>`
 }
 
@@ -386,11 +381,19 @@ function bondStackInput(id: string, value: number) {
   </label>`
 }
 
-const bondIds = [...modeledBonds.keys(), ...Object.keys(bonds).filter(id => !modeledBonds.has(id))]
-const bondParameterIds = [...modeledBonds].flatMap(([id, model]) => model.stacks !== undefined || model.upgrade ? [id] : [])
+const bondIds = [...new Set([...modeledBonds.keys(), 'indomShip', 'swiftShip'])]
 const coreParameterIds = Object.keys(coreBondSettings) as CoreBondSetting[]
+const bondParameterIds = [...modeledBonds]
+  .flatMap(([id, { stacks, upgrade }]) => {
+    const mainControls = Number(stacks !== undefined) + Number(upgrade !== undefined)
+    if (mainControls === 0) return []
+    const extraControls = coreParameterIds.filter(key => coreBondSettings[key].bond === id).length
+    return [{ id, controlCount: mainControls + extraControls }]
+  })
+  .sort((left, right) => left.controlCount - right.controlCount)
+  .map(({ id }) => id)
 
-const strategyIds = [...modeledStrategies, ...Object.keys(strategies).filter(id => !modeledStrategies.has(id))]
+const strategyIds = [...modeledStrategies]
 
 function selectionTag(kind: 'bond' | 'strategy' | 'support', id: string, { name, description = '' }: { name: string; description?: string }, selected: boolean, modeled: boolean) {
   const tooltip = kind === 'bond' ? modeledBonds.get(id)?.toggle?.tooltip : undefined
@@ -404,8 +407,57 @@ function selectionTag(kind: 'bond' | 'strategy' | 'support', id: string, { name,
     aria-pressed="${selected}"${controls} data-tooltip="${title}"><span class="selection-tag-mark" aria-hidden="true"></span>${escape(name)}</button>`
 }
 
+function supportParameters(scenario: Scenario) {
+  const attackRow = (key: 'skadi' | 'civilight', label: string, value: number | null) => {
+    const skadi = key === 'skadi'
+    const field = skadi ? 'skadi-attack' : 'support-attack'
+    const output = skadi ? 'skadi-inspiration' : 'support-inspiration'
+    return { label, markup: `<div id="${field}-field" class="effect-parameter" hidden>
+      <label for="${field}">${label}</label>
+      <input type="number" id="${field}" min="${supportAttackRange[0]}" max="${supportAttackRange[1]}"
+        step="1" value="${value ?? ''}" inputmode="numeric"${skadi ? ` placeholder="${defaultSkadiAttack}"`
+          : ' aria-describedby="support-attack-help"'}>
+      <output class="result-note" id="${output}" for="${field}"></output>
+    </div>` }
+  }
+  const times = supportIds.map(id => {
+    const label = `${supports[id].name} ${supports[id].skill.code}${id === 'silverash' || id === 'reed' ? ' 首次命中' : ' 开始生效'}`
+    return { label, markup: `<label class="effect-parameter" id="support-time-${id}" hidden>
+      <span>${label}</span>
+      <input type="number" data-support-time="${id}" min="0" step="any" value="${scenario.supportStartTimes[id] ?? 0}" inputmode="decimal">
+      <span>秒</span>
+    </label>` }
+  })
+  const civilightFields = (Object.keys(civilightAttackFields) as CivilightAttackField[]).map(key => {
+    const { label, max } = civilightAttackFields[key]
+    return { label, markup: `<label class="effect-parameter" id="civilight-${key}-field" hidden>
+      <span>${label}</span>
+      <input id="civilight-${key}" type="number" min="0" max="${max}" step="1" inputmode="numeric"
+        data-civilight-attack="${key}" value="${scenario.civilightAttack[key]}">
+    </label>` }
+  })
+  // 中文字符以两个文本列计，便于将含技能编号的标签与全中文标签一同排序。
+  const labelLength = (label: string) => label.replace(/[^\x00-\x7f]/g, '  ').length
+  const rows = [...times, attackRow('civilight', '魔王战斗攻击力', scenario.supportAttack),
+    attackRow('skadi', '浊心斯卡蒂战斗攻击力', scenario.skadiAttack), ...civilightFields]
+    .sort((a, b) => labelLength(a.label) - labelLength(b.label))
+  return `<div class="support-parameters">
+    ${rows.map(row => row.markup).join('')}
+    <p class="result-note effect-parameter" id="support-attack-help" hidden>魔王攻击力留空时按配置自动计算。</p>
+    <div class="gear-grid" id="civilight-gear" hidden>
+      ${gearPresetControls('civilight', civilightProfile(scenario.civilightLoadout?.elite ?? true).equipmentSlots)}
+      ${Array.from({ length: civilightProfile(scenario.civilightLoadout?.elite ?? true).equipmentSlots }, (_, i) => {
+        const id = scenario.civilightLoadout?.gear[i]
+        return pickerField(`gear-civilight-${i}`, `魔王装备 ${i + 1}`, id === null ? '待确认' : equipment[id ?? 'none'].label)
+      }).join('')}
+    </div>
+  </div>`
+}
+
 function supportSelection(scenario: Scenario) {
-  return scenario.supports.map(id => supports[id].name).join('、')
+  return scenario.supports.filter(id => canUseSupport(id, scenario.operator))
+    .map(id => supports[id].operatorId === skadiOperatorId ? `${supports[id].name} ${supports[id].skill.code}` : supports[id].name)
+    .join('、')
 }
 
 function showCoreBondParameter(key: CoreBondSetting, scenario: Scenario, advanced: boolean) {
@@ -453,7 +505,6 @@ function bondParameters(id: string, scenario: Scenario, setting?: BondSetting) {
       ${coreParameterIds.filter(key => coreBondSettings[key].bond === id).map(key => coreBondParameter(key, scenario, advanced)).join('')}
     </div>
     ${stacks !== undefined ? `<p id="bond-error-${id}" class="bond-error" role="status"></p>` : ''}
-    ${id === 'visiShip' ? '<p id="foresight-rewards" class="result-note bond-economic-summary" aria-live="polite"></p>' : ''}
   </div>`
 }
 
@@ -551,6 +602,16 @@ function gearParameters(scenario: Scenario, items: ReturnType<typeof worn>) {
     items.some(item => item.redeployAttack) ? number('gearRedeploys', '此前已再部署', numberFields.gearRedeploys[1], '次') : '',
     items.some(item => item.kinetic) ? number('gearKineticStacks', '已有动能层数', numberFields.gearKineticStacks[1], '层') : '',
     items.some(item => item.deploymentDamage) ? number('gearFlagFieldSeconds', '开算时已在场', null, '秒', 'any') : '',
+    items.some(item => item.defeatSp) ? `<div id="gear-drum-parameters" hidden>
+      <label class="bond-parameter" for="gear-drum-times"><span class="bond-name">小鼓击倒时间</span>
+        <span class="bond-control bond-value drum-defeat-input">
+          <input id="gear-drum-times" type="text" placeholder="4, 8, 8"
+            aria-describedby="gear-drum-help gear-drum-error" value="${scenario.gearDrumDefeatTimes.join(', ')}" autocomplete="off">
+        </span>
+      </label>
+      <p class="gear-note" id="gear-drum-help">填写攻击范围内触发小鼓的时间，单位为秒。同一秒触发多次可重复填写。</p>
+      <p class="gear-note drum-defeat-error" id="gear-drum-error" role="status" hidden></p>
+    </div>` : '',
     hasUltimate && equippedHammers.size < hammerOptions.length ? `<div class="bond-parameter"><span class="bond-name">队友携带的重锤</span>
       <div class="bond-controls">${hammerOptions.map(({ kind, label }, index) =>
         equippedHammers.has(kind) ? '' : conditionField(`gear-hammer-${index}`, label, (scenario.gearHammerMask & (1 << index)) !== 0)).join('')}
@@ -748,7 +809,7 @@ function renderControls(switchingPlan: boolean) {
     .filter(group => !switchingPlan || !group.closest('#operator-parameters'))
     .map(group => group.id)
   const strategyScroll = controls.querySelector('#strategy-tags')?.scrollTop ?? 0
-  element('current-plan').textContent = planName(state.editing)
+  element('current-plan').textContent = planName(state, state.editing)
   element<HTMLButtonElement>('copy-plan').disabled = !op || state.plans.length >= maxPlans
   element<HTMLButtonElement>('batch-add').disabled = !availablePlans(state)
   element('show-comparison').hidden = state.plans.length < 2
@@ -824,12 +885,12 @@ function renderControls(switchingPlan: boolean) {
         <div class="selection-tags" role="group" aria-label="盟约列表">
           ${bondIds.map(id => selectionTag('bond', id, bonds[id], Boolean(scenario.bondSettings[id]), modeledBonds.has(id))).join('')}
         </div>
-        <section class="bond-parameters" id="bond-parameters" aria-labelledby="bond-parameters-title"${showBondParameters ? '' : ' hidden'}>
-          <h4 id="bond-parameters-title">可改参数</h4>
+        <details class="bond-parameters" id="bond-parameters" aria-labelledby="bond-parameters-title"${showBondParameters ? '' : ' hidden'}>
+          <summary id="bond-parameters-title">可改参数<i class="chevron" aria-hidden="true"></i></summary>
           <div class="bond-parameter-list">
             ${bondParameterIds.map(id => bondParameters(id, scenario, scenario.bondSettings[id])).join('')}
           </div>
-        </section>
+        </details>
         <label class="effect-parameter" id="active-bond-parameter" hidden>
           <span>激活的盟约种数</span>
           <input id="active-bond-kinds" type="number" min="0" max="${maxActiveBondKinds}" step="1"
@@ -840,6 +901,7 @@ function renderControls(switchingPlan: boolean) {
     <details class="gear-group" id="gear">
       <summary class="section-trigger">${sectionHeading('装备', op ? `${equipped} / ${slots} 件` : '')}<i class="chevron"></i></summary>
       ${op ? `<div class="gear-grid">
+        ${gearPresetControls('main', slots)}
         ${Array.from({ length: slots }, (_, i) => pickerField(`gear-${i}`, `装备栏 ${i + 1}`, equipment[scenario.gear[i] ?? 'none'].label)).join('')}
       </div>` : '<p class="gear-note">选择干员后可配置装备。</p>'}
       ${combinations.length ? `<p class="gear-note">已合成 ${combinations.map(escape).join('、')}</p>` : ''}
@@ -854,7 +916,7 @@ function renderControls(switchingPlan: boolean) {
       <summary class="section-trigger">${sectionHeading('策略', strategies[scenario.strategy]?.name, 'strategy-selection-summary')}<i class="chevron" aria-hidden="true"></i></summary>
       <div class="picker-list-frame picker-list-frame--with-footer strategy-list-frame">
         <div class="selection-tags picker-list" id="strategy-tags" role="group" aria-label="策略列表" tabindex="0">
-          ${strategyIds.map(id => selectionTag('strategy', id, strategies[id], scenario.strategy === id, modeledStrategies.has(id))).join('')}
+          ${strategyIds.map(id => selectionTag('strategy', id, strategies[id], scenario.strategy === id, true)).join('')}
         </div>
         ${pickerScrollButton('策略')}
       </div>
@@ -870,11 +932,7 @@ function renderControls(switchingPlan: boolean) {
     </details>
     <section class="form-group">
       ${pickerField('support', '辅助干员', supportSelection(scenario), 'support-selection-summary')}
-      <label class="effect-parameter" id="support-attack-field"${scenario.supports.includes('civilight') ? '' : ' hidden'}>
-        <span>魔王战斗攻击力</span>
-        <input type="number" id="support-attack" min="${supportAttackRange[0]}" max="${supportAttackRange[1]}"
-          step="1" value="${scenario.supportAttack ?? defaultSupportAttack}" inputmode="numeric" />
-      </label>
+      ${supportParameters(scenario)}
     </section>
   `
   for (const id of openGroups) {
@@ -924,19 +982,20 @@ function focusComparisonPlan(id: number) {
 
 function removeComparisonPlan(id: number, focusUndo: boolean) {
   const workspace = state
+  const label = planName(workspace, id)
   const removed = removePlan(workspace, id)
   if (!removed) return
   const name = operators[removed.plan.scenario.operator]?.name
-  const label = name ? `${planName(id)} · ${name}` : planName(id)
+  const suffix = name ? ` · ${name}` : ''
   refresh()
-  showNotice(`已移除${label}`, () => {
+  showNotice(`已移除${label}${suffix}`, () => {
     if (state !== workspace || !restorePlan(workspace, removed)) {
       showNotice('无法撤销这次移除')
       focusComparisonPlan(state.editing)
       return
     }
     refresh()
-    showNotice(`已恢复${label}`)
+    showNotice(`已恢复${planName(workspace, id)}${suffix}`)
     focusComparisonPlan(id)
   })
   if (focusUndo) element('notice-undo').focus({ preventScroll: true })
@@ -955,7 +1014,7 @@ function updateComparisonFold() {
   if (!comparisonFoldMotion) comparisonExtraRows.hidden = !comparisonExpanded
   element('comparison-fold-label').textContent = `${comparisonExpanded ? '收起' : '展开'}其余 ${extraCount} 套`
   const baselineIsHidden = !comparisonExpanded && state.plans.findIndex(plan => plan.id === state.baseline) >= visibleComparisonPlans
-  element('comparison-delta-heading').textContent = baselineIsHidden ? `较${planName(state.baseline)}` : '较基准'
+  element('comparison-delta-heading').textContent = baselineIsHidden ? `较${planName(state, state.baseline)}` : '较基准'
 }
 
 function finishComparisonFold() {
@@ -1004,7 +1063,7 @@ function updateComparison(plans: EvaluatedPlan[]) {
     return
   }
   const baseline = plans.find(plan => plan.id === state.baseline)?.result
-  const baselineName = planName(state.baseline)
+  const baselineName = planName(state, state.baseline)
   element('comparison-count').textContent = `方案 ${plans.length}/${maxPlans} · 曲线 ${state.chartPlans.length}/${maxChartPlans}`
   element('comparison-delta-heading').setAttribute('aria-label', `较${baselineName}`)
   element('comparison-delta-heading').title = `较${baselineName}`
@@ -1020,7 +1079,7 @@ function updateComparison(plans: EvaluatedPlan[]) {
   element('comparison-window-note').hidden = !differences.length
   if (differences.length) element('comparison-window-note-text').textContent = `${differences.join('、')}存在差异，比较时请注意口径。`
   const rows = plans.map(({ id, scenario, result }) => {
-    const label = planName(id)
+    const label = planName(state, id)
     const operator = operators[scenario.operator]?.name ?? '未选干员'
     const skill = selectedSkill(scenario)
     const change = result && baseline ? result.dps - baseline.dps : null
@@ -1067,7 +1126,7 @@ function updateComparison(plans: EvaluatedPlan[]) {
 function updateCharts(plans: EvaluatedPlan[], empty: boolean, transition?: ResultTransition) {
   const comparing = plans.length > 1
   const lines: ChartLine[] = plans.flatMap(({ id, result }) => result && (!comparing || state.chartPlans.includes(id)) ? [{
-    id, result, label: comparing ? planName(id) : '', color: planColors[id], highlighted: id === state.editing,
+    id, result, label: comparing ? planName(state, id) : '', color: planColors[id], highlighted: id === state.editing,
     dash: [[], [6, 3], [2, 3], [7, 3, 2, 3]][id % 4],
   }] : [])
   const legend = comparing ? lines.map(({ label, color }) =>
@@ -1167,7 +1226,34 @@ function readOutput(scenario: Scenario) {
   return { plans, result, empty, skill, approximation, reasons: !result && !empty ? unavailable(scenario).join('、') : '' }
 }
 
+function updateCivilightSupport(scenario: Scenario) {
+  const enabled = scenario.operator !== civilightOperatorId && scenario.supports.includes('civilight')
+  const automatic = enabled && scenario.supportAttack === null
+  const stats = enabled ? civilightSupportAttack(scenario) : null
+  element('support-attack-field').hidden = !enabled
+  element('support-attack-help').hidden = !enabled
+  element('civilight-gear').hidden = !automatic
+  element('civilight-egirAttack-field').hidden = !automatic || !stats?.egir
+  const showVictoria = automatic && stats?.victoria && scenario.civilightLoadout === null
+  element('civilight-normalEquipment-field').hidden = !showVictoria
+  element('civilight-advancedEquipment-field').hidden = !showVictoria
+  if (!stats) return
+  const { attack, inspiration } = stats
+  element<HTMLInputElement>('support-attack').placeholder = String(attack)
+  element('support-inspiration').textContent = `鼓舞 +${number.format(attack * inspiration)}`
+  const { normalEquipment, advancedEquipment } = scenario.civilightAttack
+  element<HTMLInputElement>('civilight-normalEquipment').max = String(civilightAttackFields.normalEquipment.max - advancedEquipment)
+  element<HTMLInputElement>('civilight-advancedEquipment').max = String(civilightAttackFields.advancedEquipment.max - normalEquipment)
+}
+
 function updateResultControls(scenario: Scenario) {
+  updateCivilightSupport(scenario)
+  const selected = scenario.supports.filter(id => canUseSupport(id, scenario.operator))
+  const skadi = selected.find(id => supports[id].operatorId === skadiOperatorId)
+  element('skadi-attack-field').hidden = !skadi
+  if (skadi) element('skadi-inspiration').textContent =
+    `鼓舞 +${number.format((scenario.skadiAttack ?? defaultSkadiAttack) * supports[skadi].value)}`
+  for (const id of supportIds) element(`support-time-${id}`).hidden = !selected.includes(id)
   const enabledBonds = [...modeledBonds.keys()].filter(id => scenario.bondSettings[id])
   for (const id of bondParameterIds) {
     const setting = scenario.bondSettings[id]
@@ -1182,11 +1268,6 @@ function updateResultControls(scenario: Scenario) {
     const count = scenario.bondSettings[field.bond]?.count ?? 0
     const advanced = count >= bonds[field.bond].values!.power_bond_char_cnt
     element(`bond-condition-${key}`).hidden = !showCoreBondParameter(key, scenario, advanced)
-  }
-  const foresight = scenario.bondSettings.visiShip
-  if (foresight) {
-    const { funds, priceDiscount } = foresightRewards(foresight.stacks)
-    element('foresight-rewards').textContent = `累计资金 +${integer.format(funds)} · 远见干员购买折扣 ${integer.format(priceDiscount)} 资金/名`
   }
   element('bond-selection-summary').textContent = enabledBonds.map(id => bonds[id].name).join(' · ')
   const parameterPanel = element('bond-parameters')
@@ -1267,6 +1348,8 @@ function renderResult() {
   updateResultControls(scenario)
   const output = readOutput(scenario)
   const { plans, result } = output
+  const drumParameters = document.getElementById('gear-drum-parameters')
+  if (drumParameters) drumParameters.hidden = result?.windowStart !== '部署起算'
   const nextEvents = result?.damageEvents ?? []
   // 输入提交时可能重复计算同一结果，保留这种情况下正在播放的动画。
   const key = JSON.stringify([plans.map(({ id, revision }) => [id, revision]), state.editing, state.baseline, state.chartPlans])
@@ -1366,10 +1449,6 @@ function refresh({ animateModuleExit = false } = {}) {
 const byName = new Intl.Collator('zh-CN')
 const operatorIds = Object.keys(operators).sort((a, b) => byName.compare(operators[a].name, operators[b].name))
 const enemyIds = Object.keys(bosses).filter(id => bosses[id].kind === 'enemy')
-const referenceGroups: FieldChoice[] = [
-  { id: 'bonds', name: '盟约' }, { id: 'equipment', name: '装备与法术' },
-  { id: 'strategy', name: '策略' }, { id: 'commands', name: '策略指令' },
-]
 const targetGroups: FieldChoice[] = [
   ...Object.entries(catalog.targetGroups).map(([id, group]) => ({ id, name: group.name })),
   { id: 'enemy', name: '普通与精英敌人' },
@@ -1455,9 +1534,9 @@ element('batch-form').addEventListener('submit', event => {
   event.preventDefault()
   const scenario = current()
   const { boss, hp, trackHp, targetDistance, bondSettings, coreBonds, activeBondKinds: kinds,
-    strategy, carrionStacks, eliteCount, supports, supportAttack } = scenario
+    strategy, carrionStacks, eliteCount, supports, supportAttack, civilightAttack, civilightLoadout, skadiAttack, supportStartTimes } = scenario
   const shared = { boss, hp, trackHp, targetDistance, bondSettings, coreBonds, activeBondKinds: kinds,
-    strategy, carrionStacks, eliteCount, supports, supportAttack }
+    strategy, carrionStacks, eliteCount, supports, supportAttack, civilightAttack, civilightLoadout, skadiAttack, supportStartTimes }
   const added = addPlans(state, Array.from(batchSelection, operator => Object.assign(createScenario(operator), structuredClone(shared))))
   if (!added.length) return
   batchDialog.close()
@@ -1467,14 +1546,18 @@ element('batch-form').addEventListener('submit', event => {
 
 function pickerRows(key: string, group: string): PickerRow[] {
   if (key === 'operator') return operatorIds.map(operatorRow)
-  if (key === 'support') return Object.entries(supports).map(([id, entry]) => {
-    const { name, skill, effect, value, keyword } = entry
-    const percent = number.format(value * 100) + '%'
-    const description = effect === 'arts' ? '受到的法术伤害 +' + percent
-      : effect === 'fragility' ? percent + ' 脆弱' : '鼓舞等于魔王攻击力的 ' + percent
+  if (key === 'support') return supportIds.filter(id => canUseSupport(id, current().operator)).map(id => {
+    const { name, skill, effect, value, keyword, resistanceReduction, repeat }: SupportSkill = supports[id]
+    const percent = number.format((id === 'civilight' ? civilightSupportAttack(current()).inspiration : value) * 100) + '%'
+    const description = effect === 'mitigation' ? `防御 −${percent}、法抗 −${number.format(resistanceReduction! * 100)}%`
+      : effect === 'arts' ? `受到的法术伤害 +${percent}`
+      : effect === 'artsFragility' ? `命中后 ${percent} 法术脆弱`
+      : effect === 'fragility' ? `${repeat ? '命中后 ' : ''}${percent} 脆弱`
+      : `攻击力的 ${percent} 转为鼓舞`
+    const duration = skill.duration < 0 ? '持续生效' : `${skill.duration} 秒`
     return {
       id, name: `${name} · ${skill.code}`, keyword: `${skill.name} ${keyword}`,
-      description: `${skill.name} · ${description} · ${skill.duration} 秒`,
+      description: `${skill.name} · ${description} · ${duration}`,
     }
   })
   if (key === 'boss') {
@@ -1484,22 +1567,12 @@ function pickerRows(key: string, group: string): PickerRow[] {
       return { id, name: target.label, description: `防御 ${target.defense} · 法抗 ${target.resistance}` }
     })
   }
-  if (key === 'reference') {
-    switch (group) {
-      case 'bonds': return Object.entries(bonds).map(([id, item]) => ({
-        id, name: item.name, description: `激活人数 ${item.count}\n${item.description}`,
-        tag: modeledBonds.has(id) ? '可计算' : '待建模',
-      }))
-      case 'equipment': return Object.entries(equipment).filter(([id]) => id !== 'none').map(([id, item]) =>
-        ({ id, name: item.label, description: item.description }))
-      case 'strategy': return catalog.strategies.map((item, index) => ({
-        id: String(index), name: item.name, description: item.description,
-      }))
-      default: return catalog.commands.map((item, index) => ({
-        id: String(index), name: item.name, description: item.description,
-      }))
-    }
-  }
+  if (key.startsWith('gear-preset-')) return [...conversionEquipment]
+    .filter(([id]) => Object.hasOwn(bonds, id))
+    .map(([id, gear]) => ({
+      id, name: `转${bonds[id].name}`, keyword: equipment[gear].name,
+      description: `变形同构体＋${equipment[gear].name}`, tag: modeledBonds.has(id) ? '' : '待建模',
+    }))
   return Object.entries(equipment).filter(([, item]) => ['EQUIP', 'none'].includes(item.kind)).map(([id, item]) => ({
     id, name: item.label, description: item.description, tag: item.modeled ? '' : '待建模',
   }))
@@ -1509,18 +1582,16 @@ function renderPicker(picker: Picker) {
   const { key, search, group, list } = picker
   const scenario = current()
   const selection = key === 'operator' ? scenario.operator : key === 'boss' ? scenario.boss
-    : key.startsWith('gear-') ? scenario.gear[Number(key.slice(5))] ?? 'none' : ''
-  const reference = key === 'reference'
-  const plain = isPlainPicker(key)
+    : key.startsWith('gear-civilight-') ? scenario.civilightLoadout?.gear[Number(key.slice('gear-civilight-'.length))] ?? ''
+      : key.startsWith('gear-') ? scenario.gear[Number(key.slice(5))] ?? 'none' : ''
   const rows = filterPickerRows(pickerRows(key, group), search.value)
   const renderRow = (row: PickerRow) => {
     if (key === 'support') return selectionTag('support', row.id, row, scenario.supports.some(id => id === row.id), true)
     const description = escape(row.description ?? '')
     const selected = row.id === selection
-    const summary = pickerRowLabel(row.name, plain ? '' : row.description)
+    const summary = pickerRowLabel(row.name)
     const tag = row.tag ? `<span class="picker-tag">${escape(row.tag)}</span>` : ''
-    if (reference) return `<details class="reference-item"><summary class="picker-row">${summary}${tag}<i class="chevron" aria-hidden="true"></i></summary><p>${description}</p></details>`
-    const check = plain && selected ? pickerCheck : ''
+    const check = selected ? pickerCheck : ''
     return `<button type="button" class="picker-row" data-action="pick" data-id="${escape(row.id)}"${selected ? ' aria-current="true"' : ''}${description ? ` data-tooltip="${description}"` : ''}>${summary}${tag}${check}</button>`
   }
   list.innerHTML = rows.map(renderRow).join('') || `<p class="empty" role="status">${key === 'operator' || key === 'support' ? '没有匹配的干员' : '没有匹配的记录'}</p>`
@@ -1542,8 +1613,7 @@ function closePicker(picker: Picker, restoreFocus = false) {
 function renderPickerFilter(picker: Picker) {
   const filter = picker.panel.querySelector('[data-picker-filter]')
   if (!filter) return
-  filter.innerHTML = picker.key === 'boss' ? selectField('target-group', '模拟难度', picker.group, targetGroups)
-    : selectField('reference-group', '资料分类', picker.group, referenceGroups)
+  filter.innerHTML = selectField('target-group', '模拟难度', picker.group, targetGroups)
 }
 
 function togglePicker(button: HTMLButtonElement) {
@@ -1559,17 +1629,12 @@ function togglePicker(button: HTMLButtonElement) {
 
 function openPicker(button: HTMLButtonElement, view?: PickerView) {
   const root = button.closest<HTMLElement>('.inline-picker')!
-  if (root.closest('.header-actions')) {
-    setHeaderPanel('rules', false)
-    setHeaderPanel('share', false)
-  }
   const key = button.dataset.key!
   const search = root.querySelector<HTMLInputElement>('[data-picker-search]')!
   const panel = root.querySelector<HTMLElement>('[data-picker-panel]')!
   const list = root.querySelector<HTMLElement>('[data-picker-list]')!
   let group = ''
-  if (key === 'reference') group = referenceGroups[0].id
-  else if (key === 'boss') {
+  if (key === 'boss') {
     const boss = current().boss
     group = bosses[boss].kind === 'enemy' ? 'enemy'
       : boss === 'trainingDummy' ? 'mode_multi_abyss' : boss.split(':')[0]
@@ -1587,6 +1652,34 @@ function openPicker(button: HTMLButtonElement, view?: PickerView) {
     list.scrollTop = view.scrollTop
     updatePickerScrollHint(list)
   } else search.focus({ preventScroll: true })
+}
+
+function applyGearPreset(scenario: Scenario, civilight: boolean, bond?: string) {
+  const previousLoadout = scenario.civilightLoadout
+  const slots = civilight ? civilightProfile(previousLoadout?.elite ?? true).equipmentSlots : slotCount(scenario)
+  if (!slots) return
+  const originalGear = scenario.gear
+  const original = civilight ? previousLoadout?.gear ?? [] : originalGear
+  const preset = bond ? conversionLoadout(original, slots, bond) : Array.from({ length: slots }, () => advancedScopeEquipment)
+  if (!preset || preset.every((id, i) => id === (original[i] === undefined ? 'none' : original[i]))) return
+
+  const applied = [...preset, ...original.slice(slots)]
+  if (civilight) scenario.civilightLoadout = { ...(previousLoadout ?? createCivilightLoadout()), gear: applied }
+  else scenario.gear = applied.map(id => id ?? 'none')
+  const gearSignature = () => JSON.stringify(civilight ? scenario.civilightLoadout?.gear : scenario.gear)
+  const signature = gearSignature()
+  refresh()
+  const label = bond ? `已应用转${bonds[bond].name}配装` : '已全装进阶狙击镜'
+  showNotice(civilight ? `魔王${label}` : label, () => {
+    if (!state.plans.some(plan => plan.scenario === scenario) || gearSignature() !== signature) {
+      showNotice('装备配置已变更，无法撤销这次预设')
+      return
+    }
+    if (civilight) scenario.civilightLoadout = previousLoadout
+    else scenario.gear = originalGear
+    refresh()
+    showNotice('已撤销装备预设')
+  })
 }
 
 function hideNotice() {
@@ -1643,7 +1736,7 @@ function popupSpace(trigger: HTMLElement) {
 function placeFieldMenu(trigger: HTMLButtonElement) {
   const menu = fieldMenu(trigger)
   const { above, below } = popupSpace(trigger)
-  const heightLimit = isPickerFilter(trigger.dataset.selectField!) ? 204 : 260
+  const heightLimit = trigger.dataset.selectField === 'target-group' ? 204 : 260
   const opensUp = below < Math.min(heightLimit, menu.scrollHeight) && above > below
   menu.toggleAttribute('data-opens-up', opensUp)
   menu.style.maxHeight = `${Math.max(0, Math.min(heightLimit, opensUp ? above : below))}px`
@@ -1698,7 +1791,7 @@ function chooseFieldOption(trigger: HTMLButtonElement, option: HTMLElement) {
   const key = trigger.dataset.selectField!
   const value = option.dataset.fieldOption!
   if (option.getAttribute('aria-selected') === 'true') return
-  if (isPickerFilter(key)) {
+  if (key === 'target-group') {
     const picker = pickerContaining(trigger)
     if (!picker) return
     picker.group = value
@@ -1754,7 +1847,6 @@ function dismissOutsideDropdowns(event: Event) {
   const transient = transientPicker()
   if (transient && panelIsGear(transient) && !transient.root.contains(event.target)) closePicker(transient)
   if (headerActions.contains(event.target)) return
-  if (transient && headerActions.contains(transient.root)) closePicker(transient)
   if (!element('rules-panel').hidden) setHeaderPanel('rules', false)
   if (!element('share-panel').hidden) setHeaderPanel('share', false)
 }
@@ -1896,7 +1988,7 @@ function importScenario(asComparison: boolean) {
   resetImportPreview()
   setHeaderPanel('share', false, true)
   refresh()
-  showNotice(`已载入${planName(state.editing)}`)
+  showNotice(`已载入${planName(state, state.editing)}`)
 }
 
 function showOutput(target: HTMLElement, focus = false) {
@@ -1953,11 +2045,7 @@ app.addEventListener('click', event => {
   }
   if (action === 'rules') {
     const open = element('rules-panel').hidden
-    if (open) {
-      const transient = transientPicker()
-      if (transient && headerActions.contains(transient.root)) closePicker(transient)
-      setHeaderPanel('share', false)
-    }
+    if (open) setHeaderPanel('share', false)
     setHeaderPanel('rules', open)
     return
   }
@@ -2012,7 +2100,7 @@ app.addEventListener('click', event => {
   if (action === 'copy-plan') {
     if (!scenario.operator || !addPlans(state, [structuredClone(scenario)]).length) return
     refresh()
-    showNotice(`已复制为${planName(state.editing)}`)
+    showNotice(`已复制为${planName(state, state.editing)}`)
     if (button.disabled) element('show-comparison').focus({ preventScroll: true })
     return
   }
@@ -2041,11 +2129,22 @@ app.addEventListener('click', event => {
     }
     return
   }
+  if (action === 'preset-scopes') {
+    applyGearPreset(scenario, button.dataset.gearTarget === 'civilight')
+    document.getElementById(button.id)?.focus({ preventScroll: true })
+    return
+  }
   if (action === 'pick') {
     const picker = pickerContaining(button)
     if (!picker?.list.contains(button)) return
     const { key } = picker
     const id = button.dataset.id!
+    if (key.startsWith('gear-preset-')) {
+      closePicker(picker)
+      applyGearPreset(scenario, key === 'gear-preset-civilight', id)
+      app.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus({ preventScroll: true })
+      return
+    }
     if (key === 'operator') {
       if (id === scenario.operator) {
         closePicker(picker, true)
@@ -2053,7 +2152,12 @@ app.addEventListener('click', event => {
       }
       selectOperator(scenario, id)
     } else if (key === 'boss') scenario.boss = id
-    else if (scenario.operator) scenario.gear[Number(key.slice(5))] = id
+    else if (key.startsWith('gear-civilight-')) {
+      scenario.civilightLoadout ??= createCivilightLoadout()
+      const index = Number(key.slice('gear-civilight-'.length))
+      while (scenario.civilightLoadout.gear.length < index) scenario.civilightLoadout.gear.push('none')
+      scenario.civilightLoadout.gear[index] = id
+    } else if (scenario.operator) scenario.gear[Number(key.slice(5))] = id
     closePicker(picker)
     refresh()
     app.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus({ preventScroll: true })
@@ -2062,15 +2166,18 @@ app.addEventListener('click', event => {
   switch (action) {
     case 'support-toggle': {
       const id = button.dataset.id
-      if (!isSupportId(id)) return
+      if (!isSupportId(id) || !canUseSupport(id, scenario.operator)) return
       const selected = !scenario.supports.includes(id)
-      scenario.supports = selected ? [...scenario.supports, id] : scenario.supports.filter(item => item !== id)
-      button.setAttribute('aria-pressed', String(selected))
+      const other = scenario.supports.filter(item => supports[item].operatorId !== supports[id].operatorId)
+      scenario.supports = selected ? [...other, id] : other
+      for (const option of element('picker-support').querySelectorAll<HTMLButtonElement>('[data-action="support-toggle"]')) {
+        const optionId = option.dataset.id
+        option.setAttribute('aria-pressed', String(isSupportId(optionId) && scenario.supports.includes(optionId)))
+      }
       element('support-selection-summary').textContent = supportSelection(scenario)
-      if (id === 'civilight') {
-        if (!selected) scenario.supportAttack = null
-        element('support-attack-field').hidden = !selected
-        element<HTMLInputElement>('support-attack').value = String(scenario.supportAttack ?? defaultSupportAttack)
+      if (id === 'civilight' && !selected) {
+        scenario.supportAttack = null
+        element<HTMLInputElement>('support-attack').value = ''
       }
       renderResult()
       return
@@ -2187,6 +2294,20 @@ function updateBondInput(scenario: Scenario, input: HTMLInputElement, commit: bo
 function updateParameterInput(input: HTMLInputElement, commit = false) {
   const scenario = current()
   if (updateBondInput(scenario, input, commit)) return
+  if (input.id === 'gear-drum-times') {
+    const values = input.value.trim().split(/[,，、\s]+/).filter(Boolean).map(Number)
+    const ordered = readDrumDefeatTimes(values)
+    const invalid = ordered.length !== values.length
+    input.setAttribute('aria-invalid', String(invalid))
+    const error = element('gear-drum-error')
+    error.hidden = !invalid
+    error.textContent = invalid ? `请输入 0 到 ${recoveryWindowSeconds} 秒内的时间，用逗号分隔。` : ''
+    if (invalid) return
+    scenario.gearDrumDefeatTimes = ordered
+    if (commit) input.value = ordered.join(', ')
+    renderResult()
+    return
+  }
   const gearKey = input.dataset.gearNumber as keyof typeof gearNumbers | undefined
   if (gearKey && Object.hasOwn(gearNumbers, gearKey)) {
     const auto = gearKey === 'gearFlagFieldSeconds' && input.value === ''
@@ -2295,14 +2416,49 @@ function updateParameterInput(input: HTMLInputElement, commit = false) {
     if (commit) input.value = String(scenario.carrionStacks)
     return
   }
-  if (input.id !== 'support-attack' || !scenario.supports.includes('civilight')) return
-  if (Number.isFinite(input.valueAsNumber)) {
-    const value = Math.round(clamp(input.valueAsNumber, ...supportAttackRange))
-    scenario.supportAttack = value === defaultSupportAttack ? null : value
+  const timedSupport = input.dataset.supportTime
+  if (isSupportId(timedSupport)) {
+    if (input.validity.valid && (input.value === '' || Number.isFinite(input.valueAsNumber))) {
+      const seconds = input.valueAsNumber
+      if (seconds > 0) scenario.supportStartTimes[timedSupport] = seconds
+      else delete scenario.supportStartTimes[timedSupport]
+      renderResult()
+    }
+    if (commit) input.value = String(scenario.supportStartTimes[timedSupport] ?? 0)
+    return
+  }
+  if (input.id === 'skadi-attack') {
+    if (!input.validity.badInput && (input.value === '' || Number.isFinite(input.valueAsNumber))) {
+      scenario.skadiAttack = input.value === '' ? null : Math.round(clamp(input.valueAsNumber, ...supportAttackRange))
+      renderResult()
+    }
+    if (commit) input.value = String(scenario.skadiAttack ?? '')
+    return
+  }
+  if (!scenario.supports.includes('civilight')) return
+  const civilightKey = input.dataset.civilightAttack as CivilightAttackField | undefined
+  if (civilightKey && Object.hasOwn(civilightAttackFields, civilightKey)) {
+    if (input.validity.valid && (input.value === '' || Number.isFinite(input.valueAsNumber))) {
+      scenario.civilightAttack[civilightKey] = input.value === '' ? 0 : input.valueAsNumber
+      renderResult()
+    }
+    if (commit) input.value = String(scenario.civilightAttack[civilightKey])
+    return
+  }
+  if (input.id !== 'support-attack') return
+  if (!input.validity.badInput && (input.value === '' || Number.isFinite(input.valueAsNumber))) {
+    scenario.supportAttack = input.value === '' ? null : Math.round(clamp(input.valueAsNumber, ...supportAttackRange))
     renderResult()
   }
-  if (commit) input.value = String(scenario.supportAttack ?? defaultSupportAttack)
+  if (commit) input.value = String(scenario.supportAttack ?? '')
 }
+
+app.addEventListener('wheel', event => {
+  const input = event.target
+  if (event.deltaY && input instanceof HTMLInputElement && input.matches('.support-parameters input[type="number"]:focus')) {
+    input.blur()
+  }
+}, { passive: true })
 
 app.addEventListener('input', event => {
   const input = event.target
@@ -2453,32 +2609,51 @@ const screenshotTrigger = element<HTMLButtonElement>('screenshot-import-button')
 // 先把焦点移到页眉按钮，让对话框关闭时能回到可见的入口。
 screenshotTrigger.addEventListener('click', () => setHeaderPanel('share', false, true))
 
-mountScreenshotImport(app, [screenshotTrigger], current, (scenario, selection) => {
-  if (!state.plans.some(plan => plan.scenario === scenario)) {
+mountScreenshotImport(app, [screenshotTrigger], current, () => availablePlans(state), (target, selections, bondSettings, civilightLoadout) => {
+  if (!state.plans.some(plan => plan.scenario === target)) {
     showNotice('原方案已更换，请重新导入截图')
-    return
+    return false
   }
-  const changed = scenario.operator !== selection.operator
-  const changedPhase = scenario.elite !== selection.elite
-  scenario.elite = selection.elite
-  if (changed) selectOperator(scenario, selection.operator)
-  scenario.tier = selection.tier
-  updateProfile(scenario, changed || changedPhase)
-  scenario.bondSettings = selection.bonds
-  refresh()
-  showNotice('已应用截图配置')
+  return addImportedPlans(selections.map(selection => {
+    const scenario = createImportedScenario(selection.operator, target)
+    Object.assign(scenario, { tier: selection.tier, elite: selection.elite, skill: '', bondSettings: structuredClone(bondSettings) })
+    updateProfile(scenario, true)
+    if (civilightLoadout && scenario.operator !== civilightOperatorId) scenario.civilightLoadout = structuredClone(civilightLoadout)
+    return scenario
+  }), '截图')
 })
 
 const calculatorTab = element<HTMLButtonElement>('calculator-tab')
 const recordsTab = element<HTMLButtonElement>('records-tab')
 const calculatorPanel = element('workbench')
 const recordsPanel = element('records-panel')
-const garrisonView = mountGarrisonView(recordsPanel, (record, loadout) => {
-  applyGarrisonLoadout(current(), record, loadout)
+function createImportedScenario(operator: string, target: Scenario) {
+  const { boss, hp, trackHp, targetDistance } = target
+  return Object.assign(createScenario(operator), { boss, hp, trackHp, targetDistance })
+}
+
+function addImportedPlans(scenarios: Scenario[], source: '截图' | '战绩') {
+  if (!scenarios.length || scenarios.length > availablePlans(state)) return false
+  const added = addPlans(state, scenarios)
+  if (location.hash === '#records') history.replaceState(history.state, '', location.pathname + location.search)
   selectView(calculatorTab)
+  if (added.length > 1) comparisonExpanded = state.plans.length > visibleComparisonPlans
   refresh()
-  calculatorTab.focus()
-  showNotice('已应用战绩配置')
+  queueMicrotask(() => {
+    if (added.length > 1) showOutput(element('comparison-title'), true)
+    else calculatorTab.focus()
+  })
+  showNotice(`已带入 ${added.length} 套${source}方案`)
+  return true
+}
+
+const garrisonView = mountGarrisonView(recordsPanel, () => availablePlans(state), (record, loadouts, chosenSupports) => {
+  const target = current()
+  return addImportedPlans(loadouts.map(loadout => {
+    const scenario = createImportedScenario(loadout.operator, target)
+    applyGarrisonLoadout(scenario, record, loadout, chosenSupports)
+    return scenario
+  }), '战绩')
 })
 mountGarrisonSync(app, garrisonView.syncTrigger, garrisonView.showSyncedRecords)
 
@@ -2497,6 +2672,7 @@ function selectView(tab: HTMLButtonElement) {
   recordsTab.setAttribute('aria-selected', String(showRecords))
   calculatorTab.tabIndex = showRecords ? -1 : 0
   recordsTab.tabIndex = showRecords ? 0 : -1
+  if (showRecords) garrisonView.refreshSelection()
 }
 
 calculatorTab.addEventListener('click', () => selectView(calculatorTab))

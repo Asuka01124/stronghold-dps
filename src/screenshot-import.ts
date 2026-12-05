@@ -1,19 +1,30 @@
 import './screenshot-import.css'
 import type { BondSetting, Scenario } from './calculator'
-import { bonds, modeledBonds, operators } from './catalog'
+import { bonds, catalog, modeledBonds, modules, operators } from './catalog'
 import { bondIconUrl } from './ocr-image-assets'
-import { planScreenshotBonds } from './screenshot-bonds'
+import { planScreenshotBonds, screenshotRosterCounts } from './screenshot-bonds'
 import type { ScreenshotBond, ScreenshotCard } from './screenshot-layout'
+import { civilightOperatorId, civilightProfile, createCivilightLoadout, type CivilightLoadout } from './support'
 
 export type ScreenshotSelection = {
   operator: string
   tier: number
   elite: boolean
-  bonds: Record<string, BondSetting>
 }
 type PortraitUrl = typeof import('./screenshot-portraits').portraitUrl
 type MatchedCard = ScreenshotCard & { operatorId: string }
-type SelectedCard = Omit<ScreenshotSelection, 'bonds'> & { slot: number }
+const pageDragType = 'application/x-stronghold-dps-page-drag'
+
+function canDropImage(transfer: DataTransfer | null): transfer is DataTransfer {
+  if (!transfer?.types.includes('Files') || transfer.types.includes(pageDragType)) return false
+  const files = Array.from(transfer.items).filter(item => item.kind === 'file')
+  return !files.length || files.some(item => !item.type || item.type.startsWith('image/'))
+}
+
+function droppedImage(transfer: DataTransfer | null) {
+  if (!canDropImage(transfer)) return undefined
+  return Array.from(transfer.files).find(file => file.type.startsWith('image/'))
+}
 
 async function readImageBytes(file: File) {
   if (file.size > 20 * 1024 * 1024) throw new Error('图片超过 20 MB，请缩小后再试。')
@@ -24,8 +35,13 @@ async function readImageBytes(file: File) {
   return new Blob([bytes], { type: file.type })
 }
 
-export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[], getTarget: () => Scenario,
-  apply: (target: Scenario, value: ScreenshotSelection) => void) {
+export function mountScreenshotImport(
+  host: HTMLElement,
+  triggers: HTMLElement[],
+  getTarget: () => Scenario,
+  remainingPlans: () => number,
+  apply: (target: Scenario, selections: ScreenshotSelection[], bonds: Record<string, BondSetting>, civilight: CivilightLoadout | null) => boolean,
+) {
   const dialog = document.createElement('dialog')
   dialog.className = 'dialog-panel ocr-dialog configuration'
   dialog.setAttribute('aria-labelledby', 'ocr-title')
@@ -48,17 +64,22 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
         <p class="ocr-message" role="status" hidden></p>
         <div class="ocr-results" hidden>
           <section aria-labelledby="ocr-operator-title">
-            <h3 id="ocr-operator-title">选择主输出</h3>
-            <div class="ocr-cards" role="group" aria-label="通关干员卡片"></div>
+            <h3 id="ocr-operator-title">选择干员</h3>
+            <div class="ocr-cards" role="group" aria-label="选择干员卡片"></div>
             <div class="ocr-profile" aria-live="polite" hidden>
+              <span class="ocr-operator-name"></span>
               <span><i class="dot" aria-hidden="true"></i><span class="ocr-phase"></span></span>
               <span><i class="dot" aria-hidden="true"></i><span class="ocr-tier"></span></span>
             </div>
+            <dl class="records-loadout-fields ocr-operator-config" hidden>
+              <div><dt>默认技能</dt><dd class="ocr-skill"></dd></div>
+              <div><dt>默认模组</dt><dd class="ocr-module"></dd></div>
+            </dl>
           </section>
           <section aria-labelledby="ocr-bond-title">
             <h3 id="ocr-bond-title">应用后的盟约</h3>
             <label class="ocr-keep-bonds"><input type="checkbox">保留原方案中的其他盟约</label>
-            <div class="ocr-bond-preview" aria-live="polite">
+            <div class="ocr-bond-preview">
               <dl class="ocr-bonds bond-parameters bond-parameter-list"></dl>
               <p class="ocr-bond-empty" hidden>应用后无已启用的盟约。</p>
               <p class="ocr-bond-skipped" hidden></p>
@@ -66,8 +87,9 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
           </section>
         </div>
       </div>
-      <footer class="dialog-footer" hidden>
-        <button class="dialog-button dialog-primary" type="submit" disabled>应用配置</button>
+      <footer class="dialog-footer ocr-selection-footer" hidden>
+        <p class="records-note" role="status"></p>
+        <button class="dialog-button dialog-primary" type="submit" disabled>计算</button>
       </footer>
     </form>`
   host.append(dialog)
@@ -91,17 +113,24 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
   const bondEmpty = dialog.querySelector<HTMLElement>('.ocr-bond-empty')!
   const bondSkipped = dialog.querySelector<HTMLElement>('.ocr-bond-skipped')!
   const profile = dialog.querySelector<HTMLElement>('.ocr-profile')!
+  const nameLabel = profile.querySelector<HTMLElement>('.ocr-operator-name')!
   const phaseLabel = profile.querySelector<HTMLElement>('.ocr-phase')!
   const tierLabel = profile.querySelector<HTMLElement>('.ocr-tier')!
+  const config = dialog.querySelector<HTMLElement>('.ocr-operator-config')!
+  const skillLabel = config.querySelector<HTMLElement>('.ocr-skill')!
+  const moduleLabel = config.querySelector<HTMLElement>('.ocr-module')!
   const footer = dialog.querySelector<HTMLElement>('.dialog-footer')!
+  const selectionStatus = footer.querySelector<HTMLElement>('[role=status]')!
   const submit = dialog.querySelector<HTMLButtonElement>('[type=submit]')!
   let sequence = 0
   let lastTrigger: HTMLElement | undefined
   let target: Scenario
   let cards: MatchedCard[] = []
-  let activeCard: SelectedCard | undefined
+  const selectedCards = new Map<number, ScreenshotSelection>()
+  const bondOverrides = new Map<string, boolean>()
   let recognizedBonds: ScreenshotBond[] = []
-  let appliedBonds: ScreenshotSelection['bonds'] = {}
+  let rosterCounts: ReadonlyMap<string, number> = new Map()
+  let appliedBonds: Record<string, BondSetting> = {}
 
   function showMessage(text: string, error = false) {
     message.textContent = text
@@ -110,19 +139,21 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
   }
 
   function resetResults() {
-    results.hidden = footer.hidden = profile.hidden = submit.disabled = true
+    results.hidden = footer.hidden = profile.hidden = config.hidden = submit.disabled = true
     cardList.replaceChildren()
     bondList.replaceChildren()
     keepBonds.checked = false
-    phaseLabel.textContent = tierLabel.textContent = ''
     cards = []
-    activeCard = undefined
+    selectedCards.clear()
+    bondOverrides.clear()
     recognizedBonds = []
+    rosterCounts = new Map()
     appliedBonds = {}
+    updateSelection()
   }
 
   function drawCards(portraitUrl: PortraitUrl) {
-    cardList.replaceChildren(...cards.map(({ slot, operatorId }) => {
+    cardList.replaceChildren(...cards.map(({ slot, operatorId, tier }) => {
       const choice = document.createElement('button')
       choice.className = 'ocr-card'
       choice.type = 'button'
@@ -132,24 +163,53 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
       portrait.className = 'ocr-card-portrait'
       portrait.alt = ''
       portrait.decoding = 'async'
+      portrait.draggable = false
       portrait.src = portraitUrl(operatorId)
       const label = document.createElement('span')
       label.className = 'ocr-card-name'
       label.textContent = operators[operatorId].name
+      const detail = document.createElement('small')
+      detail.textContent = tier === undefined ? '阶位待确认' : `${catalog.roman[tier] ?? tier} 阶`
+      label.append(detail)
       choice.append(portrait, label)
       return choice
     }))
   }
 
+  function updateSelection(notice = '') {
+    const chosen = selectedCards.size
+    const remaining = remainingPlans()
+    submit.disabled = chosen === 0 || chosen > remaining
+    submit.textContent = chosen ? `计算 ${chosen} 名` : '计算'
+    selectionStatus.textContent = notice || `已选 ${chosen} 名 · 可新增 ${remaining} 套方案`
+  }
+
+  function previewCard(card: MatchedCard): ScreenshotSelection {
+    const operator = operators[card.operatorId]
+    const tier = card.tier ?? operator.defaultTier
+    const elite = card.elite ?? target.elite
+    const details = operator.tiers[tier][Number(elite)]
+    nameLabel.textContent = operator.name
+    phaseLabel.textContent = `${elite ? '精锐' : '初始'}${card.elite === undefined ? '（待确认）' : ''}`
+    tierLabel.textContent = `${catalog.roman[tier] ?? tier} 阶${card.tier === undefined ? '（待确认）' : ''}`
+    skillLabel.textContent = (details.skillOptions.find(skill => skill.id === details.defaultSkill) ?? details.skillOptions[0])?.name ?? '无可用技能'
+    moduleLabel.textContent = details.moduleIds.includes(details.defaultModule) ? modules[details.defaultModule].name : '未装备'
+    profile.hidden = config.hidden = false
+    return { operator: card.operatorId, tier, elite }
+  }
+
   function drawBonds() {
-    const { settings, retained, skipped } = planScreenshotBonds(recognizedBonds, target.bondSettings, keepBonds.checked)
+    const { settings, retained, skipped, tiers } =
+      planScreenshotBonds(recognizedBonds, target.bondSettings, keepBonds.checked, rosterCounts, bondOverrides)
     appliedBonds = settings
-    const entries = Object.entries(settings)
-    bondEmpty.hidden = entries.length > 0
+    const ids = new Set([...Object.keys(settings), ...Object.keys(tiers)])
+    bondEmpty.hidden = ids.size > 0
     const skippedNames = [...new Set(skipped.map(id => (id && bonds[id]?.name) || '未识别盟约'))]
     bondSkipped.hidden = skippedNames.length === 0
     bondSkipped.textContent = skippedNames.length ? `未从截图应用（${skippedNames.join('、')}）` : ''
-    bondList.replaceChildren(...entries.map(([id, { stacks, count }]) => {
+    bondList.replaceChildren(...[...ids].map(id => {
+      const setting = settings[id]
+      const tier = tiers[id]
       const row = document.createElement('div')
       row.className = 'ocr-bond-row bond-parameter'
       const name = document.createElement('dt')
@@ -162,23 +222,48 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
         name.append(image)
       }
       name.append(bonds[id].name)
-      if (retained.has(id)) {
+      if (retained.has(id) || tier) {
         const source = document.createElement('small')
-        source.textContent = '沿用'
+        source.id = `ocr-bond-status-${id}`
+        if (retained.has(id)) source.textContent = '沿用'
+        else if (bondOverrides.has(id)) source.textContent = '手动选档'
+        else if (tier?.count != null) source.textContent = `至少 ${tier.count} 人 · 阵容推算`
+        else source.textContent = '进阶待确认'
         name.append(source)
       }
       const values = document.createElement('dd')
       values.className = 'ocr-bond-values'
       const { stacks: defaultStacks, upgrade, toggle } = modeledBonds.get(id)!
       const labels = []
-      if (defaultStacks !== undefined || toggle?.stacks !== undefined) labels.push(`${stacks} 层`)
-      if (upgrade) labels.push(count >= upgrade.count ? upgrade.label ?? `${upgrade.count} 人进阶` : '基础')
-      if (toggle?.count !== undefined) labels.push(`${count} 人档`)
+      const stacks = setting?.stacks ?? tier?.layer
+      if ((defaultStacks !== undefined || toggle?.stacks !== undefined) && stacks != null) labels.push(`${stacks} 层`)
+      if (!tier && setting && upgrade) labels.push(setting.count >= upgrade.count ? upgrade.label ?? `${upgrade.count} 人进阶` : '基础')
+      if (!tier && setting && toggle?.count !== undefined) labels.push(`${setting.count} 人档`)
       for (const label of labels) {
         const badge = document.createElement('span')
         badge.className = 'bond-control'
         badge.textContent = label
         values.append(badge)
+      }
+      if (tier) {
+        const label = upgrade?.label ?? `${tier.advancedAt} 人进阶`
+        const control = document.createElement('label')
+        control.className = 'bond-tier'
+        const input = document.createElement('input')
+        input.type = 'checkbox'
+        input.dataset.ocrBond = id
+        input.checked = (setting?.count ?? 0) >= tier.advancedAt
+        input.setAttribute('aria-label', `${bonds[id].name} ${label}`)
+        input.setAttribute('aria-describedby', `ocr-bond-status-${id}`)
+        const badge = document.createElement('span')
+        badge.className = 'bond-control'
+        const mark = document.createElement('span')
+        mark.className = 'bond-tier-mark'
+        mark.setAttribute('aria-hidden', 'true')
+        mark.textContent = '✓'
+        badge.append(mark, label)
+        control.append(input, badge)
+        values.append(control)
       }
       row.append(name, values)
       return row
@@ -215,9 +300,13 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
       cards = report.cards.filter((card): card is MatchedCard => Boolean(card.operatorId))
       if (!cards.length) throw new Error('未识别到可导入的干员，请更换截图。')
       recognizedBonds = report.bonds
+      rosterCounts = screenshotRosterCounts(report.cards)
       drawCards(portraits.value)
       drawBonds()
-      showMessage(digits.status === 'rejected' ? '盟约层数识别未完成，请核对应用预览。' : '', digits.status === 'rejected')
+      const warnings = []
+      if (cards.length < report.cards.length) warnings.push(`${report.cards.length - cards.length} 张干员卡片未识别`)
+      if (digits.status === 'rejected') warnings.push('盟约层数识别未完成，请核对应用预览')
+      showMessage(warnings.join('。'), digits.status === 'rejected')
       results.hidden = footer.hidden = false
       dialog.querySelector('.ocr-body')?.scrollTo(0, 0)
     } catch (error) {
@@ -235,6 +324,7 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
     }
     if (document.activeElement instanceof HTMLElement) lastTrigger = document.activeElement
     target = getTarget()
+    dialog.returnValue = ''
     dialog.showModal()
     if (file) void read(file)
     else choose.focus()
@@ -248,7 +338,7 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
     choose.hidden = false
     change.hidden = true
     showMessage('')
-    lastTrigger?.focus()
+    if (dialog.returnValue !== 'applied') lastTrigger?.focus()
   })
   dialog.querySelector('[data-ocr=close]')!.addEventListener('click', () => dialog.close())
   for (const picker of [choose, change]) picker.addEventListener('click', () => {
@@ -259,9 +349,9 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
     const image = input.files?.[0]
     if (image) void read(image)
   })
-  dialog.addEventListener('dragover', event => { if (event.dataTransfer?.types.includes('Files')) event.preventDefault() })
+  dialog.addEventListener('dragover', event => { if (canDropImage(event.dataTransfer)) event.preventDefault() })
   dialog.addEventListener('drop', event => {
-    const file = event.dataTransfer?.files[0]
+    const file = droppedImage(event.dataTransfer)
     if (!file) return
     event.preventDefault()
     void read(file)
@@ -278,41 +368,52 @@ export function mountScreenshotImport(host: HTMLElement, triggers: HTMLElement[]
     const selected = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-slot]')
     if (!selected) return
     const next = cards.find(card => card.slot === Number(selected.dataset.slot))
-    if (!next || activeCard?.slot === next.slot) return
-    const operator = next.operatorId
-    const tier = next.tier ?? operators[operator].defaultTier
-    const elite = next.elite ?? target.elite
-    activeCard = { slot: next.slot, operator, tier, elite }
-    for (const card of cardList.querySelectorAll('button')) card.setAttribute('aria-pressed', String(card === selected))
-    phaseLabel.textContent = elite ? '精锐' : '初始'
-    tierLabel.textContent = `${tier}阶`
-    profile.hidden = false
-    submit.disabled = false
+    if (!next) return
+    const selection = previewCard(next)
+    if (selectedCards.has(next.slot)) selectedCards.delete(next.slot)
+    else if (selectedCards.size < remainingPlans()) selectedCards.set(next.slot, selection)
+    else {
+      updateSelection(`当前只可新增 ${remainingPlans()} 套方案`)
+      return
+    }
+    selected.setAttribute('aria-pressed', String(selectedCards.has(next.slot)))
+    updateSelection()
   })
   keepBonds.addEventListener('change', drawBonds)
+  bondList.addEventListener('change', event => {
+    const input = event.target
+    if (!(input instanceof HTMLInputElement) || !input.dataset.ocrBond) return
+    const id = input.dataset.ocrBond
+    bondOverrides.set(id, input.checked)
+    drawBonds()
+    bondList.querySelector<HTMLInputElement>(`[data-ocr-bond="${id}"]`)?.focus({ preventScroll: true })
+  })
   form.addEventListener('submit', event => {
     event.preventDefault()
-    if (submit.disabled || !activeCard) return
-    const { operator, tier, elite } = activeCard
-    apply(target, { operator, tier, elite, bonds: appliedBonds })
-    dialog.close()
+    if (submit.disabled || !selectedCards.size || selectedCards.size > remainingPlans()) return
+    const allies = cards.filter(card => card.operatorId === civilightOperatorId)
+    const elite = allies.length === 1 ? allies[0].elite : undefined
+    const civilight = elite === undefined ? null : createCivilightLoadout(elite)
+    if (civilight) civilight.gear = Array.from({ length: civilightProfile(civilight.elite).equipmentSlots }, () => null)
+    if (apply(target, [...selectedCards.values()], appliedBonds, civilight)) dialog.close('applied')
   })
 
   function hideVeil() {
     veil.hidden = true
   }
 
-  function droppedImage(transfer: DataTransfer | null) {
-    return Array.from(transfer?.files ?? []).find(file => file.type.startsWith('image/'))
-  }
+  document.addEventListener('dragstart', event => {
+    // Chrome 可能把网页内拖动的图片也标成文件，在拖拽开始时标记站内来源。
+    event.dataTransfer?.setData(pageDragType, '1')
+  }, true)
 
-  // 页面级的拖拽与粘贴入口：弹窗没开时，任何位置丢进一张战绩图都会直接开始识别。
+  // 页面级的拖拽与粘贴入口：弹窗没开时，拖入战绩图即可开始识别。
   document.addEventListener('dragenter', event => {
-    if (dialog.open || !event.dataTransfer?.types.includes('Files')) return
+    if (dialog.open || !canDropImage(event.dataTransfer)) return
     veil.hidden = false
   })
   document.addEventListener('dragover', event => {
-    if (dialog.open || !event.dataTransfer?.types.includes('Files')) return
+    if (dialog.open || !canDropImage(event.dataTransfer)) return
     event.preventDefault()
     event.dataTransfer.dropEffect = 'copy'
     veil.hidden = false
