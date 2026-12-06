@@ -1,4 +1,5 @@
 import { equipment, modules, operators } from './catalog'
+import { readPotentialRank, withPotential } from './potential'
 
 function supportSkill(operatorId: string, skillId: string) {
   const operator = operators[operatorId]
@@ -12,13 +13,15 @@ const suzuran = supportSkill('chess_char_5_12_a', 'skchr_lisa_3')
 export const civilightOperatorId = 'chess_char_6_12_a'
 const civilight = supportSkill(civilightOperatorId, 'skchr_cetsyr_2')
 export const civilightTier = civilight.operator.defaultTier
-export const civilightProfile = (elite: boolean) => civilight.operator.tiers[civilightTier][Number(elite)]
+export const civilightProfile = (elite: boolean, rank = 0) =>
+  withPotential(civilight.operator.tiers[civilightTier][Number(elite)], readPotentialRank(civilight.operator, rank))
 
 export type CivilightLoadout = {
   elite: boolean
   moduleId: string
   gear: (string | null)[]
   hammerMask?: number
+  potentialRank?: number
 }
 
 export function createCivilightLoadout(elite = true): CivilightLoadout {
@@ -33,6 +36,7 @@ export function readCivilightLoadout(value: unknown): CivilightLoadout | null {
   const profile = civilightProfile(raw.elite)
   return {
     elite: raw.elite,
+    ...(typeof raw.potentialRank === 'number' ? { potentialRank: readPotentialRank(civilight.operator, raw.potentialRank) } : {}),
     moduleId: typeof raw.moduleId === 'string' && profile.moduleIds.includes(raw.moduleId) ? raw.moduleId : '',
     ...(Number.isInteger(raw.hammerMask) && Number(raw.hammerMask) > 0 && Number(raw.hammerMask) <= 31
       ? { hammerMask: Number(raw.hammerMask) } : {}),

@@ -48,6 +48,17 @@ test('技能或装备已失效时使用当前赛季的默认值并提示', () =>
   assert.ok(member.notes.includes('部分装备无法导入'))
 })
 
+test('战绩显式提供潜能才覆盖已有方案档位', () => {
+  const [record] = garrison.readGarrisonRecords({ activityId: 'act3autochess', records: [{
+    squad: [{ ...wisdel, potentialRank: 4 }, wisdel],
+  }] }).records
+  const scenario = calculator.createScenario('wisdel')
+  garrison.applyGarrisonLoadout(scenario, record, record.members[0].loadout)
+  assert.equal(scenario.potentialRank, 4)
+  garrison.applyGarrisonLoadout(scenario, record, record.members[1].loadout)
+  assert.equal(scenario.potentialRank, 4)
+})
+
 test('校验战绩赛季，按时间排序并保留无法匹配的干员提示', () => {
   assert.throws(() => garrison.readGarrisonRecords({ activityId: 'old', records: [] }), /当前赛季/)
   assert.throws(() => garrison.readGarrisonRecords({ activityId: 'act3autochess', records: [null] }), /阵容数据/)

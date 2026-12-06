@@ -235,7 +235,8 @@ export const ela: Rule = c => {
     shot: frame => {
       const active = !c.target.airborne && frame < mineCount * mineTime * c.fps
       return [{ scale: 1, fixedDefenseIgnore: p.def_penetrate_fixed,
-        damageMultiplier: active && c.skill.code === 'S3' ? p.damage_scale : 1,
+        ...(active && c.skill.code === 'S3' ? c.tier === 5 ? { targetFragility: p.damage_scale - 1 }
+          : { damageMultiplier: p.damage_scale } : {}),
         proc: { chance: active ? 1 : Number(t?.prob ?? 0), scale } }]
     },
   }
@@ -401,7 +402,7 @@ export const aak: Rule = c => {
 export const originalChen: Rule = c => {
   const p = c.skill.params, t = talent(c, '1')
   const attackBonus = Number(t?.atk ?? 0)
-  const attackSpeed = Number(t?.attack_speed ?? 0) + Number(trait(c)?.attack_speed ?? 0)
+  const attackSpeed = Number(t?.attack_speed ?? 0) + (c.tier === 5 && c.conditions.sixBlocked ? 0 : Number(trait(c)?.attack_speed ?? 0))
   if (c.skill.code === 'S2') return { noAttacks: true, attackBonus, attackSpeed,
     pulses: c.target.airborne ? [] : Array.from({ length: 10 }, (_, index) => pulse(c, (index + 1) * 0.45, p.atk_scale, '法术')) }
   if (c.skill.code === 'S3') return { type: '法术', attackBonus, attackSpeed, shot: () => hits(p['attack@atk_scale'], 3),

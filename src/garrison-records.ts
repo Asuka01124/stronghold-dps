@@ -3,9 +3,10 @@ import { bonds, equipment, harmonyBond, modeledBonds, modules, operators } from 
 import { combineEquipment, equipmentBondIds, gearHammerKinds, hammerOptions } from './gear-model'
 import { rosterBondCounts, rosterBondCount, type RosterBondTier } from './roster-bonds'
 import { civilightOperatorId, civilightProfile, supportIds, supports, type SupportId } from './support'
+import { readPotentialRank } from './potential'
 
 type Fields = Record<string, unknown>
-type Loadout = Pick<Scenario, 'operator' | 'tier' | 'elite' | 'skill' | 'moduleId' | 'gear'>
+type Loadout = Pick<Scenario, 'operator' | 'tier' | 'elite' | 'skill' | 'moduleId' | 'gear'> & { potentialRank?: number }
 type Member = { name: string; loadout?: Loadout; notes: string[]; equipmentKnown?: boolean; skillKnown?: boolean }
 export type GarrisonSupport = { id: SupportId; member: Member }
 
@@ -42,7 +43,7 @@ function snapshotRecord(record: Fields) {
     const member = fields(entry)
     if (!member) return [{}]
     return [{
-      ...scalarFields(member, ['charId', 'name', 'chessLevel', 'charLevel', 'evolvePhase', 'skillId', 'moduleId']),
+      ...scalarFields(member, ['charId', 'name', 'chessLevel', 'charLevel', 'evolvePhase', 'skillId', 'moduleId', 'potentialRank']),
       ...(Array.isArray(member.equips) ? { equips: member.equips.map(id => typeof id === 'string' ? id : null) } : {}),
     }]
   })
@@ -75,6 +76,7 @@ function memberFrom(value: Fields): Member {
   if (profileMatches.length !== 1) return { name: label, notes: ['战绩缺少可匹配的精英化阶段'] }
   const profile = profileMatches[0]
   const notes: string[] = []
+  const potentialRank = integer(value.potentialRank)
 
   const availableSkill = profile.skillOptions.find(skill => skill.id === value.skillId)
   const skill = availableSkill?.id ?? profile.defaultSkill
@@ -101,7 +103,8 @@ function memberFrom(value: Fields): Member {
   }
   return {
     name: operators[operator].name, notes, equipmentKnown, skillKnown: Boolean(availableSkill),
-    loadout: { operator, tier, elite: profile === profiles[1], skill, moduleId, gear },
+    loadout: { operator, tier, elite: profile === profiles[1], skill, moduleId, gear,
+      ...(potentialRank !== null && potentialRank <= 5 ? { potentialRank: readPotentialRank(operators[operator], potentialRank) } : {}) },
   }
 }
 
@@ -230,6 +233,7 @@ export function applyGarrisonLoadout(target: Scenario, record: GarrisonRecord, l
   const hammerMask = hammerOptions.reduce((mask, { kind }, i) => hammers.has(kind) ? mask | (1 << i) : mask, 0)
   target.civilightLoadout = {
     elite: ally.elite, moduleId: ally.moduleId,
+    ...(ally.potentialRank !== undefined ? { potentialRank: ally.potentialRank } : {}),
     gear: equipmentKnown ? [...ally.gear] : Array.from({ length: civilightProfile(ally.elite).equipmentSlots }, (_, i) =>
       ally.gear[i] === 'none' ? null : ally.gear[i] ?? null),
     ...(hammerMask ? { hammerMask } : {}),

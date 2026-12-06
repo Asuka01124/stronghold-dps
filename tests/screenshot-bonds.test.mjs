@@ -28,7 +28,7 @@ test('截图导入默认替换盟约，合并时明确保留其余盟约', () =>
   assert.equal(previous.victoriaShip.stacks, 80)
 })
 
-test('缺层数和重复的识别结果跳过，固定档位在导入和方案码中一致', () => {
+test('缺层数和重复的识别结果跳过，突袭保留识别层数', () => {
   const previous = {
     raidShip: calculator.defaultBond('raidShip'),
     visiShip: { ...calculator.defaultBond('visiShip'), stacks: 90 },
@@ -40,14 +40,15 @@ test('缺层数和重复的识别结果跳过，固定档位在导入和方案�
     { id: 'steadShip', stacks: null }, { id: null, stacks: 10 },
   ]
   const replacement = screenshot.planScreenshotBonds(recognized, previous, false)
-  assert.deepEqual(Object.keys(replacement.settings), ['steadShip'])
-  assert.equal(replacement.skipped.length, 5)
+  assert.deepEqual(Object.keys(replacement.settings), ['raidShip', 'steadShip'])
+  assert.equal(replacement.settings.raidShip.stacks, threshold - 1)
+  assert.equal(replacement.skipped.length, 4)
   const merged = screenshot.planScreenshotBonds(recognized, previous, true)
-  assert.deepEqual(Object.keys(merged.settings), ['visiShip', 'steadShip'])
+  assert.deepEqual(Object.keys(merged.settings), ['raidShip', 'visiShip', 'steadShip'])
   assert.deepEqual([...merged.retained], ['visiShip'])
 
   const plan = screenshot.planScreenshotBonds([{ id: 'raidShip', stacks: threshold + 10 }], previous, false)
-  assert.deepEqual(plain(plan.settings.raidShip), plain(previous.raidShip))
+  assert.deepEqual(plain(plan.settings.raidShip), { ...previous.raidShip, stacks: threshold + 10 })
   const scenario = calculator.example()
   scenario.bondSettings = plan.settings
   const restored = share.readScenarioCode(share.writeScenarioCode(scenario))

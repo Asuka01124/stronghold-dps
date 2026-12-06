@@ -80,12 +80,14 @@ const summary = {
   '辅助预设': { '输出入口': supports.length },
 }
 
+const dataVersion = (tierFilter === 6 ? runtime.catalog.tierSixVersion
+  : tierFilter === 4 || tierFilter === 5 ? runtime.catalog.tierFourFiveVersion : undefined) ?? runtime.catalog.version
 if (process.argv.includes('--json')) {
-  console.log(JSON.stringify({ dataVersion: tierFilter === 6 ? runtime.catalog.tierSixVersion : runtime.catalog.version,
+  console.log(JSON.stringify({ dataVersion,
     tier: tierFilter, summary, remaining, operatorProfiles, skills,
     modules: moduleEntries, gear, bonds: bondEntries, strategies: strategyEntries, targets, supports }, null, 2))
 } else {
-  console.log(`赛季数据修订 ${(tierFilter === 6 ? runtime.catalog.tierSixVersion : runtime.catalog.version)?.revision}`)
+  console.log(`赛季数据修订 ${dataVersion.revision}`)
   console.log('输出入口统计当前能参与计算的条目。机制覆盖和实战验证需单独核对。')
   console.table(summary)
 }

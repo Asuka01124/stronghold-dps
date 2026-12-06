@@ -59,5 +59,4 @@ test('维多利亚人数、层数和自发制造方向随方案码保存', () =>
   assert.equal(restored.bondSettings.victoriaShip.count, 6)
   assert.equal(restored.bondSettings.victoriaShip.stacks, 123)
   assert.equal(restored.strategy, catalog.victoriaStrategy)
-  assert.ok(!share.readScenarioCode('SD4A').bondSettings.victoriaShip)
 })

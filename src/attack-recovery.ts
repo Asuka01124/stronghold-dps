@@ -39,6 +39,16 @@ export function createAttackRecovery(skill: Skill, costRatio: number, clock?: {
       return false
     },
     discardDefeatsThrough(frame: number) { consumeDefeats(frame) },
+    endSkill(frame: number) {
+      consumeDefeats(frame)
+      lastAttack = frame
+    },
+    checkpoint() { return { points, lastAttack, nextDefeat } },
+    restoreCheckpoint(state: { points: number; lastAttack: number; nextDefeat: number }) {
+      points = state.points
+      lastAttack = state.lastAttack
+      nextDefeat = state.nextDefeat
+    },
     restore(amount: number) { points = Math.min(capacity, points + amount) },
     refill() { points = capacity },
   }

@@ -3,28 +3,44 @@ import type { ModulePhase, Profile, Skill, Target } from '../catalog'
 import type { DamageType } from '../damage'
 import type { TimelineHit } from '../skill-timeline'
 import type { ElementKind } from '../elemental-state'
+import type { createAttackRecovery } from '../attack-recovery'
+import type { SkillTimeline } from '../skill-timeline'
+import type { SwiftRoll, SwiftSpOutcome } from '../swift-recovery'
 
 export const defaultTierSixConditions = {
   sixBlocked: false, sixCompanion: false, sixIncomingInterval: 0, sixContacts: 0, sixSelfHp: 100, sixSpecial: false,
   sixFlowAttack: 0, sixFlowInterval: 1.6, sixFlowArts: false,
+  rosmontisSplash: false,
 }
 export type TierSixConditions = typeof defaultTierSixConditions
 
 export type Attack = Omit<TimelineHit, 'frame' | 'label' | 'type'> & { delay?: number; label?: string; type?: DamageType }
 export type Context = { skill: Skill; profile: Profile; target: Target; module?: ModulePhase; fps: number;
-  conditions: TierSixConditions; distance: number | null; hp: number; fieldSeconds: number }
+  conditions: TierSixConditions; distance: number | null; hp: number; fieldSeconds: number;
+  costRatio: number; initialBonus: number; naturalRate: number; preparationSpeed: number; tier: number }
 export type Settings = {
   duration?: number; type?: DamageType; targetsAir?: boolean; noAttacks?: boolean; recovery?: boolean; ammo?: number
-  ammoSave?: number; start?: number; refreshLabels?: string[]; naturalSp?: number; attackSp?: number
+  ammoSave?: number; start?: number; activationDelay?: number; refreshLabels?: string[]; naturalSp?: number; attackSp?: number
   attackBonus?: number; attackSpeed?: number; ignoreSkillAttack?: boolean; resistanceReduction?: number; resistanceIgnore?: number
   ignoreSkillAttackSpeed?: boolean; ignoreSkillInterval?: boolean; intervalBonus?: number
   speedAt?: (completedAttacks: number) => number
   gapAfterAttack?: (completedAttacks: number) => number
   enemyFragility?: number; periodicSp?: { frames: number; amount: number }; initialSp?: number
+  firstReadySeconds?: number; openingSeconds?: number; observationWindow?: boolean
+  flatAttackBonus?: number; firstSpeed?: number; minInterval?: number
+  attackBonusAt?: (frame: number) => number
+  suppressAttackEvents?: boolean; finishProjectiles?: boolean
   shot?: (frame: number, index: number, charged: boolean) => Attack[]; pulses?: TimelineHit[]
   startingElement?: ElementKind; burstStart?: { kind: ElementKind; scale: number; label: string }
   burstSegments?: { kind: ElementKind; count: number; interval: number; limit: number; segments: Attack[] }
   afterAttacks?: () => TimelineHit[]
+  recoveryTimeline?: (options: {
+    nextFrames: (frame: number, extraSpeed?: number, attacks?: number) => number
+    recovery: ReturnType<typeof createAttackRecovery>
+    lastFrame: number
+    swift: readonly SwiftSpOutcome[]
+    roll?: SwiftRoll
+  }) => SkillTimeline
 }
 export type Rule = (context: Context) => Settings
 

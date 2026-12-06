@@ -44,6 +44,26 @@ test('普通和进阶固定加攻按基础攻击力相加', () => {
   close(calc([item('3_08'), item('1_05', true)]).attack, empty.attack + baseAttack * .85)
 })
 
+test('谢拉格不融冰只提供转职归属，普通和进阶均不施加寒冷', () => {
+  const morph = item('6_03')
+  const ordinary = item('4_10')
+  const advanced = item('4_10', true)
+  const options = { bondSettings: { kjeragShip: { count: 3, stacks: 0 } } }
+  const baseline = calc([], options)
+  assert.equal(calculator.hasBond(scenario(), 'kjeragShip'), false)
+  assert.deepEqual(Array.from(gearModel.conversionLoadout([morph, 'none'], 2, 'kjeragShip')), [morph, ordinary])
+  assert.deepEqual(Array.from(gearModel.conversionLoadout([advanced, 'none'], 2, 'kjeragShip')), [advanced, morph])
+  for (const ice of [ordinary, advanced]) {
+    assert.equal(calculator.hasBond(scenario([ice], options), 'kjeragShip'), false)
+    assert.deepEqual(calc([ice], options), baseline)
+    const converted = scenario([morph, ice], options)
+    assert.equal(calculator.hasBond(converted, 'kjeragShip'), true)
+    const result = calculator.calculate(converted)
+    close(result.total, baseline.total * 1.25)
+    assert.ok(result.damageEvents.every(event => event.multiplier === 1.25))
+  }
+})
+
 test('卡西米尔竞技旗按部署时间逐击增伤，普通、进阶分别衰减且多面旗独立乘算', () => {
   const baseline = calc([])
   const first = baseline.damageEvents[0]
@@ -67,7 +87,6 @@ test('竞技旗在技能窗口自动计入自然回技时间，并支持分享�
   close(calc(gear, { ...options, gearFlagFieldSeconds: 20 }).total, calc([], options).total)
   const adjusted = scenario(gear, { ...options, gearFlagFieldSeconds: 15.55 })
   assert.equal(share.readScenarioCode(share.writeScenarioCode(adjusted)).gearFlagFieldSeconds, 15.55)
-  assert.equal(share.readScenarioCode('SD4A').gearFlagFieldSeconds, null)
 })
 
 test('莱塔尼亚小鼓在部署窗口按击倒时点和装备品级回复技力', () => {
@@ -196,5 +215,4 @@ test('汲取者之镰在瞬发强化段翻倍，普通攻击只吃基础加成�
     gearPriorCasts: 10, gearHammerMask: 19, gearRedeploys: 2, gearKineticStacks: 43, gearPalsy: true, gearBossAttackInterval: 1.4,
   })
   assert.equal(JSON.stringify(share.readScenarioCode(share.writeScenarioCode(input))), JSON.stringify(input))
-  assert.equal(share.readScenarioCode('SD4A').gearPriorCasts, 0)
 })

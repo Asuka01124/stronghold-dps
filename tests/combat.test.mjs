@@ -10,7 +10,7 @@ const { calculator, catalog, 'combat-timeline': timeline, 'attack-recovery': att
 const baseline = JSON.parse(readFileSync(new URL('legacy-results.json', import.meta.url), 'utf8'))
 const closeTo = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8, `${actual} (${expected})`)
 
-test('使用基线领袖血量时，旧模型的完整输出与 42 个快照逐项一致', async () => {
+test('使用基线领袖血量时，完整输出与 42 个快照逐项一致', async () => {
   const { calculator: legacyCalculator, catalog: legacyCatalog } = await loadModelWithTargetOverrides(
     { [calculator.defaultBoss]: { hp: 3_940_000 } }, 'calculator', 'catalog',
   )
@@ -24,6 +24,44 @@ test('使用基线领袖血量时，旧模型的完整输出与 42 个快照逐�
     closeTo(result.damageEvents.reduce((sum, hit) => sum + hit.applied, 0), result.total)
     assert.ok(result.damageEvents.every((hit, i, events) => !i || hit.frame >= events[i - 1].frame), name)
   }
+})
+
+test('维什戴尔二技能默认满溅射，关闭时前半段只算直击及其余震', () => {
+  const input = calculator.readScenario({ operator: 'wisdel', tier: 5, elite: true,
+    skill: 'skchr_wisdel_2', moduleId: '', boss: calculator.defaultBoss })
+  assert.equal(input.overloadHits, 4)
+  assert.equal(input.wisdelFullSplash, true)
+  const { damageEvents, total } = calculator.calculate(input)
+  const main = damageEvents.filter(hit => hit.label === '主弹')
+  const splash = damageEvents.filter(hit => hit.label === '溅射 · 主弹')
+  const splashAftershocks = damageEvents.filter(hit => hit.label === '溅射 · 余震')
+  assert.ok(main.length > 0)
+  assert.equal(splash.length, 2 * main.length)
+  assert.equal(splashAftershocks.length, splash.length)
+  assert.equal(splash[0].frame, main[0].frame)
+  closeTo(main[0].raw / splash[0].raw, calculator.profile(input).wisdelTalent.mainScale)
+  closeTo(splash[0].afterMitigation, Math.max(splash[0].raw * .05, splash[0].raw - catalog.bosses[input.boss].defense))
+
+  const explosions = damageEvents.filter(hit => hit.frame === splashAftershocks[0].frame && hit.label === '残影爆炸（期望）')
+  assert.equal(explosions.length, 3)
+  const chance = calculator.profile(input).wisdelTalent.explosionChance
+  closeTo(explosions.reduce((weight, hit) => weight + hit.weight, 0), 1 - (1 - chance) ** 3)
+
+  const overload = damageEvents.filter(hit => hit.label === '过载主弹')
+  const gap = .1 * calculator.bossFps
+  assert.ok(overload.length >= 5)
+  assert.deepEqual(Array.from(overload.slice(0, 4), hit => hit.frame - overload[0].frame), [0, gap, 2 * gap, 3 * gap])
+  assert.ok(overload[4].frame > overload[3].frame + gap)
+  assert.ok(splash.at(-1).frame < overload[0].frame)
+
+  const singleTarget = calculator.calculate({ ...input, wisdelFullSplash: false })
+  assert.ok(singleTarget.total < total)
+  const singleHits = singleTarget.damageEvents
+  assert.ok(singleHits.every(hit => !hit.label.startsWith('溅射')))
+  assert.deepEqual(singleHits.filter(hit => hit.label === '主弹'), main)
+  assert.deepEqual(singleHits.filter(hit => hit.label === '过载主弹'), overload)
+  const firstSingleExplosion = singleHits.find(hit => hit.label === '残影爆炸（期望）')
+  closeTo(firstSingleExplosion.weight, chance)
 })
 
 test('新版领袖按难度读取生命，胄的减伤按新版生命阈值结算', () => {
@@ -115,11 +153,10 @@ test('史尔特尔的 X 模组仅未阻挡时加攻速，Y 模组仅阻挡时施
   }
 })
 
-test('方案码可恢复史尔特尔一技能及阻挡状态，并可读取旧默认方案', () => {
+test('方案码可恢复史尔特尔一技能及阻挡状态', () => {
   const input = scenario({ surtrBlocked: true, moduleId: 'uniequip_003_surtr' })
   assert.equal(share.readScenarioCode(share.writeScenarioCode(input)).skill, input.skill)
   assert.equal(share.readScenarioCode(share.writeScenarioCode(input)).surtrBlocked, true)
-  assert.equal(share.readScenarioCode('SD4A').operator, 'acrbot')
 })
 
 test('多位辅助同时生效，法术易伤和脆弱分别到期', () => {
@@ -269,13 +306,9 @@ test('魔王鼓舞使用自己的装备、转职盟约层数和精锐状态', ()
   assert.equal(attack(restored).attack, expected)
 })
 
-test('多选辅助可以通过方案码恢复，旧单选方案码仍可读取', () => {
+test('多选辅助可以通过方案码恢复', () => {
   const input = scenario({ supports: ['civilight', 'saria', 'saria', 'suzuran', 'unknown'], supportAttack: 1011 })
   const restored = share.readScenarioCode(share.writeScenarioCode(input))
   assert.deepEqual(Array.from(restored.supports), ['civilight', 'saria', 'suzuran'])
   assert.equal(restored.supportAttack, 1011)
-
-  const legacy = share.readScenarioCode('SD4BYlryVFTSw6won')
-  assert.deepEqual(Array.from(legacy.supports), ['civilight'])
-  assert.equal(legacy.supportAttack, 1011)
 })

@@ -1,8 +1,10 @@
-export function createCombatTimeline<Hit>(lastFrame: number) {
+export function createCombatTimeline<Hit>(initialLastFrame: number) {
+  let lastFrame = initialLastFrame
   const attacks = new Set<number>()
   const hits = new Map<number, Hit[]>()
 
   return {
+    extendTo(frame: number) { lastFrame = Math.max(lastFrame, frame) },
     scheduleAttack(frame: number) {
       if (frame <= lastFrame) attacks.add(frame)
     },

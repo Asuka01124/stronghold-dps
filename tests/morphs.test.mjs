@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { loadModel } from '../scripts/load-model.mjs'
 
-const { calculator, catalog, 'scenario-share': share } = await loadModel('calculator', 'catalog', 'scenario-share')
+const { calculator, catalog, morphs, 'scenario-share': share } = await loadModel('calculator', 'catalog', 'morphs', 'scenario-share')
 const operator = 'char_4152_morphs'
 const module = 'uniequip_002_morphs'
 const scenario = (skill, options = {}) => calculator.readScenario({
@@ -43,22 +43,47 @@ test('一技能按自然技力即时施放，卡尔顿击倒增伤留到下一�
   near(collision[0].raw, 63.9)
 })
 
-test('二技能支持噩梦期望和沉睡免疫，醒来伤害按伤害窗口过滤', () => {
+test('二技能对免疫沉睡或未达到惊醒阈值的目标不结算惊醒伤害', () => {
   const immune = calculator.calculate(scenario(2))
   assert.equal(immune.window, 36)
   assert.equal(immune.speed, 166)
   assert.ok(catalog.bosses[calculator.defaultBoss].sleepImmune)
   assert.ok(immune.damageEvents.every(event => event.label !== '噩梦 · 惊醒'))
-  const canSleep = calculator.calculate(scenario(2, { boss: 'mode_multi_abyss:boss_17' }))
+  const highHpBoss = 'mode_multi_abyss:boss_17'
+  assert.ok(!catalog.bosses[highHpBoss].sleepImmune)
+  const canSleep = calculator.calculate(scenario(2, { boss: highHpBoss }))
+  assert.ok(canSleep.damageEvents.every(event => event.label !== '噩梦 · 惊醒'))
+})
+
+test('二技能在后续伤害达到目标最大生命值四成时按独立噩梦概率结算惊醒', () => {
+  const boss = 'enemy_10034_cnvsax:0'
+  const canSleep = calculator.calculate(scenario(2, { boss }))
   const wake = canSleep.damageEvents.filter(event => event.label === '噩梦 · 惊醒')
-  assert.equal(wake[0].frame, canSleep.frames + 70)
+  const direct = canSleep.damageEvents.filter(event => event.label === '闹钟静悄悄')
+  const threshold = catalog.bosses[boss].hp * 0.4
+  assert.ok(direct[1].applied + direct[2].applied < threshold)
+  assert.ok(direct[1].applied + direct[2].applied + direct[3].applied >= threshold)
+  assert.equal(wake[0].frame, direct[3].frame)
   near(wake[0].weight, 0.2)
   near(wake[1].weight, 0.8 * 0.2)
   near(wake[0].raw, canSleep.attack * 3)
   assert.ok(wake.every(event => event.frame <= 36 * 20))
 })
 
-test('三技能每次只命中单 Boss 一次，卡尔顿为莫菲丝叠法穿，低语时光按阻挡提高本体倍率', () => {
+test('噩梦满六秒自然结束，惊醒伤害保留进入噩梦时的攻击力', () => {
+  const input = scenario(2, { boss: 'enemy_10034_cnvsax:0' })
+  const target = catalog.bosses[input.boss]
+  const model = morphs.createMorphsModel(calculator.selectedSkill(input), calculator.profile(input), target, undefined, input.morphs, 20)
+  const threshold = target.hp * 0.4
+  assert.equal(model.nightmare(0, threshold, 100).length, 0)
+  assert.equal(model.nightmare(120, threshold, 200).length, 0)
+  const wake = model.nightmare(239, threshold, 300)
+  assert.equal(wake.length, 1)
+  near(wake[0].raw, 200 * 3)
+  near(wake[0].weight, 0.2)
+})
+
+test('三技能默认按直击，卡尔顿为莫菲丝叠法穿，低语时光按阻挡提高本体倍率', () => {
   const input = scenario(3, { moduleId: module, morphs: { attackers: 1, blocked: true } })
   const result = calculator.calculate(input)
   assert.equal(result.window, 32)
@@ -78,13 +103,24 @@ test('三技能每次只命中单 Boss 一次，卡尔顿为莫菲丝叠法穿�
   near(collisions[0].raw, result.attack * 0.15)
 })
 
+test('三技能开启重叠溅射只追加法伤，每次攻击只触发一组卡尔顿碰撞', () => {
+  for (const tier of [5, 6]) {
+    const input = scenario(3, { tier, moduleId: module, morphs: { attackers: 1, blocked: true, defeats: 1 } })
+    const base = calculator.calculate(input)
+    const withSplash = calculator.calculate({ ...input, morphs: { ...input.morphs, splash: true } })
+    const splash = withSplash.damageEvents.filter(event => event.label === '美梦无尽时 · 溅射')
+    const direct = base.damageEvents.filter(event => event.label === '美梦无尽时')
+    assert.deepEqual(Array.from(splash, event => event.frame), Array.from(direct, event => event.frame))
+    near(splash[0].raw, base.attack * 1.05)
+    assert.deepEqual(withSplash.damageEvents.filter(event => event.label !== '美梦无尽时 · 溅射'), base.damageEvents)
+  }
+})
+
 test('莫菲丝的条件随方案码保存，旧方案默认从零层和零只参战卡尔顿起算', () => {
-  const input = scenario(3, { morphs: { attackers: 4, penetrationStacks: 7, defeats: 3, firstCastStacks: 2, blocked: true } })
+  const input = scenario(3, { morphs: { attackers: 4, penetrationStacks: 7, defeats: 3, firstCastStacks: 2, blocked: true, splash: true } })
   const code = share.writeScenarioCode(input)
-  assert.match(code, /^SD4B/)
+  assert.match(code, /^SD5[A-Za-z0-9]+$/)
   const output = share.readScenarioCode(code)
   assert.equal(output.operator, operator)
   for (const [key, value] of Object.entries(input.morphs)) assert.equal(output.morphs[key], value)
-  assert.equal(share.readScenarioCode('SD4A').morphs.attackers, 0)
-  assert.equal(share.readScenarioCode('SD4A').morphs.penetrationStacks, 0)
 })

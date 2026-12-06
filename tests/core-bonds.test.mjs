@@ -30,7 +30,6 @@ test('十个新版主盟约均可启用，六人档和可调条件随方案码�
   assert.equal(restored.coreBonds.sargonCasts, 2)
   assert.equal(restored.coreBonds.lethaniaBands, 2)
   assert.equal(restored.coreBonds.lethaniaBandSeconds, 3.7)
-  assert.equal(share.readScenarioCode('SD4A').coreBonds.lethaniaBands, 0)
 })
 
 test('炎的六人档按新版 20% 攻击力施加损伤，并缩短元素爆发时间', () => {

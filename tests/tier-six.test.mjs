@@ -10,6 +10,22 @@ const input = (operator, skill, options = {}) => calculator.readScenario({
 })
 const closeTo = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8, `${actual} 不等于 ${expected}`)
 
+test('妮芙二技能对同一目标结算直击和溅射，第二段触发凋亡时保留完整持续伤害', () => {
+  const run = options => calculator.calculate(input('chess_char_6_10_a', 'nymph_2', options))
+  const solo = run({ boss: 'trainingDummy' })
+  assert.equal(solo.window, 1)
+  assert.deepEqual(Array.from(solo.damageEvents, event => event.frame), [10, 17])
+  assert.equal(solo.damageEvents[1].label, '怵然震爆 · 溅射')
+  closeTo(solo.damageEvents[0].raw, solo.damageEvents[1].raw)
+
+  const burst = run({ boss: 'enemy_1007_slime:0', supports: ['skadiS3'], skadiAttack: 400 })
+  assert.equal(burst.elementalBursts.length, 1)
+  assert.equal(burst.elementalBursts[0].frame, 17)
+  assert.equal(burst.window, 15.85)
+  assert.equal(burst.rows.find(row => row.label === '凋亡爆发').hits, 15)
+  assert.equal(burst.rows.find(row => row.label === '编织 · 元素持续伤害').hits, 14)
+})
+
 test('帕拉斯一技能在第四次出手开始双击，每段单独扣除领袖防御', () => {
   const scenario = input(pallas, 'pallas_1')
   const result = calculator.calculate(scenario)

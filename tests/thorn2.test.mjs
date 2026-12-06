@@ -15,14 +15,13 @@ const calc = (skill, fields) => calculator.calculate(scenario(skill, fields))
 const dots = result => result.damageEvents.filter(event => event.label.endsWith('持续伤害'))
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8, `${actual} 不等于 ${expected}`)
 
-test('Ⅵ 阶新版卡池读取新模组和特质，旧方案码保持干员身份', () => {
+test('Ⅵ 阶新版卡池读取新模组和特质，方案码保存干员与参数', () => {
   assert.equal(catalog.catalog.tierSixVersion.clientVersion, '2.8.01')
   assert.match(catalog.operators[operatorId].tiers[6][1].trait, /\+32/)
   assert.match(catalog.operators.chess_char_6_13_a.tiers[6][1].trait, /部署时/)
   assert.match(catalog.operators.chess_char_6_14_a.tiers[6][1].trait, /获得时/)
   assert.ok(catalog.operators.chess_char_6_18_a.tiers[6][1].bondIds.includes('swiftShip'))
   assert.equal(catalog.modules.uniequip_003_lemuen.name, '胜算')
-  assert.equal(share.readScenarioCode('SD4A').operator, 'acrbot')
   const original = scenario(3, { moduleId: 'uniequip_003_thorn2', thorn2NearbyAlly: true,
     thorn2AlchemyHits: false, thorn2DoubledSpeed: true })
   const restored = share.readScenarioCode(share.writeScenarioCode(original))

@@ -1,4 +1,5 @@
-import type { Profile, Skill, Target } from './catalog'
+import type { ModulePhase, Profile, Skill, Target } from './catalog'
+import { talentParams } from './basic-attacks'
 import type { SkillTimeline, TimelineHit } from './skill-timeline'
 
 const xModuleId = 'uniequip_002_blkkgt'
@@ -9,14 +10,13 @@ export function degenbrecherAttackBonus(profile: Profile, moduleId: string): num
   return profile.moduleLevel >= 3 ? 0.08 : profile.moduleLevel >= 2 ? 0.05 : 0
 }
 
-export function degenbrecherTimeline({ skill, profile, target, moduleId, fps, blocked }: {
-  skill: Skill; profile: Profile; target: Target; moduleId: string; fps: number; blocked: boolean
+export function degenbrecherTimeline({ skill, profile, target, moduleId, module, fps, blocked }: {
+  skill: Skill; profile: Profile; target: Target; moduleId: string; module?: ModulePhase; fps: number; blocked: boolean
 }): SkillTimeline {
   const xModule = moduleId === xModuleId
   const yModule = moduleId === yModuleId
-  const level = profile.moduleLevel
-  const talentScale = xModule && level >= 2 ? (level >= 3 ? 1.7 : 1.65) : 1.6
-  const pierce = yModule && level >= 2 ? (level >= 3 ? 0.33 : 0.30) : 0.25
+  const talentScale = Number(talentParams(profile, module, '1')?.atk_scale ?? 1.6)
+  const pierce = Number(talentParams(profile, module, '2')?.def_penetrate ?? 0.25)
   // 第一天赋在普通优先级施加战栗，第二天赋以低优先级在同次伤害计算中读取。
   const effects = { defenseIgnore: target.trembleImmune ? 0 : pierce, fixedDefenseIgnore: yModule ? 70 : 0,
     damageMultiplier: xModule ? 1.1 : 1 }

@@ -71,10 +71,8 @@ test('三技能在散开并追到目标后攻击，范围法伤每秒只结算�
 test('荒芜拉普兰德可改参数随方案码保存，旧方案采用默认值', () => {
   const input = scenario(3, { lappland: { fieldSeconds: 60, travelSeconds: 2.5, bodyHits: false } })
   const code = share.writeScenarioCode(input)
-  assert.match(code, /^SD4B/)
+  assert.match(code, /^SD5[A-Za-z0-9]+$/)
   const output = share.readScenarioCode(code)
   assert.equal(output.operator, operator)
   for (const [key, value] of Object.entries(input.lappland)) assert.equal(output.lappland[key], value)
-  assert.equal(share.readScenarioCode('SD4A').lappland.fieldSeconds, null)
-  assert.equal(share.readScenarioCode('SD4A').lappland.bodyHits, true)
 })

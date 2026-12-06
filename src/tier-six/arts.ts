@@ -37,6 +37,8 @@ export const ceobe: Rule = c => {
   const t = talent(c, '1'), solitude = talent(c, '2')
   const normal = Number(t?.basic_atk_scale ?? t?.atk_scale ?? 0)
   return { type: skill.code === 'S3' ? '物理' : '法术', targetsAir: true, recovery: skill.code === 'S1',
+    ignoreSkillInterval: skill.code === 'S2',
+    intervalBonus: skill.code === 'S2' ? skill.params.base_attack_time - c.profile.interval : undefined,
     attackBonus: conditions.sixCompanion ? 0 : Number(solitude?.atk ?? 0),
     attackSpeed: conditions.sixCompanion ? 0 : Number(solitude?.attack_speed ?? 0),
     resistanceIgnore: Number(trait(c)?.magic_resist_penetrate_fixed ?? 0),
@@ -111,6 +113,25 @@ export const reed: Rule = c => {
     return { scale, damageMultiplier: artsScale * (1 + chance * (markDamage - 1)) }
   }
   if (skill.code === 'S2') {
+    if (c.tier === 5) {
+      const carriers = Math.min(p.max_target ?? 1, conditions.sixCompanion ? 2 : 1)
+      const fireballs = Math.min(3, conditions.sixContacts)
+      const moduleScale = conditions.sixBlocked ? artsScale : 1
+      const hitModifier = (frame: number) => () => {
+        times = times.filter(time => frame - time < expiry)
+        times.push(frame)
+        return moduleScale * (1 + (1 - (1 - mark) ** times.length) * (markDamage - 1))
+      }
+      const pulses = target.airborne ? [] : Array.from({ length: fireballs }, (_, i) => {
+        const delay = i * 0.25
+        return [0, ...intervals(skill.duration, p.cooldown)].map(time => time + delay)
+          .filter(time => time < skill.duration)
+          .flatMap(time => Array.from({ length: carriers }, () => ({
+            ...pulse(c, time, p.atk_scale, '法术', '枯荣共息 · 火球'), damageAtHp: hitModifier(Math.round(time * fps)),
+          })))
+      }).flat()
+      return { ...base, pulses, shot: frame => [{ scale: 1, damageAtHp: hitModifier(frame) }] }
+    }
     const carriers = conditions.sixCompanion ? 2 : 1
     const pulses = target.airborne ? [] : [0, p.cooldown, p.cooldown * 2].flatMap(time => {
       const damage = markedShot(Math.round(time * fps), p.atk_scale)
@@ -138,10 +159,12 @@ export const nymph: Rule = c => {
   const base = { type: '法术' as const, targetsAir: true, attackBonus: stack * Number(ramp?.atk ?? 0),
     attackSpeed: moduleSpeed, startingElement: c.conditions.sixSpecial ? 'necrosis' as const : undefined }
   const necrosis = { kind: 'necrosis' as const, basis: 'dealt' as const }
-  if (c.skill.code === 'S2') return { ...base, duration: c.conditions.sixSpecial ? 15 : 1, noAttacks: true, pulses: [{
-    ...pulse(c, 0.5, p.atk_scale, '法术'), damageMultiplier: modifier, injury: { ...necrosis, ratio: p.ep_damage_ratio },
-    burstDot: { kind: 'necrosis', scale: p.element_atk_scale, interval: talentInterval },
-  }] }
+  if (c.skill.code === 'S2') return { ...base, duration: c.conditions.sixSpecial ? 15 : 1, noAttacks: true,
+    pulses: [pulse(c, 0.5, p.atk_scale, '法术'), pulse(c, 0.83, p.atk_scale, '法术', `${c.skill.name} · 溅射`)].map(hit => ({
+      ...hit, damageMultiplier: modifier, injury: { ...necrosis, ratio: p.ep_damage_ratio },
+      burstDot: { kind: 'necrosis', scale: p.element_atk_scale, interval: talentInterval },
+    })),
+  }
   return { ...base, shot: () => [{
     scale: 1, damageMultiplier: modifier, burstDot: { kind: 'necrosis', scale: talentScale, interval: talentInterval },
     ...(c.skill.code === 'S3' ? { convertDuringBurst: 'necrosis' as const } : {
@@ -206,7 +229,7 @@ export const angelina: Rule = c => {
   const p = c.skill.params, t = talent(c, '1')
   const mass = Math.max(0, (c.target.weight ?? 0) - 1)
   const extra = Number((mass <= Number(t?.mass_level ?? 3) ? t?.atk_scale_hi : t?.atk_scale_lo) ?? 0)
-  return { targetsAir: true, start: p.chant_duration, ammo: p['attack@trigger_time'],
+  return { targetsAir: true, activationDelay: p.chant_duration, ammo: p['attack@trigger_time'],
     attackBonus: Number(talent(c, '2')?.atk ?? 0),
     type: c.skill.code === 'S2' ? '法术' : '物理',
     shot: () => [{ scale: p['attack@atk_scale'] ?? 1 }, { scale: extra, type: '法术', label: '浮力场 · 法术附伤' }],
@@ -221,10 +244,16 @@ export const angel: Rule = c => {
   const count = c.skill.code === 'S3' ? 5 : 1
   const scale = p['attack@atk_scale']
   const ammo = (p['attack@trigger_time'] + (stolen > 0 ? p.addtional_ammo_each : 0)) / count
+  const mod = trait(c)
+  const spThreshold = Number(mod?.['angel2_tr[e].hp_ratio'] ?? 1)
+  const spBonus = c.conditions.sixSelfHp > spThreshold * 100 ? Number(mod?.['angel2_tr[e].sp_recovery_per_sec'] ?? 0) : 0
+  const firstReadySeconds = c.fieldSeconds * c.naturalRate / (c.naturalRate + spBonus)
+  const bombard = { scale: Number(t?.aoe_atk_scale ?? 0), weight: Number(t?.prob ?? 0) * count, label: '轰炸 · 期望' }
   return { ammo, targetsAir: true, attackBonus, attackSpeed: stolen,
+    ...(c.tier === 5 ? { firstReadySeconds, openingSeconds: firstReadySeconds } : {}),
     pulses: c.skill.code === 'S3' && c.conditions.sixSpecial && !c.target.airborne
       ? [pulse(c, 0, p['attack@cannon_atk_scale'], '物理', '投递 · 炮击')] : [],
-    shot: () => [...hits(scale, count), { scale: Number(t?.aoe_atk_scale ?? 0), weight: Number(t?.prob ?? 0) * count, label: '轰炸 · 期望' }],
+    shot: () => c.tier === 6 || c.conditions.sixBlocked ? [...hits(scale, count), bombard] : hits(scale, count),
   }
 }
 

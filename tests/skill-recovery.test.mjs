@@ -44,7 +44,6 @@ test('浓茶和作战粮改变自然回技循环，部署技力和同盟约人�
   assert.equal(firstSkillFrame({ ...input, gear: ['chess_item_3_04_e_b'] }, '飞羽'), 19)
   const code = share.writeScenarioCode({ ...withRations, sameBondAllies: 3 })
   assert.equal(share.readScenarioCode(code).sameBondAllies, 3)
-  assert.equal(share.readScenarioCode('SD4A').sameBondAllies, 0)
 
   const attackRecovery = scenario('wisdel', 'skchr_wisdel_1')
   const original = calculator.calculate(attackRecovery)

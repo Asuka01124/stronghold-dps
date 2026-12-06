@@ -341,7 +341,8 @@ export async function fetchGarrison(cred: string, uid: string, signal?: AbortSig
 
 /* ---------------- 归一化：原始响应 → import 模块认识的格式 ---------------- */
 
-type LoadoutSource = { charId: string; name: string; chessLevel: number | null; charLevel: number | null; evolvePhase: unknown; moduleId: string; skillId: string; equips?: Array<string | null> }
+type LoadoutSource = { charId: string; name: string; chessLevel: number | null; charLevel: number | null; evolvePhase: unknown;
+  moduleId: string; skillId: string; potentialRank?: number; equips?: Array<string | null> }
 
 function pick(value: unknown, key: string) {
   return value && typeof value === 'object' ? (value as Json)[key] : undefined
@@ -361,6 +362,7 @@ function squadOf(record: Json): LoadoutSource[] {
     const chess = pick(entry, 'chessInfo')
     const charIdValue = pick(entry, 'charId') ?? pick(chess, 'charId')
     const nameValue = pick(chess, 'charName')
+    const potentialRank = toNumber(pick(chess, 'potentialRank') ?? pick(entry, 'potentialRank'))
     const rawEquipment = pick(entry, 'equips')
     const equips = Array.isArray(rawEquipment)
       ? rawEquipment.map(item => {
@@ -375,6 +377,7 @@ function squadOf(record: Json): LoadoutSource[] {
         chessLevel: toNumber(pick(chess, 'chessLevel')),
         charLevel: toNumber(pick(chess, 'charLevel')),
         evolvePhase: pick(chess, 'evolvePhase'),
+        ...(potentialRank !== null && potentialRank >= 0 && potentialRank <= 5 ? { potentialRank } : {}),
         moduleId: typeof pick(entry, 'moduleId') === 'string' ? (pick(entry, 'moduleId') as string) : '',
         skillId: typeof pick(entry, 'skillId') === 'string' ? (pick(entry, 'skillId') as string) : '',
         equips,

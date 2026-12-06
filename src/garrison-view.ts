@@ -52,6 +52,7 @@ function loadoutDetails(member: Member, loadout: Loadout) {
     <dl class="records-loadout-fields">
       <div><dt>技能</dt><dd>${escapeHtml(skill)}</dd></div>
       <div><dt>模组</dt><dd>${escapeHtml(module)}</dd></div>
+      ${loadout.potentialRank === undefined ? '' : `<div><dt>潜能</dt><dd>${loadout.potentialRank + 1} 潜</dd></div>`}
       <div><dt>装备</dt><dd>${escapeHtml(gear)}</dd></div>
     </dl>`
 }

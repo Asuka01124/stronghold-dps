@@ -97,7 +97,6 @@ test('狙击镜严格超过三格才生效，叠戴独立乘算并支持距离�
   near(calculator.calculate(equipped).total, total * 1.3 * 1.5)
   const code = share.writeScenarioCode({ ...equipped, targetDistance: 3.125 })
   assert.equal(share.readScenarioCode(code).targetDistance, 3.125)
-  assert.equal(share.readScenarioCode('SD4A').targetDistance, null)
 })
 
 test('叙拉古正装的普通和进阶版读取佩戴者攻速', () => {
@@ -149,7 +148,7 @@ test('坚守和突袭启用时直接使用 3 人档和 50 层档', () => {
 
   for (const [id, count, stacks, field, expected] of [
     ['steadShip', 2, 0, 'count', undefined], ['steadShip', 8, 0, 'count', 3],
-    ['raidShip', 2, 49, 'stacks', undefined], ['raidShip', 2, 70, 'stacks', 50],
+    ['raidShip', 2, 49, 'stacks', 49], ['raidShip', 2, 70, 'stacks', 70],
   ]) {
     const legacy = { ...input, bondSettings: { [id]: { count, stacks } } }
     const restored = share.readScenarioCode(share.writeScenarioCode(legacy))

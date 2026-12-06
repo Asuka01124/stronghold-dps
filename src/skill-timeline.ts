@@ -13,6 +13,11 @@ export type TimelineDamage = {
   weakerDefense?: boolean
   flatInjury?: boolean
   fixedArtsIgnore?: number
+  defenseReduction?: number
+  resistanceReduction?: number
+  targetFragility?: number
+  damageAtHp?: (ratio: number) => number
+  transfer?: { remaining: number; minScale: number }
 }
 
 export type TimelineHit = TimelineDamage & {
@@ -36,6 +41,7 @@ export type SkillTimeline = {
   expectedLastFrame?: number
   attackFrames: number[]
   skillStarts?: number[]
+  skillUseWeights?: Map<number, number>
   hits: TimelineHit[]
   fixedTiming?: boolean
 }

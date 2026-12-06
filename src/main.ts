@@ -2,7 +2,7 @@ import './style.css'
 import { isAttackCycle } from './basic-attacks'
 import {
   activeBondKinds, bondNumberFields, bossFps, calculate, civilightSupportAttack, clamp, createScenario, defaultBond, hasBond, maxActiveBondKinds, numberFields,
-  profile, readDrumDefeatTimes, recoveryWindowSeconds, selectedSkill, selectOperator, slotCount, sourceLinks, unavailable, updateProfile, worn,
+  profile, readDrumDefeatTimes, recoveryWindowSeconds, selectedModule, selectedSkill, selectOperator, slotCount, sourceLinks, unavailable, updateProfile, worn,
   type BondSetting, type Result, type Scenario,
 } from './calculator'
 import { bonds, bosses, carrionStrategy, catalog, equipment, hasOutputModel, modeledBonds, modeledStrategies, modules, operators, solidarityStrategy, strategies, type Profile, type Skill } from './catalog'
@@ -19,8 +19,10 @@ import { morphsLimits, morphsTokenLimit } from './morphs'
 import { clearNumber, easeOutTransition, interpolate, resultTransitionDuration, stageNumber, type ResultTransition } from './result-motion'
 import { pickerScrollButton, updatePickerScrollHint } from './picker-scroll'
 import { mountHoverTooltips } from './tooltip'
-import { readScenarioCode, writeScenarioCode } from './scenario-share'
-import { hasTierSixModel } from './tier-six'
+import { isShareCode } from './share-protocol'
+import { fetchSharedScenario, publishShare } from './share-service'
+import { hasTimelineModel } from './tier-six'
+import { fixedTierParameters } from './tier-four-five'
 import { mountScreenshotImport } from './screenshot-import'
 import { canUseSupport, civilightAttackFields, civilightOperatorId, civilightProfile, createCivilightLoadout, defaultSkadiAttack, isSupportId, skadiOperatorId, supportAttackRange, supportIds, supports, type CivilightAttackField, type SupportSkill } from './support'
 import {
@@ -30,12 +32,6 @@ import {
 
 const workspaceStorageKey = 'stronghold-dps:workspace:v1'
 
-function readSharedWorkspace(): WorkspaceState | null {
-  const code = new URLSearchParams(location.hash.slice(1)).get('s')
-  const scenario = code ? readScenarioCode(code) : null
-  return scenario ? firstWorkspace(scenario) : null
-}
-
 function readSavedWorkspace(): WorkspaceState | null {
   try {
     return readWorkspaceState(localStorage.getItem(workspaceStorageKey))
@@ -44,7 +40,7 @@ function readSavedWorkspace(): WorkspaceState | null {
   }
 }
 
-let state = readSharedWorkspace() ?? readSavedWorkspace() ?? firstWorkspace(createScenario())
+let state = readSavedWorkspace() ?? firstWorkspace(createScenario())
 let lastWorkspace = JSON.stringify(state)
 function saveWorkspace() {
   const serialized = JSON.stringify(state)
@@ -112,10 +108,10 @@ app.innerHTML = `
         <form class="share-import" id="import-form">
           <label>
             ${icon('clipboard')}
-            <input id="import-code" type="text" placeholder="粘贴方案码" aria-label="导入方案码" aria-describedby="import-error"
+            <input id="import-code" type="text" placeholder="粘贴 16 位方案码" aria-label="导入方案码" aria-describedby="import-error"
               autocomplete="off" spellcheck="false" autocapitalize="off">
           </label>
-          <button class="share-import-submit" id="import-submit" type="submit" disabled>导入${icon('arrowRight')}</button>
+          <button class="share-import-submit" id="import-submit" type="submit" disabled><span id="import-submit-label">导入</span>${icon('arrowRight')}</button>
         </form>
         <p class="share-error" id="import-error" role="status"></p>
         <div class="share-preview" id="import-preview" hidden>
@@ -330,24 +326,51 @@ function pickerSearch(input: string) {
   return `<label class="picker-search">${icon('search')}${input}</label>`
 }
 
-function inlinePicker(key: string, label: string, content: string, className = 'picker-trigger') {
+function pickerSearchField(key: string, label: string, placeholder: string) {
+  return pickerSearch(`<input type="search" data-picker-search aria-label="搜索${label}" placeholder="${placeholder}" aria-controls="picker-${key}" autocomplete="off" hidden />`)
+}
+
+function pickerList(key: string, label: string) {
+  return `<div class="${key === 'support' ? 'selection-tags' : 'picker-list'}" data-picker-list role="group" aria-label="${label}列表"></div>`
+}
+
+function popoverPickerPanel(key: string, label: string, placeholder = '搜索' + label) {
+  return `<div id="picker-${key}" class="picker-panel gear-popover" data-picker-panel hidden>
+    ${pickerSearchField(key, label, placeholder)}${pickerList(key, label)}
+  </div>`
+}
+
+function inlinePicker(key: string, label: string, content: string, className = 'picker-trigger', tooltip?: string) {
   const gear = key.startsWith('gear-')
   const filter = key === 'boss'
-  const placeholder = key === 'operator' ? '搜索名称或简称' : gear || key === 'support' ? '搜索' + label : '搜索'
-  const searchInput = `<input type="search" data-picker-search aria-label="搜索${label}" placeholder="${placeholder}" aria-controls="picker-${key}" autocomplete="off" hidden />`
-  const search = pickerSearch(searchInput)
-  const list = `<div class="${key === 'support' ? 'selection-tags' : 'picker-list'}" data-picker-list role="group" aria-label="${label}列表"></div>`
+  const placeholder = key === 'support' ? '搜索' + label : '搜索'
+  const list = pickerList(key, label)
   return `<div class="inline-picker inline-picker--plain">
     <div class="picker-heading">
-      <button class="${className}" type="button" data-action="choose" data-key="${key}" aria-expanded="false" aria-controls="picker-${key}">${content}<i class="chevron" aria-hidden="true"></i></button>
-      ${gear ? '' : search}
+      <button class="${className}" type="button" data-action="choose" data-key="${key}" aria-expanded="false" aria-controls="picker-${key}"${tooltip ? ` data-tooltip="${escape(tooltip)}"` : ''}>${content}<i class="chevron" aria-hidden="true"></i></button>
+      ${gear ? '' : pickerSearchField(key, label, placeholder)}
     </div>
-    <div id="picker-${key}" class="picker-panel${gear ? ' gear-popover' : ''}" data-picker-panel hidden>
-      ${gear ? search : ''}
+    ${gear ? popoverPickerPanel(key, label) : `<div id="picker-${key}" class="picker-panel" data-picker-panel hidden>
       ${filter ? `<div class="picker-list-heading"><span>${label}列表</span><div data-picker-filter></div></div>` : ''}
-      ${!gear && key !== 'support' ? `<div class="picker-list-frame">${list}${pickerScrollButton(label)}</div>` : list}
-    </div>
+      ${key === 'support' ? list : `<div class="picker-list-frame">${list}${pickerScrollButton(label)}</div>`}
+    </div>`}
   </div>`
+}
+
+function operatorPicker(title: string, tooltip?: string) {
+  return `<details id="operator-selection">
+    <summary class="section-trigger" data-key="operator"${tooltip ? ` data-tooltip="${escape(tooltip)}"` : ''}>
+      ${title}<i class="chevron" aria-hidden="true"></i>
+    </summary>
+    <div class="inline-picker inline-picker--plain operator-categories">
+      <div class="selection-tags" role="group" aria-label="阶级与盟约">
+        ${[...operatorGroups].map(([id, group]) => `<button class="selection-tag" type="button" data-action="choose"
+          data-key="operator-group" data-picker-group="${id}" aria-expanded="false" aria-controls="picker-operator-group">
+          <span class="selection-tag-mark" aria-hidden="true"></span>${escape(group.name)}</button>`).join('')}
+      </div>
+      ${popoverPickerPanel('operator-group', '干员', '搜索名称或简称')}
+    </div>
+  </details>`
 }
 
 function gearPresetControls(target: 'main' | 'civilight', slots: number) {
@@ -381,7 +404,7 @@ function bondStackInput(id: string, value: number) {
   </label>`
 }
 
-const bondIds = [...new Set([...modeledBonds.keys(), 'indomShip', 'swiftShip'])]
+const bondIds = [...modeledBonds.keys(), 'indomShip']
 const coreParameterIds = Object.keys(coreBondSettings) as CoreBondSetting[]
 const bondParameterIds = [...modeledBonds]
   .flatMap(([id, { stacks, upgrade }]) => {
@@ -472,20 +495,19 @@ function coreBondParameter(key: CoreBondSetting, scenario: Scenario, advanced: b
   const value = scenario.coreBonds[key]
   const hidden = showCoreBondParameter(key, scenario, advanced) ? '' : ' hidden'
   const step = 'step' in field ? field.step : 1
+  const label = `<span class="core-bond-label">${field.label}</span>`
   return 'max' in field
-    ? `<label class="core-bond-parameter" id="bond-condition-${key}"${hidden}>
-        <span>${field.label}</span>
-        <span class="bond-control bond-value bond-value--stacks">
+    ? `<label class="core-bond-parameter bond-control bond-value" id="bond-condition-${key}"${hidden}>
+        ${label}
+        <span class="core-bond-value">
           <input data-core-bond="${key}" type="number" min="0" max="${field.max}" step="${step}" inputmode="${step < 1 ? 'decimal' : 'numeric'}" value="${value}">
           <span aria-hidden="true">${field.unit}</span>
         </span>
       </label>`
-    : `<div class="core-bond-parameter" id="bond-condition-${key}"${hidden}>
-        <label class="bond-tier">
-          <input type="checkbox" data-core-bond="${key}"${value ? ' checked' : ''}>
-          <span class="bond-control"><span class="bond-tier-mark" aria-hidden="true">✓</span>${field.label}</span>
-        </label>
-      </div>`
+    : `<label class="core-bond-parameter bond-tier" id="bond-condition-${key}"${hidden}>
+        <input type="checkbox" data-core-bond="${key}"${value ? ' checked' : ''}>
+        <span class="bond-control">${label}<span class="bond-tier-mark" aria-hidden="true">✓</span></span>
+      </label>`
 }
 
 function bondParameters(id: string, scenario: Scenario, setting?: BondSetting) {
@@ -496,12 +518,14 @@ function bondParameters(id: string, scenario: Scenario, setting?: BondSetting) {
   return `<div class="bond-parameter" id="bond-parameter-${id}"${setting ? '' : ' hidden'}>
     <span class="bond-name">${escape(bonds[id].name)}</span>
     <div class="bond-controls">
-      ${stacks !== undefined ? bondStackInput(id, values.stacks) : ''}
-      ${upgrade ? `<label class="bond-tier">
-        <input type="checkbox" id="bond-upgrade-${id}" data-bond-upgrade="${id}"
-          aria-label="${escape(`${bonds[id].name} ${label}`)}"${advanced ? ' checked' : ''}>
-        <span class="bond-control"><span class="bond-tier-mark" aria-hidden="true">✓</span>${escape(label)}</span>
-      </label>` : ''}
+      <div class="bond-primary-controls">
+        ${stacks !== undefined ? bondStackInput(id, values.stacks) : ''}
+        ${upgrade ? `<label class="bond-tier">
+          <input type="checkbox" id="bond-upgrade-${id}" data-bond-upgrade="${id}"
+            aria-label="${escape(`${bonds[id].name} ${label}`)}"${advanced ? ' checked' : ''}>
+          <span class="bond-control"><span class="bond-tier-mark" aria-hidden="true">✓</span>${escape(label)}</span>
+        </label>` : ''}
+      </div>
       ${coreParameterIds.filter(key => coreBondSettings[key].bond === id).map(key => coreBondParameter(key, scenario, advanced)).join('')}
     </div>
     ${stacks !== undefined ? `<p id="bond-error-${id}" class="bond-error" role="status"></p>` : ''}
@@ -527,6 +551,7 @@ function morphsParameters(skill: Skill, stats: Profile, scenario: Scenario, slee
       ${field('morphs-penetration', 'penetrationStacks', '初始法穿', '层')}
       ${skill.code !== 'S2' ? field('morphs-defeats', 'defeats', '每次击倒卡尔顿', '只', tokenLimit) : ''}
       ${skill.code === 'S1' ? field('morphs-first-stacks', 'firstCastStacks', '首发增伤', '层') : ''}
+      ${skill.code === 'S3' ? conditionField('morphs-splash', '其他目标的溅射命中 Boss', morphs.splash) : ''}
       ${moduleId ? `<div class="bond-parameter">
         <span class="bond-name">阻挡条件</span>
         <div class="bond-controls"><label class="bond-tier">
@@ -642,15 +667,16 @@ function thorn2Parameters(scenario: Scenario) {
   </details>`
 }
 
-function tierSixParameters(scenario: Scenario) {
+function timelineParameters(scenario: Scenario) {
   const { skill } = scenario
-  if (scenario.tier !== 6 || !hasOutputModel(scenario.operator, skill, scenario.tier)) return ''
+  if (!hasTimelineModel(scenario.operator, skill, scenario.tier)) return ''
+  const labels = scenario.tier < 6 ? fixedTierParameters[skill] : undefined
   const number = (id: string, label: string, value: number, min: number, max: number, step: number, unit: string) => `
     <label class="bond-parameter"><span class="bond-name">${label}</span>
       <span class="bond-control bond-value"><input id="${id}" type="number" min="${min}" max="${max}" step="${step}"
         value="${value}"><span aria-hidden="true">${unit}</span></span>
     </label>`
-  const companion = skill.startsWith('skchr_cerber_') ? '周围有其他友方单位'
+  const companion = labels?.companion ?? (skill.startsWith('skchr_cerber_') ? '周围有其他友方单位'
     : skill === 'skchr_skadi2_3' ? '周围有友方干员'
     : skill.startsWith('skchr_chen2_') ? '场上有水地形'
     : skill.startsWith('skchr_shwaz_') ? '场上有其他狙击干员'
@@ -666,8 +692,8 @@ function tierSixParameters(scenario: Scenario) {
     : skill === 'skchr_oblvns_2' ? '使用风琴音色'
     : skill.startsWith('skchr_ray_') ? 'Boss 位于沙地兽侦察区域'
     : skill.startsWith('skchr_orchd2_') ? '部署点邻近上次部署位置'
-    : skill.startsWith('skchr_mlyss_') ? '复制远程干员' : ''
-  const special = skill === 'skchr_typhon_2' ? '技能已经永久生效'
+    : skill.startsWith('skchr_mlyss_') ? '复制远程干员' : '')
+  const special = labels?.special ?? (skill === 'skchr_typhon_2' ? '技能已经永久生效'
     : skill === 'skchr_chen2_2' ? '蓄力完成'
     : skill === 'skchr_ash_2' ? 'Boss 能被闪光弹晕眩'
     : skill === 'skchr_ash_3' ? '破墙弹撞到高台'
@@ -704,8 +730,8 @@ function tierSixParameters(scenario: Scenario) {
     : skill.startsWith('skchr_orchd2_') ? '部署后首次开启技能'
     : skill === 'skchr_chyue_1' ? '按满充能三段释放'
     : skill === 'skchr_chyue_2' ? 'Boss 已受止戈影响'
-    : skill === 'skchr_chyue_3' ? '已完成五次启动' : ''
-  const contactName = skill === 'skchr_cetsyr_2' ? '微尘碰撞次数'
+    : skill === 'skchr_chyue_3' ? '已完成五次启动' : '')
+  const contactName = labels?.contacts ?? (skill === 'skchr_cetsyr_2' ? '微尘碰撞次数'
     : /^skchr_(ela|doroth)_/.test(skill) ? 'Boss 触发陷阱数'
     : skill.startsWith('skchr_nymph_') ? '开技前天赋层数'
     : skill.startsWith('skchr_dusk_') ? '开技前天赋层数'
@@ -727,23 +753,25 @@ function tierSixParameters(scenario: Scenario) {
     : skill.startsWith('skchr_wang_') ? 'Boss 触发的棋子数'
     : skill === 'skchr_orchd2_1' ? '是否还有充能（0 或 1）'
     : skill === 'skchr_orchd2_3' ? '贯穿箭矢命中次数'
-    : skill.startsWith('skchr_mlyss_') ? '能命中 Boss 的流形数' : ''
-  const incoming = skill === 'skchr_mcnist_2' ? '屏障被打破间隔'
+    : skill.startsWith('skchr_mlyss_') ? '能命中 Boss 的流形数' : '')
+  const incoming = labels?.incoming ?? (skill === 'skchr_mcnist_2' ? '屏障被打破间隔'
     : skill.startsWith('skchr_wang_') ? '棋子触发间隔'
     : skill === 'skchr_haruka_2' ? '浮泡被打破间隔'
-    : 'Boss 攻击间隔（0 为不攻击）'
+    : 'Boss 攻击间隔（0 为不攻击）')
   const flow = skill.startsWith('skchr_mlyss_')
   const fields = [
-    /^skchr_(gvial2|horn|lessng|acfend|acpion|hsgma2)_|^skchr_chen2_2$/.test(skill)
-      ? conditionField('six-blocked', skill === 'skchr_chen2_2' ? 'Boss 位于霰弹高伤区' : '本体持续阻挡 Boss', scenario.sixBlocked) : '',
+    labels?.blocked || /^skchr_(gvial2|horn|lessng|acfend|acpion|hsgma2)_|^skchr_chen2_2$/.test(skill)
+      ? conditionField('six-blocked', labels?.blocked ?? (skill === 'skchr_chen2_2' ? 'Boss 位于霰弹高伤区' : '本体持续阻挡 Boss'), scenario.sixBlocked) : '',
+    skill === 'skchr_rosmon_3'
+      ? conditionField('rosmontis-splash', '其他被阻挡目标的溅射命中 Boss', scenario.rosmontisSplash) : '',
     companion ? conditionField('six-companion', companion, scenario.sixCompanion) : '',
     special ? conditionField('six-special', special, scenario.sixSpecial) : '',
-    /^skchr_(hsguma|hsgma2|nian|lessng|crosly|phatm2|wang)_|^skchr_(mudrok_2|rmixer_[13]|dminon_3|mcnist_2|haruka_[23]|mantra_3|oxi_2|excu2_2)$/.test(skill)
+    labels?.incoming || /^skchr_(hsguma|hsgma2|nian|lessng|crosly|phatm2|wang)_|^skchr_(mudrok_2|rmixer_[13]|dminon_3|mcnist_2|haruka_[23]|mantra_3|oxi_2|excu2_2)$/.test(skill)
       ? number('six-incoming', incoming, scenario.sixIncomingInterval, 0, 60, 0.1, '秒') : '',
     contactName ? number('six-contacts', contactName, scenario.sixContacts, ...numberFields.sixContacts, 1, '') : '',
     skill === 'skchr_skadi2_3' ? conditionField('six-contact', '海嗣范围覆盖 Boss', scenario.sixContacts > 0) : '',
-    /^skchr_(zuole|hsgma2|phenxi|titi|chyue)_/.test(skill)
-      ? number('six-self-hp', '本体生命比例', scenario.sixSelfHp, ...numberFields.sixSelfHp, 1, '%') : '',
+    labels?.selfHp || /^skchr_(zuole|hsgma2|phenxi|titi|chyue)_/.test(skill)
+      ? number('six-self-hp', labels?.selfHp ?? '本体生命比例', scenario.sixSelfHp, ...numberFields.sixSelfHp, 1, '%') : '',
     flow ? number('six-flow-attack', '复制后的流形攻击力', scenario.sixFlowAttack, ...numberFields.sixFlowAttack, 1, '') : '',
     flow ? number('six-flow-interval', '流形攻击间隔', scenario.sixFlowInterval, 0.1, 10, 0.01, '秒') : '',
     flow ? conditionField('six-flow-arts', '流形造成法术伤害', scenario.sixFlowArts) : '',
@@ -770,6 +798,8 @@ function combatConditionParameters(scenario: Scenario) {
   </details>`
 
   const fields = [
+    scenario.operator === 'wisdel' && skill === 'skchr_wisdel_2'
+      ? conditionField('wisdel-full-splash', '满溅射', scenario.wisdelFullSplash) : '',
     skill === 'skchr_svrash_1' ? conditionField('silverash-melee', '使用近战攻击', scenario.silverashMelee) : '',
     moduleId === 'uniequip_002_huang' ? conditionField('huang-blocked', '本体持续阻挡 Boss', scenario.huangBlocked) : '',
     moduleId === 'uniequip_003_huang' ? conditionField('huang-above-half', '本体生命高于 50%', scenario.huangAboveHalf) : '',
@@ -781,6 +811,56 @@ function combatConditionParameters(scenario: Scenario) {
   </details>` : ''
 }
 
+const makotoSplashNote = '结城理自己的总攻击已计入。其他 S.E.E.S. 成员的总攻击也可能覆盖 Boss，需要看成员配置和站位。'
+const goldenglowSplashNote = '浮游单元按集中攻击 Boss 的期望计算。分头索敌后，能有多少额外爆炸波及 Boss 取决于其他目标的位置。'
+const wisdelSplashNote = '残影爆炸按当前主目标结算。切换攻击目标后，留在附近敌人身上的残影可能额外炸到 Boss。'
+
+const operatorSkillNotes: Partial<Record<string, string>> = {
+  skchr_nymph_2: '怵然震爆的直击和随后一段溅射都会命中主目标，两段分别累积凋亡损伤。',
+  skchr_rosmon_3: '可开启旁边被阻挡目标的溅射。地面 Boss 自身未被阻挡时，也可由这发溅射命中。余震数适用于每个落点。',
+  skchr_morphs_2: '按普通血条结算。目标进入噩梦后，6 秒内受到相当于最大生命值 40% 的伤害才会惊醒。附近敌人惊醒时也可能波及 Boss，此部分取决于站位。',
+  skchr_morphs_3: '默认按单 Boss 直击计算。若第二个目标的溅射也能命中 Boss，可开启额外一段 105% 法术伤害。该段按基础溅射倍率估算。',
+  skchr_leizi2_1: '目前按一道斩击计算。多方向斩击重叠时，Boss 可能吃到多道，取决于双方站位。',
+  skchr_leizi2_3: '用「每次攻击的电流命中次数」填写实际叠到 Boss 的电流数。',
+  skchr_etlchi_2: '两道血镰的路径可以重叠。Boss 能否同时吃到两道取决于落点和站位，本技能的重叠伤害暂未建模。',
+  skchr_makoto_1: makotoSplashNote,
+  skchr_makoto_2: makotoSplashNote,
+  skchr_makoto_3: makotoSplashNote,
+  skchr_reed2_3: '附近带余烬的敌人被击倒时，爆炸能波及 Boss。连锁爆炸取决于小怪的站位和击倒顺序，暂未计入。',
+  skchr_clemnt_3: '炮击按 Boss 自己的侵蚀爆发触发。附近敌人爆发触发的额外炮击可能覆盖 Boss，暂未计入。',
+  skchr_accast_3: '按单落点计算。第二个目标的落点与 Boss 重叠时，额外溅射的结算仍需实测。',
+  skchr_gdglow_1: goldenglowSplashNote,
+  skchr_gdglow_2: goldenglowSplashNote,
+  skchr_gdglow_3: goldenglowSplashNote,
+  skchr_thorn2_2: '按一次开技的炼金单元覆盖计算。不同次开技留下的炼金区域重叠时，额外覆盖暂未计入。',
+  skchr_thorn2_3: '按一次开技的炼金单元覆盖计算。不同次开技留下的炼金区域重叠时，额外覆盖暂未计入。',
+  skchr_necras_1: '按填写的参战仆役数计算。小怪倒地后生成或升级新仆役带来的额外伤害取决于战况。',
+  skchr_phenxi_2: '灼痕和最远端爆炸可分别命中 Boss。请按实际站位填写灼痕命中次数和最远端爆炸是否命中。',
+  skchr_headb2_3: '锤击和高台扩散可分别命中 Boss。请按站位填写每轮能覆盖 Boss 的高台波数。',
+  skchr_oxi_3: '默认每波计一枚投射物命中 Boss。多枚投射物同时覆盖时可出现额外伤害，取决于 Boss 的位置和体积。',
+  skchr_haruka_2: '按填写的友军数计算治疗溅射，浮泡破碎产生的溅射另按所填间隔结算。',
+  skchr_mcnist_2: '屏障破碎的范围伤害按填写的破碎间隔估算。两道屏障的覆盖取决于阻挡和站位。',
+  skchr_doroth_2: '按填写的陷阱数结算。请只填实际能命中 Boss 的陷阱。',
+  skchr_doroth_3: '按填写的陷阱数结算。请只填能波及 Boss 的陷阱，连锁起爆顺序采用简化估算。',
+  skchr_ling_3: '多只召唤物的范围覆盖可重叠。请按实际站位填写能命中 Boss 的召唤物数。',
+  skchr_mgllan_2: '多台无人机的范围覆盖可重叠。请按实际站位填写能命中 Boss 的召唤物数。',
+  skchr_mgllan_3: '多台无人机的范围覆盖可重叠。请按实际站位填写能命中 Boss 的召唤物数。',
+  skchr_ash_3: '破墙弹的落点由高台决定。请按实际站位设置是否撞到高台。',
+  skchr_orchd2_3: '贯穿命中次数取决于箭矢路径。请按实际站位填写能命中 Boss 的箭数。',
+  skchr_halo2_1: '攻击可在多个敌人间来回跳跃，经其他敌人弹回 Boss 的额外命中暂未建模。',
+  skchr_halo2_3: '不同目标之间的伤害传导取决于站位和索敌，此联动暂未建模。',
+  skchr_narant_1: '投射物可在敌人之间弹射。经旁边敌人再次弹回 Boss 的额外伤害暂未计入。',
+  skchr_wisdel_1: wisdelSplashNote,
+  skchr_wisdel_3: wisdelSplashNote,
+  skchr_angel2_2: '自身耗弹触发的轰炸可以计入。其他干员耗弹触发的轰炸能否覆盖 Boss，取决于该干员的攻击范围。',
+  skchr_angel2_3: '可设置投递炮击和自身耗弹轰炸能否命中 Boss。其他干员耗弹触发的额外轰炸取决于队友的攻击范围。',
+  skchr_lmlee_3: '统计永续生效后的 30 秒。「但思善恶」按部署后每 3 秒成功扣费叠层，假定老鲤全程在场。',
+  skchr_closur_3: '援军阻挡可以提高可露希尔对 Boss 的伤害。每 9 次攻击增加可同时攻击的敌人数，单个 Boss 每次受到一段伤害。',
+  skchr_kalts2_2: '按医疗单元每发都覆盖 Boss 结算真实伤害，统计至打完弹药。',
+  skchr_aglna2_2: '统计从触发技能开始，包含最初 2.5 秒吟唱和之后 22 秒输出。天赋附伤按失重后的目标重量计算。',
+  skchr_aglna2_3: '按持续命中单 Boss 结算，直到弹药耗尽。主击为物理伤害，另按失重后的目标重量计算天赋法伤。',
+}
+
 function renderControls(switchingPlan: boolean) {
   const scenario = current()
   const controls = element('form-controls')
@@ -790,7 +870,8 @@ function renderControls(switchingPlan: boolean) {
   const boss = bosses[scenario.boss]
   const slots = slotCount(scenario)
   const equipped = scenario.gear.slice(0, slots).filter(id => id && id !== 'none').length
-  const surtrModule = stats ? modules[scenario.moduleId]?.phases[stats.moduleLevel]?.surtr : undefined
+  const module = stats ? selectedModule(scenario, stats) : undefined
+  const surtrModule = module?.surtr
   const pallas = scenario.skill.startsWith('skchr_pallas_')
   const nearl = scenario.skill.startsWith('skchr_nearl2_')
   const nearlS3 = scenario.skill === 'skchr_nearl2_3'
@@ -801,7 +882,7 @@ function renderControls(switchingPlan: boolean) {
   const combinations = [...new Set(combineEquipment(scenario.gear.slice(0, slots)).combinedIds.map(id => equipment[id].name))]
   const hasScope = items.some(item => item.model === 'scope')
   const lemuenDistance = scenario.moduleId === 'uniequip_003_lemuen' && scenario.skill !== 'skchr_lemuen_3'
-  const moduleDistance = stats && scenario.tier === 6 && !!modules[scenario.moduleId]?.phases[stats.moduleLevel]?.traitEffects?.[0]?.params.max_dist
+  const moduleDistance = scenario.tier === 6 && !!module?.traitEffects?.[0]?.params.max_dist
   const hasRations = items.some(item => item.model === 'deployment-sp')
   const bondsOpen = controls.querySelector<HTMLDetailsElement>('#bond-group')?.open ?? true
   const showBondParameters = bondParameterIds.some(id => scenario.bondSettings[id])
@@ -814,10 +895,14 @@ function renderControls(switchingPlan: boolean) {
   element<HTMLButtonElement>('batch-add').disabled = !availablePlans(state)
   element('show-comparison').hidden = state.plans.length < 2
   element('share-copy-actions').hidden = !op
+  const operatorTooltip = scenario.operator === 'chess_char_5_13_a'
+    ? '本体血量变化对输出影响较小，模组攻速按满血档计算。'
+    : scenario.operator === 'wisdel' && scenario.skill === 'skchr_wisdel_2'
+      ? '「满溅射」默认开启，前半段三发主弹及余震均覆盖 Boss。关闭后，前半段每轮只计一发直击及其余震。过载每轮默认四发全中，残影爆炸按 Boss 身上的残影计算期望。'
+      : scenario.tier >= 5 ? operatorSkillNotes[scenario.skill] : undefined
   controls.innerHTML = `
     <section class="form-group">
-      ${op ? pickerField('operator', '干员', op.name)
-        : inlinePicker('operator', '干员', sectionHeading('选择干员'), 'picker-trigger section-trigger')}
+      ${operatorPicker(op ? sectionHeading('干员', op.name) : sectionHeading('选择干员'), operatorTooltip)}
       <div class="state-row">
         ${operatorPhase(op ? scenario.elite : null)}
         ${op ? `<span class="state-meta">
@@ -834,6 +919,12 @@ function renderControls(switchingPlan: boolean) {
       ${stats ? (stats.moduleIds.length ? selectField('module', '模组', scenario.moduleId,
         [...stats.moduleIds.map(id => ({ id, name: modules[id].name, detail: `${stats.moduleLevel} 级` })), { id: '', name: '未装备' }]) : '')
         : selectField('module', '模组', '', [{ id: '', name: '—' }], true)}
+      ${op?.fixedPotentialRank !== undefined ? selectField('potential', '潜能', String(op.fixedPotentialRank),
+        [{ id: String(op.fixedPotentialRank), name: `${op.fixedPotentialRank + 1} 潜`, detail: '系统预设' }], true)
+        : op?.potentialLabels?.length ? selectField('potential', '潜能', String(scenario.potentialRank), [
+          { id: '0', name: '1 潜' },
+          ...op.potentialLabels.map((detail, index) => ({ id: String(index + 1), name: `${index + 2} 潜`, detail })),
+        ]) : ''}
       ${surtrModule ? `<label class="blocked-option"><input type="checkbox" id="surtr-blocked" ${scenario.surtrBlocked ? 'checked' : ''}>目标正被史尔特尔阻挡</label>` : ''}
       ${pallas ? `
         <label class="effect-parameter">帕拉斯生命
@@ -863,7 +954,7 @@ function renderControls(switchingPlan: boolean) {
         ${lapplandSkill ? lapplandParameters(lapplandSkill, scenario, openGroups.includes('lappland-parameters')) : ''}
         ${scenario.skill.startsWith('skchr_thorn2_') ? thorn2Parameters(scenario) : ''}
         ${combatConditionParameters(scenario)}
-        ${tierSixParameters(scenario)}
+        ${timelineParameters(scenario)}
       </div>
     </section>
     <section class="form-group">
@@ -873,7 +964,7 @@ function renderControls(switchingPlan: boolean) {
         <span class="target-stat-tip" tabindex="0" data-tooltip="降低受到的法术伤害。">法抗 <b>${boss.resistance}</b>${icon('info')}</span>
         <span>最大生命 <b>${boss.hp > 0 ? integer.format(boss.hp) : '—'}</b></span>
       </div>
-      ${hasScope || lemuenDistance || moduleDistance ? `<label class="effect-parameter">
+      ${hasScope || lemuenDistance || moduleDistance || scenario.skill === 'skchr_heyak_3' ? `<label class="effect-parameter">
         <span>目标中心距离（格）</span>
         <input id="target-distance" type="number" min="0" step="any" inputmode="decimal"
           value="${scenario.targetDistance ?? ''}" placeholder="${hasScope ? '默认触发狙击镜' : moduleDistance ? '默认最短距离' : '默认 1 格'}">
@@ -1080,7 +1171,10 @@ function updateComparison(plans: EvaluatedPlan[]) {
   if (differences.length) element('comparison-window-note-text').textContent = `${differences.join('、')}存在差异，比较时请注意口径。`
   const rows = plans.map(({ id, scenario, result }) => {
     const label = planName(state, id)
-    const operator = operators[scenario.operator]?.name ?? '未选干员'
+    const actor = operators[scenario.operator]
+    const operator = actor?.name ?? '未选干员'
+    const potential = actor?.potentialLabels?.length || actor?.fixedPotentialRank !== undefined
+      ? ` · ${scenario.potentialRank + 1} 潜` : ''
     const skill = selectedSkill(scenario)
     const change = result && baseline ? result.dps - baseline.dps : null
     const base = id === state.baseline
@@ -1092,7 +1186,7 @@ function updateComparison(plans: EvaluatedPlan[]) {
         aria-label="编辑${label} ${escape(operator)}" aria-pressed="${id === state.editing}">
         <i class="dot comparison-plan-marker" aria-hidden="true"></i>
         <span class="comparison-plan-name"><span class="comparison-plan-id">${label.slice(-1)}</span> <b>${escape(operator)}</b>
-          <small>${skill ? escape(`${skill.code} ${skill.name}`) : '—'} · ${scenario.elite ? '精锐' : '初始'}</small>
+          <small>${skill ? escape(`${skill.code} ${skill.name}`) : '—'} · ${scenario.elite ? '精锐' : '初始'}${potential}</small>
           ${commonTarget ? '' : `<small>${escape(describeTarget(scenario.boss))}</small>`}
         </span></button></th>
       <td role="cell" class="comparison-context" data-column="统计窗口">${result ? `${number.format(result.window)}s<small>${result.windowStart}</small>` : '—'}</td>
@@ -1221,7 +1315,7 @@ function readOutput(scenario: Scenario) {
   const result = plans.find(plan => plan.id === state.editing)?.result ?? null
   const empty = !scenario.operator
   const skill = selectedSkill(scenario)
-  const approximation = skill && scenario.tier === 6 && hasTierSixModel(scenario.operator, skill.id)
+  const approximation = skill && hasTimelineModel(scenario.operator, skill.id, scenario.tier)
     ? ' · 部分命中间隔和概率按模型估算' : ''
   return { plans, result, empty, skill, approximation, reasons: !result && !empty ? unavailable(scenario).join('、') : '' }
 }
@@ -1321,7 +1415,9 @@ function updateResult({ plans, result, empty, skill, approximation, reasons }: R
     ? `${formatNumber(result.window)} 秒总伤` : '技能总伤', result.total, formatInteger, '', dataMotion)
   const shotsLabel = result.waveIntervals ? '簇火波次'
     : skill && lapplandSkillIds.includes(skill.id) ? '本体出手' : '出手次数'
-  updateMetric('shots', shotsLabel, result.shots, formatInteger, result.waveIntervals ? '波' : '次', dataMotion)
+  const expectedShots = result.swiftSampled && result.shots % 1 !== 0
+  updateMetric('shots', expectedShots ? '期望出手次数' : shotsLabel, result.shots,
+    expectedShots ? formatNumber : formatInteger, result.waveIntervals ? '波' : '次', dataMotion)
   if (result.waveIntervals) {
     updateMetric('cadence', '常态 / 过载间隔', result.waveIntervals.map(formatNumber).join(' / '), formatNumber, '秒', dataMotion)
   } else if (result.fixedTiming) {
@@ -1339,7 +1435,10 @@ function updateResult({ plans, result, empty, skill, approximation, reasons }: R
     : result.changingSpeed ? '窗口内出手节奏会变化'
     : result.nextSpeed === null ? '当前已达模型最快档' : `下个出手档还差 ${number.format(result.nextSpeed - result.speed)} 攻速`
   const opening = result.firstReadySeconds === undefined ? '' : ` · 预计首次开技 ${number.format(result.firstReadySeconds)} 秒`
-  element('result-note').textContent = `局内攻速 ${number.format(result.speed)} · ${next}${opening}${result.phaseReduction ? ' · 已计入低血量减伤' : ''}${approximation}`
+  const swift = result.swiftChance === undefined ? '' : ` · 迅捷单次概率 ${number.format(result.swiftChance * 100)}%${result.swiftSampled ? '（伤害按样本估算）' : ''}`
+  const casts = result.skillUses === undefined ? ''
+    : ` · ${result.swiftChance === undefined ? '' : '期望'}开技 ${number.format(result.skillUses)} 次`
+  element('result-note').textContent = `局内攻速 ${number.format(result.speed)} · ${next}${opening}${casts}${swift}${result.phaseReduction ? ' · 已计入低血量减伤' : ''}${approximation}`
 }
 
 function renderResult() {
@@ -1448,6 +1547,20 @@ function refresh({ animateModuleExit = false } = {}) {
 
 const byName = new Intl.Collator('zh-CN')
 const operatorIds = Object.keys(operators).sort((a, b) => byName.compare(operators[a].name, operators[b].name))
+type OperatorGroup = { name: string; ids: string[]; tier?: number }
+const operatorGroups = new Map<string, OperatorGroup>()
+for (const [tier, roman] of catalog.roman.entries()) {
+  if (!tier) continue
+  const ids = operatorIds.filter(id => operators[id].tiers[tier])
+  if (ids.length) operatorGroups.set(`tier-${tier}`, { name: `${roman} 阶`, ids, tier })
+}
+const nativeBondsByOperator = new Map(operatorIds.map(id => [
+  id, new Set(Object.values(operators[id].tiers).flat().flatMap(profile => profile.bondIds)),
+]))
+for (const bond of new Set([...bondIds, ...Object.keys(bonds)])) {
+  const ids = operatorIds.filter(id => nativeBondsByOperator.get(id)?.has(bond))
+  if (ids.length) operatorGroups.set(`bond-${bond}`, { name: bonds[bond].name, ids })
+}
 const enemyIds = Object.keys(bosses).filter(id => bosses[id].kind === 'enemy')
 const targetGroups: FieldChoice[] = [
   ...Object.entries(catalog.targetGroups).map(([id, group]) => ({ id, name: group.name })),
@@ -1489,9 +1602,9 @@ function pickerRowLabel(name: string, description = '') {
 
 const pickerCheck = '<span class="picker-check" aria-hidden="true">✓</span>'
 
-function operatorRow(id: string) {
+function operatorRow(id: string, tier = operators[id].defaultTier) {
   const actor = operators[id]
-  return { id, name: actor.name, keyword: actor.alias, description: `${catalog.roman[actor.defaultTier]} 阶 · ${actor.source}` }
+  return { id, name: actor.name, keyword: actor.alias, description: `${catalog.roman[tier]} 阶 · ${actor.source}` }
 }
 
 const batchDialog = element<HTMLDialogElement>('batch-dialog')
@@ -1545,7 +1658,11 @@ element('batch-form').addEventListener('submit', event => {
 })
 
 function pickerRows(key: string, group: string): PickerRow[] {
-  if (key === 'operator') return operatorIds.map(operatorRow)
+  if (key === 'operator') return operatorIds.map(id => operatorRow(id))
+  if (key === 'operator-group') {
+    const category = operatorGroups.get(group)
+    return category?.ids.map(id => operatorRow(id, category.tier)) ?? []
+  }
   if (key === 'support') return supportIds.filter(id => canUseSupport(id, current().operator)).map(id => {
     const { name, skill, effect, value, keyword, resistanceReduction, repeat }: SupportSkill = supports[id]
     const percent = number.format((id === 'civilight' ? civilightSupportAttack(current()).inspiration : value) * 100) + '%'
@@ -1581,7 +1698,9 @@ function pickerRows(key: string, group: string): PickerRow[] {
 function renderPicker(picker: Picker) {
   const { key, search, group, list } = picker
   const scenario = current()
-  const selection = key === 'operator' ? scenario.operator : key === 'boss' ? scenario.boss
+  const tier = key === 'operator-group' ? operatorGroups.get(group)?.tier : undefined
+  const selection = key === 'operator-group' ? tier === undefined || tier === scenario.tier ? scenario.operator : ''
+    : key === 'boss' ? scenario.boss
     : key.startsWith('gear-civilight-') ? scenario.civilightLoadout?.gear[Number(key.slice('gear-civilight-'.length))] ?? ''
       : key.startsWith('gear-') ? scenario.gear[Number(key.slice(5))] ?? 'none' : ''
   const rows = filterPickerRows(pickerRows(key, group), search.value)
@@ -1594,7 +1713,7 @@ function renderPicker(picker: Picker) {
     const check = selected ? pickerCheck : ''
     return `<button type="button" class="picker-row" data-action="pick" data-id="${escape(row.id)}"${selected ? ' aria-current="true"' : ''}${description ? ` data-tooltip="${description}"` : ''}>${summary}${tag}${check}</button>`
   }
-  list.innerHTML = rows.map(renderRow).join('') || `<p class="empty" role="status">${key === 'operator' || key === 'support' ? '没有匹配的干员' : '没有匹配的记录'}</p>`
+  list.innerHTML = rows.map(renderRow).join('') || `<p class="empty" role="status">${key === 'operator-group' || key === 'support' ? '没有匹配的干员' : '没有匹配的记录'}</p>`
   list.scrollTop = 0
   updatePickerScrollHint(list)
 }
@@ -1619,8 +1738,9 @@ function renderPickerFilter(picker: Picker) {
 function togglePicker(button: HTMLButtonElement) {
   const opened = openPickers.get(button.dataset.key!)
   if (opened) {
-    closePicker(opened, true)
-    return
+    const sameButton = opened.button === button
+    closePicker(opened, sameButton)
+    if (sameButton) return
   }
   const transient = transientPicker()
   if (transient) closePicker(transient)
@@ -1633,7 +1753,7 @@ function openPicker(button: HTMLButtonElement, view?: PickerView) {
   const search = root.querySelector<HTMLInputElement>('[data-picker-search]')!
   const panel = root.querySelector<HTMLElement>('[data-picker-panel]')!
   const list = root.querySelector<HTMLElement>('[data-picker-list]')!
-  let group = ''
+  let group = button.dataset.pickerGroup ?? ''
   if (key === 'boss') {
     const boss = current().boss
     group = bosses[boss].kind === 'enemy' ? 'enemy'
@@ -1746,10 +1866,19 @@ function panelIsGear(picker: Picker) {
   return picker.panel.classList.contains('gear-popover')
 }
 
-function placeGearPicker({ button, panel, list }: Picker) {
+function placeGearPicker({ key, root, button, panel, list }: Picker) {
   const { above, below } = popupSpace(button)
   list.style.removeProperty('--gear-list-limit')
   const panelHeight = panel.offsetHeight
+  if (key === 'operator-group') {
+    const anchor = button.getBoundingClientRect()
+    const container = root.getBoundingClientRect()
+    const left = clamp(anchor.left - container.left, 0, Math.max(0, root.clientWidth - panel.offsetWidth))
+    panel.style.setProperty('--picker-anchor-x', `${left}px`)
+    panel.style.setProperty('--picker-anchor-y', `${anchor.bottom - container.top}px`)
+    if (panelHeight > below) window.scrollBy({ top: panelHeight - below, behavior: 'instant' })
+    return
+  }
   const opensUp = below < panelHeight && above > below
   const searchHeight = panelHeight - list.offsetHeight
   panel.toggleAttribute('data-opens-up', opensUp)
@@ -1804,6 +1933,7 @@ function chooseFieldOption(trigger: HTMLButtonElement, option: HTMLElement) {
   if (!scenario.operator) return
   if (key === 'tier') scenario.tier = Number(value)
   else if (key === 'skill') scenario.skill = value
+  else if (key === 'potential') scenario.potentialRank = Number(value)
   else scenario.moduleId = value
   updateProfile(scenario)
   refresh()
@@ -1865,8 +1995,13 @@ app.addEventListener('scroll', event => {
 }, true)
 app.addEventListener('toggle', event => {
   const group = event.target
-  if (group instanceof HTMLDetailsElement && group.id === 'strategy-group' && group.open) {
+  if (!(group instanceof HTMLDetailsElement)) return
+  if (group.id === 'strategy-group' && group.open) {
     updatePickerScrollHint(element('strategy-tags'))
+  }
+  if (group.id === 'operator-selection' && !group.open) {
+    const picker = openPickers.get('operator-group')
+    if (picker && group.contains(picker.root)) closePicker(picker)
   }
 }, true)
 // 灰底的上下边缘落在同一组屏幕像素边界上，缩放时标题高度不会差一像素。
@@ -1917,69 +2052,107 @@ app.addEventListener('mousedown', event => {
 
 const importCode = element<HTMLInputElement>('import-code')
 const importSubmit = element<HTMLButtonElement>('import-submit')
+const importSubmitLabel = element('import-submit-label')
+let pendingImport: AbortController | undefined
+let importPreview: Scenario | null = null
+
+function setImportBusy(busy: boolean) {
+  importSubmit.disabled = busy || !importCode.value.trim()
+  importSubmitLabel.textContent = busy ? '查询中…' : '导入'
+}
 
 function resetImportPreview() {
-  importSubmit.disabled = !importCode.value.trim()
+  pendingImport?.abort()
+  pendingImport = undefined
+  importPreview = null
+  setImportBusy(false)
   importCode.removeAttribute('aria-invalid')
   element('import-error').textContent = ''
   element('import-preview').hidden = true
 }
 
-function renderImportPreview() {
-  const imported = readScenarioCode(importCode.value)
-  const invalid = !imported && importCode.value.trim() !== ''
-  element('import-error').textContent = invalid
-    ? `无法读取方案码。请确认已完整复制，且盟约层数未超过 ${bondNumberFields.stacks[1]} 层。`
-    : ''
-  importCode.setAttribute('aria-invalid', String(invalid))
-  element('import-preview').hidden = !imported
-  if (!imported) return
-
-  const operator = operators[imported.operator]
-  const skill = selectedSkill(imported)?.name ?? '无可用技能'
-  const boss = bosses[imported.boss]
-  element('import-summary').textContent = [operator.name, skill, boss.label, boss.mode].filter(Boolean).join(' · ')
-  const comparison = element('import-compare')
-  comparison.hidden = !current().operator || !availablePlans(state)
-  comparison.textContent = '添加为对比方案'
+async function renderImportPreview() {
+  resetImportPreview()
+  const code = importCode.value.replace(/\s/g, '')
+  const errorArea = element('import-error')
+  if (!isShareCode(code)) {
+    importCode.setAttribute('aria-invalid', 'true')
+    errorArea.textContent = '请输入 16 位字母数字方案码。'
+    return
+  }
+  const request = new AbortController()
+  pendingImport = request
+  setImportBusy(true)
+  try {
+    const imported = await fetchSharedScenario(code, request.signal)
+    if (request.signal.aborted) return
+    importPreview = imported
+    const operator = operators[imported.operator]
+    const skill = selectedSkill(imported)?.name ?? '无可用技能'
+    const boss = bosses[imported.boss]
+    element('import-summary').textContent = [operator.name, skill, boss.label, boss.mode].filter(Boolean).join(' · ')
+    const comparison = element('import-compare')
+    comparison.hidden = !current().operator || !availablePlans(state)
+    comparison.textContent = '添加为对比方案'
+    element('import-preview').hidden = false
+  } catch (error) {
+    if (!request.signal.aborted) errorArea.textContent = error instanceof Error ? error.message : '无法导入方案。'
+  } finally {
+    if (pendingImport === request) {
+      pendingImport = undefined
+      setImportBusy(false)
+    }
+  }
 }
 
 importCode.addEventListener('input', resetImportPreview)
 element('import-form').addEventListener('submit', event => {
   event.preventDefault()
-  if (!importSubmit.disabled) renderImportPreview()
+  if (!importSubmit.disabled) void renderImportPreview()
 })
 
 async function copyScenario(asCode: boolean) {
   const scenario = current()
-  if (!scenario.operator) return
-  const code = writeScenarioCode(scenario)
-  const label = asCode ? '方案码' : '配置链接'
-  let value = code
-  if (!asCode) {
-    const url = new URL(location.href)
-    url.hash = new URLSearchParams({ s: code }).toString()
-    value = url.href
-  }
-
+  const actions = element('share-copy-actions')
+  if (!scenario.operator || actions.getAttribute('aria-busy') === 'true') return
+  const buttons = actions.querySelectorAll<HTMLButtonElement>('button')
   const fallback = element('share-fallback')
+  fallback.hidden = true
+  actions.setAttribute('aria-busy', 'true')
+  buttons.forEach(button => { button.disabled = true })
+  showNotice('正在生成方案码…')
   try {
-    await navigator.clipboard.writeText(value)
-    fallback.hidden = true
-    showNotice(`${label}已复制`)
-  } catch {
-    if (element('share-panel').hidden) return
-    const field = element<HTMLTextAreaElement>('share-value')
-    element('share-fallback-label').textContent = `手动复制${label}`
-    field.value = value
-    fallback.hidden = false
-    field.focus({ preventScroll: true })
-    field.select()
+    const code = await publishShare(scenario)
+    const label = asCode ? '方案码' : '配置链接'
+    let value = code
+    if (!asCode) {
+      const url = new URL(location.href)
+      url.hash = new URLSearchParams({ s: code }).toString()
+      value = url.href
+    }
+
+    try {
+      await navigator.clipboard.writeText(value)
+      showNotice(`${label}已复制`)
+    } catch {
+      if (element('share-panel').hidden) return
+      const field = element<HTMLTextAreaElement>('share-value')
+      element('share-fallback-label').textContent = `手动复制${label}`
+      field.value = value
+      fallback.hidden = false
+      field.focus({ preventScroll: true })
+      field.select()
+    }
+  } catch (error) {
+    showNotice(error instanceof Error ? error.message : '无法生成方案码。')
+  } finally {
+    actions.removeAttribute('aria-busy')
+    buttons.forEach(button => { button.disabled = false })
   }
 }
 
 function importScenario(asComparison: boolean) {
-  const imported = readScenarioCode(importCode.value)
+  const imported = importPreview
   if (!imported) return
   if (asComparison) {
     if (!addPlans(state, [imported]).length) return
@@ -2145,12 +2318,14 @@ app.addEventListener('click', event => {
       app.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus({ preventScroll: true })
       return
     }
-    if (key === 'operator') {
-      if (id === scenario.operator) {
-        closePicker(picker, true)
-        return
+    if (key === 'operator-group') {
+      const tier = operatorGroups.get(picker.group)?.tier
+      if (id !== scenario.operator) selectOperator(scenario, id, tier)
+      else if (tier !== undefined && tier !== scenario.tier) {
+        scenario.tier = tier
+        updateProfile(scenario)
       }
-      selectOperator(scenario, id)
+      element<HTMLDetailsElement>('operator-selection').open = false
     } else if (key === 'boss') scenario.boss = id
     else if (key.startsWith('gear-civilight-')) {
       scenario.civilightLoadout ??= createCivilightLoadout()
@@ -2160,7 +2335,7 @@ app.addEventListener('click', event => {
     } else if (scenario.operator) scenario.gear[Number(key.slice(5))] = id
     closePicker(picker)
     refresh()
-    app.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus({ preventScroll: true })
+    app.querySelector<HTMLElement>(`[data-key="${key === 'operator-group' ? 'operator' : key}"]`)?.focus({ preventScroll: true })
     return
   }
   switch (action) {
@@ -2506,8 +2681,8 @@ app.addEventListener('change', event => {
     renderResult()
     return
   }
-  if (input.id === 'morphs-blocked') {
-    scenario.morphs.blocked = input.checked
+  if (input.id === 'morphs-blocked' || input.id === 'morphs-splash') {
+    scenario.morphs[input.id === 'morphs-blocked' ? 'blocked' : 'splash'] = input.checked
     renderResult()
     return
   }
@@ -2517,6 +2692,8 @@ app.addEventListener('change', event => {
     return
   }
   const condition = input.id === 'surtr-blocked' ? 'surtrBlocked'
+    : input.id === 'wisdel-full-splash' ? 'wisdelFullSplash'
+    : input.id === 'rosmontis-splash' ? 'rosmontisSplash'
     : input.id === 'pallas-blocked' ? 'pallasBlocked'
     : input.id === 'pallas-front-ally' ? 'pallasFrontAlly'
     : input.id === 'nearl-sun-hits' ? 'nearlSunHits'
@@ -2566,6 +2743,11 @@ app.addEventListener('keydown', event => {
   const picker = pickerContaining(target)
   if (event.key === 'Escape') {
     if (picker) closePicker(picker, true)
+    else if (target.closest('#operator-selection[open]')) {
+      const selection = element<HTMLDetailsElement>('operator-selection')
+      selection.open = false
+      selection.querySelector('summary')?.focus({ preventScroll: true })
+    }
     else if (!element('rules-panel').hidden && target.closest('#rules-panel, #rules-toggle')) setHeaderPanel('rules', false, true)
     else if (!element('share-panel').hidden && target.closest('#share-panel, #share-toggle')) setHeaderPanel('share', false, true)
     else return
@@ -2591,18 +2773,41 @@ app.addEventListener('keydown', event => {
   else rows[next]?.focus()
 })
 
-window.addEventListener('hashchange', () => {
-  if (location.hash === '#records') {
+let linkedShareRequest: AbortController | undefined
+
+async function openLinkedShare() {
+  linkedShareRequest?.abort()
+  linkedShareRequest = undefined
+  const hash = location.hash
+  if (hash === '#records') {
     selectView(recordsTab)
     return
   }
-  const shared = readSharedWorkspace()
-  if (!shared) return
-  if (noticeUndo) hideNotice()
-  state = shared
-  lastWorkspace = JSON.stringify(shared)
-  selectView(calculatorTab)
-  refresh()
+  const code = new URLSearchParams(hash.slice(1)).get('s')
+  if (code === null) return
+  const request = new AbortController()
+  linkedShareRequest = request
+  const previousWorkspace = JSON.stringify(state)
+  showNotice('正在载入分享方案…')
+  try {
+    const scenario = await fetchSharedScenario(code, request.signal)
+    if (request.signal.aborted || location.hash !== hash || JSON.stringify(state) !== previousWorkspace) return
+    hideNotice()
+    state = firstWorkspace(scenario)
+    lastWorkspace = JSON.stringify(state)
+    selectView(calculatorTab)
+    refresh()
+  } catch (error) {
+    if (!request.signal.aborted && location.hash === hash) {
+      showNotice(error instanceof Error ? error.message : '无法打开分享链接。')
+    }
+  } finally {
+    if (linkedShareRequest === request) linkedShareRequest = undefined
+  }
+}
+
+window.addEventListener('hashchange', () => {
+  void openLinkedShare()
 })
 
 const screenshotTrigger = element<HTMLButtonElement>('screenshot-import-button')
@@ -2690,4 +2895,4 @@ calculatorTab.parentElement!.addEventListener('keydown', event => {
 })
 
 refresh()
-if (location.hash === '#records') selectView(recordsTab)
+void openLinkedShare()

@@ -4,12 +4,13 @@ import { join } from 'node:path'
 
 const [, , input, mode, operatorId] = process.argv
 assert(input, '请提供卫戍赛季整理数据目录')
-assert(mode === undefined || ['--boss-only', '--operator-only', '--core-bonds-only', '--tier-six-only', '--equipment-only'].includes(mode),
+assert(mode === undefined || ['--boss-only', '--operator-only', '--core-bonds-only', '--tier-six-only', '--tier-four-five-only', '--equipment-only', '--potentials-only'].includes(mode),
   `无法识别的更新选项 ${mode}`)
 if (mode === '--operator-only') assert(operatorId, '请提供干员 ID')
 const read = name => JSON.parse(readFileSync(join(input, name + '.json'), 'utf8'))
 const outputPath = new URL('../src/data/season.json', import.meta.url)
 const version = read('manifest').source
+
 const enemies = read('enemies')
 const { bossTargets, targetGroups } = buildBossTargets(read('encounters'), enemies)
 
@@ -62,6 +63,7 @@ const equipment = read('equipment')
 const { bands, commands } = read('strategies')
 const roman = ['', 'Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅳ', 'Ⅴ', 'Ⅵ']
 const summonsByOperator = {
+  char_4055_bgsnow: { typewriter: 'token_10026_bgsnow_subbow' },
   char_003_kalts: { mon3tr: 'token_10002_kalts_mon3tr' },
   char_248_mgllan: { drone2: 'token_10005_mgllan_drone2', drone3: 'token_10005_mgllan_drone3' },
   char_250_phatom: { phantom: 'token_10007_phatom_twin' },
@@ -109,11 +111,89 @@ function interpolate(frames, level, key) {
   return start.data[key] + (end.data[key] - start.data[key]) * (level - start.level) / (end.level - start.level)
 }
 
+const potentialAttributes = { ATK: 'attack', DEF: 'defense', MAX_HP: 'hp', MAGIC_RESISTANCE: 'resistance', ATTACK_SPEED: 'speed' }
+const talulahParameters = {
+  burnRatio: 'ep_damage_ratio', idleDelay: 'arcane_idle_delay', rageInterval: 'arcane_step_interval',
+  rageStep: 'arcane_step', maxRage: 'arcane_max', trailInterval: 'field_interval',
+  trailDuration: 'field_duration', trailScale: 'field_atk_scale',
+}
+
+function potentialOverrides(maxRank, atRank, base) {
+  const overrides = {}
+  let previous = base
+  for (let rank = 1; rank <= maxRank; rank++) {
+    const current = atRank(rank)
+    if (JSON.stringify(current) === JSON.stringify(previous)) continue
+    const delta = {}
+    for (const key of new Set([...Object.keys(current), ...Object.keys(base)])) {
+      if (JSON.stringify(current[key]) === JSON.stringify(base[key])) continue
+      assert(Object.hasOwn(current, key), `潜能 ${rank + 1} 缺少基础字段 ${key}`)
+      delta[key] = current[key]
+    }
+    overrides[rank] = delta
+    previous = current
+  }
+  return Object.keys(overrides).length ? overrides : undefined
+}
+
+function activeTalentsAt(actor, phase, level, potentialRank) {
+  return (actor.talents ?? []).flatMap(group => {
+    const talent = (group.candidates ?? []).filter(row => {
+      const condition = row.unlockCondition
+      const requiredPhase = condition ? Number(condition.phase.at(-1)) : 0
+      return !row.isHideTalent && row.requiredPotentialRank <= potentialRank &&
+        (requiredPhase < phase || requiredPhase === phase && (condition?.level ?? 0) <= level)
+    }).at(-1)
+    return talent?.description ? [talent] : []
+  })
+}
+
+function describeTalent(talent) {
+  return { id: talent.prefabKey, name: talent.name, description: clean(talent.description), params: params(talent.blackboard) }
+}
+
+function profilePotentialOverrides(actor, base) {
+  const steps = actor.potentialRanks ?? []
+  const baseTalents = activeTalentsAt(actor, base.phase, base.level, 0)
+  return potentialOverrides(steps.length, rank => {
+    const result = { ...base }
+    for (const potential of steps.slice(0, rank)) {
+      for (const modifier of potential.buff?.attributes?.attributeModifiers ?? []) {
+        const key = potentialAttributes[modifier.attributeType]
+        if (!key) continue
+        assert(modifier.formulaItem === 'ADDITION' && !modifier.loadFromBlackboard && !modifier.fetchBaseValueFromSourceEntity,
+          `未知潜能面板修正 ${actor.name} ${modifier.attributeType}`)
+        result[key] += modifier.value
+      }
+    }
+    const active = activeTalentsAt(actor, base.phase, base.level, rank)
+    const changed = active.filter(talent => talent !== baseTalents.find(entry => entry.prefabKey === talent.prefabKey))
+    if (changed.length) {
+      const talents = new Map(base.talents.map(talent => [talent.id, talent]))
+      for (const talent of changed) talents.set(talent.prefabKey, describeTalent(talent))
+      result.talents = [...talents.values()]
+      const first = changed.find(talent => talent.prefabKey === '1')
+      if (first && base.wisdelTalent) result.wisdelTalent = wisdelTalent(first)
+      if (first && base.volcano) result.volcano = { ...base.volcano, talentAttack: params(first.blackboard).atk }
+      if (base.talulah) {
+        const values = Object.assign({}, ...changed.map(talent => params(talent.blackboard)))
+        result.talulah = { ...base.talulah }
+        for (const [key, param] of Object.entries(talulahParameters)) {
+          if (Object.hasOwn(values, param)) result.talulah[key] = values[param]
+        }
+      }
+    }
+    return result
+  }, base)
+}
+
 function profile(actorId, status, mode) {
   const actor = characters[actorId]
   const phase = Number(status.evolvePhase.at(-1))
   const frames = actor.phases[phase].attributesKeyFrames
   const atLevel = name => interpolate(frames, status.charLevel, name)
+  const deviceSkill = actorId === 'char_4072_ironmn' ? skillData.sktok_ironmn_pile3?.[status.skillLevel - 1] : undefined
+  const device = deviceSkill ? params(deviceSkill.blackboard) : undefined
   const token = actorId === 'char_4152_morphs' ? characters.token_10073_morphs_ghost : undefined
   const tokenStat = key => interpolate(token.phases[phase].attributesKeyFrames, status.charLevel, key)
   const summons = Object.fromEntries(Object.entries(summonsByOperator[actorId] ?? {}).flatMap(([name, id]) => {
@@ -126,6 +206,19 @@ function profile(actorId, status, mode) {
   const lapplandDrones = actorId === 'char_1038_whitw2'
     ? params(actor.trait.candidates[0].blackboard) : undefined
   const traitsInMode = (mode.garrisonIds ?? []).map(id => traits[id])
+  const operatorTrait = /^char_\d+_(mlynar|ebnhlz|veen|rosmon|thorns)$/.test(actorId)
+    ? params(actor.trait?.candidates?.at(-1)?.blackboard) : undefined
+  const bondGrowth = traitsInMode.flatMap(trait => {
+    const values = params(trait.blackboard)
+    if (!['act1autochess_gar_eff_attrByBond', 'act2autochess_gar_eff_attrByBond_add_onstart',
+      'act3autochess_gar_effect_attrbybond_inrange'].includes(values.key)
+      || !values.bond_id || !(values.divide_num ?? values.denominator)) return []
+    return [{ bonds: values.bond_id.split(','), per: values.divide_num ?? values.denominator,
+      attack: values.key === 'act1autochess_gar_eff_attrByBond' ? values.atk ?? 0 : values.atk_base ?? 0,
+      baseAttack: values.key === 'act2autochess_gar_eff_attrByBond_add_onstart' ? values.atk ?? 0 : 0,
+      speed: values.attack_speed ?? 0, sp: values.sp_recovery_per_sec ?? 0,
+      duration: values.duration ?? values.attr_duration ?? 0 }]
+  })
   const logosTrait = actorId === 'char_4133_logos'
     ? (mode.garrisonIds ?? []).find(id => /^garrison_92_[ab]$/.test(id)) : undefined
   const logos = logosTrait ? params(traits[logosTrait].blackboard) : undefined
@@ -135,15 +228,8 @@ function profile(actorId, status, mode) {
   const garrisonMultiplier = traitsInMode.find(x => x.battleRuneKey === 'char_attribute_mul')
   const unlocked = condition => !condition || (Number(condition.phase.at(-1)) <= phase
     && (condition.phase !== status.evolvePhase || condition.level <= status.charLevel))
-  const activeTalents = (actor.talents ?? []).flatMap(group => {
-    const talent = (group.candidates ?? []).filter(row =>
-      !row.isHideTalent && row.requiredPotentialRank === 0 && unlocked(row.unlockCondition),
-    ).at(-1)
-    return talent?.description ? [talent] : []
-  })
-  const talents = activeTalents.map(talent => ({
-    id: talent.prefabKey, name: talent.name, description: clean(talent.description), params: params(talent.blackboard),
-  }))
+  const activeTalents = activeTalentsAt(actor, phase, status.charLevel, 0)
+  const talents = activeTalents.map(describeTalent)
   const goodGift = actorId === 'char_1035_wisdel' ? activeTalents.find(talent => talent.prefabKey === '1') : undefined
   const talulah = actorId === 'char_4247_oxi'
     ? Object.assign({}, ...activeTalents.map(talent => params(talent.blackboard))) : undefined
@@ -173,6 +259,10 @@ function profile(actorId, status, mode) {
     } : {}),
     ...(token ? { morphsToken: { attack: Math.round(tokenStat('atk')), interval: tokenStat('baseAttackTime') } } : {}),
     ...(Object.keys(summons).length ? { summons } : {}),
+    ...(device ? { prototypeDevice: { spCost: deviceSkill.spData.spCost, attackScale: device.atk_scale,
+      splashScale: device.atk_scale_2, hpLoss: device.hp_ratio } } : {}),
+    ...(operatorTrait ? { operatorTrait } : {}),
+    ...(bondGrowth.length ? { bondGrowth } : {}),
     ...(lapplandDrones ? { lapplandDrones } : {}),
     ...(logos ? { logos: { bondIds: logos.bond_id.split(','), stacksPerBonus: logos.divide_num, speedPerBonus: logos.attack_speed } } : {}),
     ...(lemuen ? { lemuen: { stacksPerBonus: lemuen.divide_num, attackPerBonus: lemuen.atk } } : {}),
@@ -180,11 +270,7 @@ function profile(actorId, status, mode) {
     resistance: atLevel('magicResistance'), interval: atLevel('baseAttackTime'), speed: atLevel('attackSpeed'),
     attackMultiplier: garrisonMultiplier ? params(garrisonMultiplier.blackboard).atk ?? 1 : 1,
     ...(goodGift ? { wisdelTalent: wisdelTalent(goodGift) } : {}),
-    ...(talulah ? { talulah: {
-      burnRatio: talulah.ep_damage_ratio, idleDelay: talulah.arcane_idle_delay, rageInterval: talulah.arcane_step_interval,
-      rageStep: talulah.arcane_step, maxRage: talulah.arcane_max, trailInterval: talulah.field_interval,
-      trailDuration: talulah.field_duration, trailScale: talulah.field_atk_scale,
-    } } : {}),
+    ...(talulah ? { talulah: Object.fromEntries(Object.entries(talulahParameters).map(([key, param]) => [key, talulah[param]])) } : {}),
     ...(volcano ? { volcano: {
       talentAttack: params(activeTalents.find(talent => talent.prefabKey === '1')?.blackboard).atk,
       bonds: volcano.bond_id.split(','), stacksPerBonus: volcano.divide_num, attackPerBonus: volcano.atk,
@@ -196,7 +282,19 @@ function profile(actorId, status, mode) {
   }
 }
 
+function profileWithPotentials(actorId, status, mode) {
+  const base = profile(actorId, status, mode)
+  const levels = profilePotentialOverrides(characters[actorId], base)
+  return levels ? { ...base, potentialOverrides: levels } : base
+}
+
+function potentialLabels(actor) {
+  const labels = actor.potentialRanks?.map(row => clean(row.description)) ?? []
+  return labels.length ? { potentialLabels: labels } : {}
+}
+
 const operators = {}
+const operatorActors = new Map()
 const preferredIds = {
   char_618_acrbot: ['acrbot', '大丑'],
   char_1035_wisdel: ['wisdel', '维神 EW'],
@@ -213,23 +311,26 @@ for (const slot of Object.values(shop).filter(row => row.charId)) {
   const actor = characters[formId]
   const [id, alias] = preferredIds[slot.charId] ?? [slot.chessId, '']
   const tier = slot.chessLevel
+  operatorActors.set(id, formId)
   operators[id] = {
     name: actor.name, alias, source: slot.isHidden ? '隐藏卡位' : '固定卡池', defaultTier: tier,
+    ...potentialLabels(actor),
     tiers: { [tier]: [slot.chessId, slot.goldenChessId].map(id => {
       const row = loadouts[id]
-      return profile(formId, row.status, { ...row, defaultSkill: row.default.skillId, defaultModule: row.default.moduleId })
+      return profileWithPotentials(formId, row.status, { ...row, defaultSkill: row.default.skillId, defaultModule: row.default.moduleId })
     }) },
   }
 }
 for (const [actorId, row] of Object.entries(diy.operators)) {
   const [id, alias] = preferredIds[actorId] ?? [actorId, '']
+  operatorActors.set(id, actorId)
   const tiers = {}
   for (const tier of row.tiers) {
     tiers[tier] = ['initial', 'elite'].map(state => {
       const info = diy.tiers[tier][state]
       const defaultSkill = actorId === 'char_1035_wisdel' ? 'skchr_wisdel_2'
         : actorId === 'char_4152_morphs' ? 'skchr_morphs_3' : row.skillIds[0]
-      return profile(actorId, info, {
+      return profileWithPotentials(actorId, info, {
         ...row, equipSlotNum: info.equipSlotNum, defaultSkill, allowedSkills: row.skillIds,
         defaultModule: row.source === 'system' || actorId === 'char_1035_wisdel' ? row.standardAdvancedModuleIds[0] : '',
         moduleIds: row.standardAdvancedModuleIds,
@@ -238,6 +339,8 @@ for (const [actorId, row] of Object.entries(diy.operators)) {
   }
   operators[id] = {
     name: row.name, alias, source: row.source === 'system' ? '系统原型' : '自选卡池',
+    ...potentialLabels(characters[actorId]),
+    ...(row.source === 'system' ? { fixedPotentialRank: row.presetPotentialRank ?? 0 } : {}),
     defaultTier: actorId === 'char_4152_morphs' ? Math.max(...row.tiers) : row.tiers[0], tiers,
   }
 }
@@ -254,7 +357,7 @@ function save(data) {
     try {
       renameSync(temporary, outputPath)
     } catch (error) {
-      if (error.code !== 'EPERM' || process.platform !== 'win32' || mode !== '--equipment-only') throw error
+      if (error.code !== 'EPERM' || process.platform !== 'win32' || !['--equipment-only', '--potentials-only'].includes(mode)) throw error
       writeFileSync(outputPath, readFileSync(temporary))
     }
   } finally {
@@ -278,6 +381,7 @@ function targetCombatData(entry, base, override = {}) {
     ...(enemyAttribute('levitateImmune') ? { levitateImmune: true } : {}),
     ...(enemyAttribute('sleepImmune') ? { sleepImmune: true } : {}),
     ...(enemyAttribute('disarmedCombatImmune') ? { trembleImmune: true } : {}),
+    ...(enemyAttribute('stunImmune') ? { stunImmune: true } : {}),
     ...(weight === null ? {} : { weight }),
     ...(tags?.includes('seamonster') ? { seaMonster: true } : {}),
     ...(epResistance ? { epResistance } : {}),
@@ -346,7 +450,7 @@ for (const row of Object.values(equipment.cards)) {
   const acceleration = params(effectBuffs.find(buff => buff.blackboard.some(param => param.key === 'layer_max'))?.blackboard)
   const model = { '040': 'skill-casts', '041': 'stats', '042': 'burn-hammer', '043': 'stats', '044': 'hammer',
     '045': 'stats', '046': 'stats', '047': 'stats', '048': 'arcane',
-    '050': 'sp-rate', '051': 'deployment-sp', '063': 'scope', '073': 'morph',
+    '050': 'sp-rate', '051': 'deployment-sp', '062': 'bond-only', '063': 'scope', '073': 'morph',
     '067': 'weakness', '117': 'stats', '118': 'component', '119': 'deployment-damage', '121': 'stats', '125': 'stats', '133': 'on-damage',
     '134': 'defeat-sp', '138': 'redeployments', '140': 'paralysis', '141': 'active-bonds', '149': 'kinetic', '150': 'damage-proc',
     '151': 'kinetic', '152': 'component', '153': 'stats', '154': 'during-skill', '155': 'ultimate-hammer',
@@ -359,7 +463,7 @@ for (const row of Object.values(equipment.cards)) {
     name: effect.effectName, label,
     description: model === 'scope'
       ? `目标中心距离超过 ${values.radius} 格时，伤害提高 ${fmt((values.damage_scale - 1) * 100)}%，多件独立乘算。`
-      : clean(effect.effectDesc),
+      : model === 'bond-only' ? '仅用于转职，搭配变形同构体获得谢拉格盟约归属。' : clean(effect.effectDesc),
     kind: row.itemType, ...(row.isGolden ? { advanced: true } : {}),
     modeled: Boolean(model), model, bond: row.giveBondId || undefined,
     ...(['hammer', 'stats', 'weakness', 'paralysis', 'during-skill', 'on-damage'].includes(model)
@@ -400,52 +504,65 @@ if (mode === '--equipment-only') {
   process.exit(0)
 }
 
-const seasonModules = Object.fromEntries(Object.entries(moduleData).filter(([id]) => modules[id]).map(([id, value]) => {
+function potentialModuleCandidates(candidates, rank) {
+  const available = (candidates ?? []).filter(entry => entry.requiredPotentialRank <= rank)
+  const highest = new Map()
+  for (const entry of available) {
+    highest.set(entry.prefabKey, Math.max(highest.get(entry.prefabKey) ?? 0, entry.requiredPotentialRank))
+  }
+  return available.filter(entry => entry.requiredPotentialRank === highest.get(entry.prefabKey))
+}
+
+function seasonModulePhases(id, value) {
   const flatResPenetration = id === 'uniequip_002_amgoat'
     ? value.phases[0].parts.flatMap(part => part.overrideTraitDataBundle?.candidates ?? [])
       .map(candidate => params(candidate.blackboard).magic_resist_penetrate_fixed).find(Number.isFinite)
     : undefined
-  const phases = Object.fromEntries(value.phases.map(phase => {
-    const effectParams = candidates => candidates.filter(entry => entry.requiredPotentialRank === 0)
+  return Object.fromEntries(value.phases.map(phase => {
+    const effectParams = candidates => candidates
       .map(entry => ({ id: entry.prefabKey, params: params(entry.blackboard) }))
       .filter(entry => Object.keys(entry.params).length)
-    const traitEffects = effectParams(phase.parts.flatMap(part => part.overrideTraitDataBundle?.candidates ?? []))
-    const talentEffects = effectParams(phase.parts.flatMap(part => part.addOrOverrideTalentDataBundle?.candidates ?? []))
-    const wisdelParts = id === 'uniequip_002_wisdel' ? phase.parts : []
-    const wisdelTrait = wisdelParts.flatMap(part => part.overrideTraitDataBundle?.candidates ?? [])
-      .find(trait => trait.prefabKey === '-1')
-    const goodGift = wisdelParts.flatMap(part => part.addOrOverrideTalentDataBundle?.candidates ?? [])
-      .find(talent => talent.prefabKey === '1' && talent.requiredPotentialRank === 0)
-    const attackParams = params(wisdelTrait?.blackboard)
-    const surtrParts = ['uniequip_002_surtr', 'uniequip_003_surtr'].includes(id) ? phase.parts : []
-    const surtrTrait = params(surtrParts.flatMap(part => part.overrideTraitDataBundle?.candidates ?? [])
-      .find(candidate => candidate.requiredPotentialRank === 0)?.blackboard)
-    const surtrTalent = params(surtrParts.flatMap(part => part.addOrOverrideTalentDataBundle?.candidates ?? [])
-      .find(candidate => candidate.requiredPotentialRank === 0)?.blackboard)
-    return [phase.equipLevel, {
-      stats: { ...params(phase.attributeBlackboard), ...(flatResPenetration === undefined ? {} : { magic_resist_penetrate_fixed: flatResPenetration }) },
-      ...(traitEffects.length ? { traitEffects } : {}),
-      ...(talentEffects.length ? { talentEffects } : {}),
-      effects: [...new Set(phase.parts.flatMap(part => [
-        ...(part.overrideTraitDataBundle?.candidates ?? []).map(trait => clean(trait.overrideDescripton)),
-        ...(part.addOrOverrideTalentDataBundle?.candidates ?? []).map(talent => clean(talent.upgradeDescription)),
-      ]).filter(Boolean))],
-      ...(wisdelTrait ? { wisdel: {
-        aftershockScale: attackParams['attack@append_atk_scale'],
-        extraAftershock: Boolean(attackParams['attack@enable_third_attack']),
-        ...(goodGift ? { talent: wisdelTalent(goodGift) } : {}),
-      } } : {}),
-      ...(surtrParts.length ? { surtr: {
-        attackSpeedUnblocked: surtrTrait.attack_speed,
-        blockedMagicVulnerability: surtrTrait.damage_scale,
-        resistanceIgnore: surtrTalent.magic_resist_penetrate_fixed,
-        emberDuration: surtrTalent['surtr_t_2[withdraw].interval'],
-        emberSpeed: surtrTalent['surtr_t_2[withdraw].attack_speed'],
-      } } : {}),
-    }]
+    const buildPhase = rank => {
+      const traits = phase.parts.flatMap(part => potentialModuleCandidates(part.overrideTraitDataBundle?.candidates, rank))
+      const talents = phase.parts.flatMap(part => potentialModuleCandidates(part.addOrOverrideTalentDataBundle?.candidates, rank))
+      const traitEffects = effectParams(traits)
+      const talentEffects = effectParams(talents)
+      const wisdelTrait = id === 'uniequip_002_wisdel' ? traits.find(trait => trait.prefabKey === '-1') : undefined
+      const goodGift = wisdelTrait ? talents.find(talent => talent.prefabKey === '1') : undefined
+      const attackParams = params(wisdelTrait?.blackboard)
+      const surtr = ['uniequip_002_surtr', 'uniequip_003_surtr'].includes(id)
+      const surtrTrait = params(traits[0]?.blackboard)
+      const surtrTalent = params(talents[0]?.blackboard)
+      return {
+        stats: { ...params(phase.attributeBlackboard), ...(flatResPenetration === undefined ? {} : { magic_resist_penetrate_fixed: flatResPenetration }) },
+        ...(traitEffects.length ? { traitEffects } : {}),
+        ...(talentEffects.length ? { talentEffects } : {}),
+        effects: [...new Set(phase.parts.flatMap(part => [
+          ...(part.overrideTraitDataBundle?.candidates ?? []).map(trait => clean(trait.overrideDescripton)),
+          ...(part.addOrOverrideTalentDataBundle?.candidates ?? []).map(talent => clean(talent.upgradeDescription)),
+        ]).filter(Boolean))],
+        ...(wisdelTrait ? { wisdel: {
+          aftershockScale: attackParams['attack@append_atk_scale'],
+          extraAftershock: Boolean(attackParams['attack@enable_third_attack']),
+          ...(goodGift ? { talent: wisdelTalent(goodGift) } : {}),
+        } } : {}),
+        ...(surtr && phase.parts.length ? { surtr: {
+          attackSpeedUnblocked: surtrTrait.attack_speed,
+          blockedMagicVulnerability: surtrTrait.damage_scale,
+          resistanceIgnore: surtrTalent.magic_resist_penetrate_fixed,
+          emberDuration: surtrTalent['surtr_t_2[withdraw].interval'],
+          emberSpeed: surtrTalent['surtr_t_2[withdraw].attack_speed'],
+        } } : {}),
+      }
+    }
+    const base = buildPhase(0)
+    const levels = potentialOverrides(5, buildPhase, base)
+    return [phase.equipLevel, levels ? { ...base, potentialOverrides: levels } : base]
   }))
-  return [id, { name: modules[id].uniEquipName, type: modules[id].typeName2, phases }]
-}))
+}
+
+const seasonModules = Object.fromEntries(Object.entries(moduleData).filter(([id]) => modules[id]).map(([id, value]) =>
+  [id, { name: modules[id].uniEquipName, type: modules[id].typeName2, phases: seasonModulePhases(id, value) }]))
 const seasonBonds = Object.fromEntries(Object.entries(bonds).map(([id, row]) => [id, seasonBond(id, row)]))
 const strategyName = desc => desc?.match(/【([^】]+)】/)?.[1]
 function strategy(row, text) {
@@ -465,19 +582,79 @@ function selectableModulesFor(profiles) {
   }))
 }
 
-if (mode === '--tier-six-only') {
+if (mode === '--potentials-only') {
   const current = JSON.parse(readFileSync(outputPath, 'utf8'))
-  const oldRoster = Object.keys(current.operators).filter(id => current.operators[id].tiers[6])
-  const roster = Object.keys(operators).filter(id => operators[id].tiers[6])
-  assert.deepEqual([...roster].sort(), [...oldRoster].sort(), 'Ⅵ 阶卡池名单已变化，需先核对方案码迁移')
-  for (const id of roster) {
-    const existing = current.operators[id]
-    assert.equal(operators[id].name, existing.name, `Ⅵ 阶卡位 ${id} 已更换干员，需先核对方案码迁移`)
-    existing.tiers[6] = operators[id].tiers[6]
+  let rawCharacters
+  function originalActor(id, entry) {
+    const actor = characters[operatorActors.get(id)]
+    if (actor?.name === entry.name) return actor
+    // 低阶卡池保留项目原有卡位，按干员身份读取潜能。
+    let matching = Object.values(characters).filter(candidate => candidate.name === entry.name)
+    if (!matching.length) {
+      rawCharacters ??= JSON.parse(readFileSync(join(input, '..', 'raw', 'characters.json'), 'utf8'))
+      matching = Object.values(rawCharacters).filter(candidate => candidate.name === entry.name)
+    }
+    assert.equal(matching.length, 1, `无法确认潜能所属干员 ${id} ${entry.name}`)
+    return matching[0]
   }
-  const importedModules = selectableModulesFor(roster.flatMap(id => operators[id].tiers[6]))
-  save({ ...current, modules: { ...current.modules, ...importedModules }, tierSixVersion: version })
-  console.log(`已同步 ${roster.length} 个Ⅵ阶干员条目，国服 ${version.clientVersion}`)
+  function addOverrides(existing, generated, id) {
+    assert(generated, `潜能数据缺少 ${id}`)
+    const levels = generated.potentialOverrides
+    delete existing.potentialOverrides
+    if (!levels) return
+    const keys = new Set(Object.values(levels).flatMap(Object.keys))
+    for (const key of keys) {
+      assert.equal(JSON.stringify(existing[key]), JSON.stringify(generated[key]), `${id} 的一潜数据不一致 ${key}`)
+    }
+    existing.potentialOverrides = levels
+  }
+  for (const [id, existing] of Object.entries(current.operators)) {
+    const actor = originalActor(id, existing)
+    delete existing.potentialLabels
+    delete existing.fixedPotentialRank
+    Object.assign(existing, potentialLabels(actor))
+    if (existing.source === '系统原型') existing.fixedPotentialRank = operators[id]?.fixedPotentialRank ?? 0
+    for (const profile of Object.values(existing.tiers).flat()) {
+      delete profile.potentialOverrides
+      const levels = profilePotentialOverrides(actor, profile)
+      if (levels) profile.potentialOverrides = levels
+    }
+  }
+  let rawModules
+  for (const [id, existing] of Object.entries(current.modules)) {
+    let phases = seasonModules[id]?.phases
+    if (!phases) {
+      rawModules ??= JSON.parse(readFileSync(join(input, '..', 'raw', 'modules.json'), 'utf8'))
+      if (rawModules[id]) phases = seasonModulePhases(id, rawModules[id])
+    }
+    for (const [level, phase] of Object.entries(existing.phases)) {
+      addOverrides(phase, phases?.[level], `${id}/${level}`)
+    }
+  }
+  save(current)
+  console.log(`已同步 ${Object.keys(current.operators).length} 个干员条目的潜能，国服 ${version.clientVersion}`)
+  process.exit(0)
+}
+
+if (mode === '--tier-six-only' || mode === '--tier-four-five-only') {
+  const current = JSON.parse(readFileSync(outputPath, 'utf8'))
+  const tiers = mode === '--tier-six-only' ? [6] : [4, 5]
+  const profiles = []
+  for (const tier of tiers) {
+    const oldRoster = Object.keys(current.operators).filter(id => current.operators[id].tiers[tier])
+    const roster = Object.keys(operators).filter(id => operators[id].tiers[tier])
+    assert.deepEqual([...roster].sort(), [...oldRoster].sort(), `${roman[tier]} 阶卡池名单已变化，需核对方案码迁移`)
+    for (const id of roster) {
+      const existing = current.operators[id]
+      assert.equal(operators[id].name, existing.name, `${roman[tier]} 阶卡位 ${id} 已更换干员，需核对方案码迁移`)
+      existing.tiers[tier] = operators[id].tiers[tier]
+      profiles.push(...existing.tiers[tier])
+    }
+  }
+  const importedModules = selectableModulesFor(profiles)
+  const versionField = mode === '--tier-six-only' ? 'tierSixVersion' : 'tierFourFiveVersion'
+  save({ ...current, modules: { ...current.modules, ...importedModules }, [versionField]: version })
+  console.log(`已同步 ${profiles.length / 2} 个${tiers.map(tier => roman[tier]).join('、')}阶干员条目，国服 ${version.clientVersion}`)
   process.exit(0)
 }
 

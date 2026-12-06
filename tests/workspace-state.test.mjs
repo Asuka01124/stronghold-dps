@@ -2,15 +2,14 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { loadModel } from '../scripts/load-model.mjs'
 
-const { calculator, 'workspace-state': workspace, 'scenario-share': share } = await loadModel('calculator', 'workspace-state', 'scenario-share')
+const { calculator, 'workspace-state': workspace } = await loadModel('calculator', 'workspace-state')
 
-test('首次选择干员时使用干净的配装，旧方案码仍可复原原始示例', () => {
+test('首次选择干员时使用干净的配装', () => {
   const fresh = calculator.createScenario('acrbot')
   assert.equal(fresh.operator, 'acrbot')
   assert.ok(fresh.skill)
   assert.equal(fresh.gear.length, 0)
   assert.equal(Object.keys(fresh.bondSettings).length, 0)
-  assert.ok(share.readScenarioCode('SD4A').gear.length > 0)
 })
 
 test('恢复 A/B 配置和最后编辑的方案', () => {

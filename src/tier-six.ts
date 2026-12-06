@@ -1,5 +1,7 @@
 import { createAttackRecovery, type DefeatSp } from './attack-recovery'
 import type { SkillTimeline, TimelineHit } from './skill-timeline'
+import type { SwiftRoll, SwiftSpOutcome } from './swift-recovery'
+import { fixedTierRules, preparationRules, sharedTierFiveSkills } from './tier-four-five'
 import { hits, intervals, pulse, supportOnly, talent, trait, weapon, type Context, type Rule } from './tier-six/shared'
 import {
   gavial, siegeSniper, bagpipe, horn, lessing, crownslayer, hoshiguma, chen2,
@@ -82,25 +84,35 @@ const rules = new Map<string, Rule>(all(
   })],
 ))
 
-function lookup(operator: string, skill: string) {
-  return rules.get(`${operator}/${skill}`) ?? rules.get(skill)
+function lookup(operator: string, skill: string, tier: number) {
+  const key = `${operator}/${skill}`
+  if (tier < 6) {
+    const fixedTier = operator === 'heyak' ? 4 : Number(/^chess_char_(\d)_/.exec(operator)?.[1])
+    const fixed = fixedTier === tier ? fixedTierRules.get(key) : undefined
+    if (fixed || tier !== 5 || !sharedTierFiveSkills.has(key)) return fixed
+  } else if (tier !== 6) return undefined
+  return rules.get(key) ?? rules.get(skill)
 }
-export function hasTierSixModel(operator: string, skill: string) {
-  return lookup(operator, skill) !== undefined
+export function hasTimelineModel(operator: string, skill: string, tier: number) {
+  return lookup(operator, skill, tier) !== undefined
 }
 
-export function createTierSixModel(operator: string, context: Context) {
-  const registered = lookup(operator, context.skill.id)
+export function createTimelineModel(operator: string, tier: number, context: Context, preparing = false) {
+  const registered = preparing ? preparationRules.get(context.skill.id) : lookup(operator, context.skill.id, tier)
   if (!registered) return undefined
   const settings = registered(context)
   const { skill, target, fps } = context
   const duration = settings.duration ?? (settings.recovery || skill.duration <= 0 ? 30 : skill.duration)
   function timeline(nextFrames: (frame: number, extraSpeed?: number, attacks?: number) => number,
-    costRatio: number, naturalBonus: number, initialBonus: number, defeatSp?: DefeatSp): SkillTimeline {
+    costRatio: number, naturalBonus: number, initialBonus: number, defeatSp?: DefeatSp,
+    swift: readonly SwiftSpOutcome[] = [], roll?: SwiftRoll): SkillTimeline {
     const recovery = settings.recovery ? createAttackRecovery(skill, costRatio, {
       fps, naturalBonus: naturalBonus + (settings.naturalSp ?? 0), initialBonus: initialBonus + (settings.initialSp ?? 0),
       periodicSp: settings.periodicSp, defeatSp,
     }) : undefined
+    if (recovery && settings.recoveryTimeline) {
+      return settings.recoveryTimeline({ nextFrames, recovery, lastFrame: Math.round(duration * fps), swift, roll })
+    }
     const attackFrames: number[] = []
     const skillStarts: number[] = []
     const attacks: TimelineHit[] = []
@@ -110,18 +122,17 @@ export function createTierSixModel(operator: string, context: Context) {
     const expectedShots = ammo / (1 - spare)
     const expectedRounded = Math.ceil(expectedShots)
     let expectedLastFrame: number | undefined
-    const fixedEnd = Math.round(duration * fps)
-    let lastFrame = fixedEnd
+    const fixedEnd = Math.round((duration + (settings.activationDelay ?? 0)) * fps)
+    let lastFrame = ammo ? 0 : fixedEnd
     if (!settings.noAttacks && (!target.airborne || settings.targetsAir)) {
-      const start = Math.round((settings.start ?? 0) * fps)
-      let frame = start + nextFrames(start)
+      const start = Math.round((settings.start ?? settings.activationDelay ?? 0) * fps)
+      let frame = start + nextFrames(start, settings.firstSpeed)
       for (let index = 0; ammo ? index < expectedRounded : frame <= fixedEnd; index++) {
         attackFrames.push(frame)
         const charged = recovery?.startAttack(frame) ?? !settings.recovery
         if (recovery && charged) skillStarts.push(frame)
         if (recovery && settings.attackSp) recovery.restore(settings.attackSp)
         if (charged && settings.refreshLabels) {
-          // 持续伤害在下一次命中时刷新，从新命中时点重新安排跳数。
           for (let i = attacks.length - 1; i >= 0; i--) {
             const hit = attacks[i]
             if (hit.frame > frame && settings.refreshLabels.includes(hit.label)) attacks.splice(i, 1)
@@ -131,17 +142,20 @@ export function createTierSixModel(operator: string, context: Context) {
         if (spare > 0) expectedLastFrame = (expectedLastFrame ?? start) + (frame - (attackFrames[index - 1] ?? start)) * fraction
         for (const { delay = 0, label, type, ...hit } of settings.shot?.(frame, index, charged) ?? hits(1)) {
           const time = frame + Math.round(delay * fps)
-          if (ammo) lastFrame = Math.max(frame, time)
+          if (ammo || settings.finishProjectiles) lastFrame = Math.max(lastFrame, time)
           if (time <= lastFrame) attacks.push({ ...hit, frame: time,
             weight: fraction === 1 ? hit.weight : (hit.weight ?? 1) * fraction,
             label: label ?? (charged ? skill.name : '普通攻击'), type: type ?? settings.type ?? '物理', skillHit: charged,
             snapshotFrame: hit.snapshotFrame ?? (recovery && charged ? frame : undefined) })
         }
         const extraSpeed = settings.speedAt?.(index + 1) ?? 0
-        frame += nextFrames(frame, extraSpeed, index + 1) + Math.round((settings.gapAfterAttack?.(index + 1) ?? 0) * fps)
+        frame += Math.max(nextFrames(frame, extraSpeed, index + 1), Math.round((settings.minInterval ?? 0) * fps))
+          + Math.round((settings.gapAfterAttack?.(index + 1) ?? 0) * fps)
       }
     }
-    return { lastFrame, expectedLastFrame, attackFrames, ...(recovery ? { skillStarts } : {}),
+    if (!attackFrames.length) lastFrame = fixedEnd
+    return { lastFrame, expectedLastFrame, attackFrames: settings.suppressAttackEvents ? [] : attackFrames,
+      ...(recovery ? { skillStarts } : {}),
       hits: [...attacks, ...pulses, ...(settings.afterAttacks?.() ?? [])],
       fixedTiming: settings.noAttacks && pulses.length > 0 }
   }
