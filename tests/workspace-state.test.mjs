@@ -27,7 +27,6 @@ test('恢复 A/B 配置和最后编辑的方案', () => {
   assert.equal(restoredB.gearFlagFieldSeconds, b.gearFlagFieldSeconds)
   assert.equal(restoredB.bondSettings.skillfulShip.stacks, 185)
   assert.equal(restored.editing, 1)
-  assert.equal(restored.baseline, 0)
   assert.deepEqual(Array.from(restored.chartPlans), [0, 1])
 })
 
@@ -62,7 +61,7 @@ test('未选择干员时可恢复独立配置，并在选人后沿用', () => {
   assert.ok(calculator.calculate(scenario).dps > 0)
 })
 
-test('一组最多十套方案，图表最多勾选四条曲线，缓存恢复编辑项和基准', () => {
+test('一组最多十套方案，图表最多勾选四条曲线，旧缓存可恢复编辑项和曲线', () => {
   const state = workspace.firstWorkspace(calculator.createScenario())
   const samples = Array.from({ length: 12 }, () => calculator.createScenario('acrbot'))
   const added = workspace.addPlans(state, samples)
@@ -75,15 +74,13 @@ test('一组最多十套方案，图表最多勾选四条曲线，缓存恢复�
   workspace.setChartPlan(state, 2, false)
   assert.equal(workspace.setChartPlan(state, 9, true), true)
   state.editing = 9
-  state.baseline = 8
-  const restored = workspace.readWorkspaceState(JSON.stringify(state))
+  const restored = workspace.readWorkspaceState(JSON.stringify({ ...state, baseline: 8 }))
   assert.equal(workspace.activePlan(restored).id, 9)
-  assert.equal(restored.baseline, 8)
+  assert.equal(Object.hasOwn(restored, 'baseline'), false)
   assert.deepEqual(Array.from(restored.chartPlans), [0, 1, 3, 9])
   workspace.removePlan(restored, 9)
   workspace.removePlan(restored, 8)
   assert.equal(restored.editing, 0)
-  assert.equal(restored.baseline, 0)
   assert.deepEqual(Array.from(restored.chartPlans), [0, 1, 3])
   assert.deepEqual(Array.from(workspace.addPlans(restored, samples), item => item.id), [8, 9])
 })
@@ -102,7 +99,6 @@ test('对比窗口区分部署回技和开技输出', () => {
 test('移除方案后按剩余顺序显示连续字母，刷新后沿用该顺序', () => {
   const state = workspace.firstWorkspace(calculator.createScenario('acrbot'))
   workspace.addPlans(state, Array.from({ length: 3 }, () => calculator.createScenario('acrbot')))
-  state.baseline = 3
   const labels = current => Array.from(current.plans, plan => workspace.planName(current, plan.id))
   assert.deepEqual(labels(state), ['方案 A', '方案 B', '方案 C', '方案 D'])
 
@@ -112,7 +108,6 @@ test('移除方案后按剩余顺序显示连续字母，刷新后沿用该顺�
   const removed = workspace.removePlan(state, 2)
   assert.equal(workspace.planName(state, 3), '方案 A')
   assert.equal(state.editing, 3)
-  assert.equal(state.baseline, 3)
   assert.deepEqual(Array.from(state.chartPlans), [3])
 
   const restored = workspace.readWorkspaceState(JSON.stringify(state))
@@ -125,30 +120,29 @@ test('移除方案后按剩余顺序显示连续字母，刷新后沿用该顺�
   assert.equal(workspace.planName(state, 3), '方案 B')
 })
 
-test('撤销移除按原顺序恢复方案、编辑项、基准和曲线', () => {
+test('撤销移除按原顺序恢复方案、编辑项和曲线', () => {
   const a = calculator.createScenario('acrbot')
   const state = workspace.firstWorkspace(a)
   const b = calculator.createScenario('chess_char_6_16_a')
   const [planB] = workspace.addPlans(state, [b, calculator.createScenario('acrbot')])
-  state.baseline = planB.id
   const removed = workspace.removePlan(state, planB.id)
-  assert.equal(state.baseline, 0)
+  assert.equal(workspace.activePlan(state).id, 0)
   assert.equal(workspace.restorePlan(state, removed), true)
   assert.deepEqual(Array.from(state.plans, plan => plan.id), [0, 1, 2])
   assert.equal(workspace.activePlan(state).scenario, b)
-  assert.equal(state.baseline, 1)
   assert.deepEqual(Array.from(state.chartPlans), [0, 1, 2])
 })
 
-test('撤销移除保留后续基准和其他方案的修改，并维持曲线上限', () => {
+test('撤销移除保留后续选中的方案和修改，并维持曲线上限', () => {
   const state = workspace.firstWorkspace(calculator.createScenario('acrbot'))
   workspace.addPlans(state, Array.from({ length: 4 }, () => calculator.createScenario('acrbot')))
+  state.editing = 0
   const removed = workspace.removePlan(state, 0)
-  state.baseline = state.editing = 2
+  state.editing = 2
   workspace.activePlan(state).scenario.hp = 50
   assert.equal(workspace.setChartPlan(state, 4, true), true)
   assert.equal(workspace.restorePlan(state, removed), true)
-  assert.equal(state.baseline, 2)
+  assert.equal(state.editing, 2)
   assert.equal(workspace.activePlan(state).scenario.hp, 50)
   assert.deepEqual(Array.from(state.chartPlans), [1, 2, 3, 4])
   assert.equal(workspace.restorePlan(state, removed), false)

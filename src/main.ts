@@ -68,7 +68,6 @@ const current = () => activePlan(state).scenario
 const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 })
 const dps = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-const signed = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, signDisplay: 'exceptZero' })
 
 const paths = {
   mark: '<path d="M10 10H6a4 4 0 1 1 4-4v4Zm4 0V6a4 4 0 1 1 4 4h-4ZM10 14v4a4 4 0 1 1-4-4h4Zm4 0h4a4 4 0 1 1-4 4v-4Z"/>',
@@ -189,9 +188,9 @@ app.innerHTML = `
               <div class="comparison-scroll" id="comparison-scroll" role="region" aria-label="方案对比表" tabindex="0">
                 <table class="comparison-table" role="table" aria-labelledby="comparison-title">
                   <colgroup><col class="comparison-plan-col"><col class="comparison-window-col"><col class="comparison-dps-col">
-                    <col class="comparison-total-col"><col class="comparison-delta-col"><col class="comparison-curve-col"><col class="comparison-actions-col"></colgroup>
+                    <col class="comparison-total-col"><col class="comparison-curve-col"><col class="comparison-actions-col"></colgroup>
                   <thead role="rowgroup"><tr role="row"><th scope="col">方案</th><th scope="col">统计窗口</th><th scope="col">DPS</th><th scope="col">总伤</th>
-                    <th scope="col" id="comparison-delta-heading">较基准</th><th scope="col">曲线</th><th scope="col"><span class="visually-hidden">操作</span></th></tr></thead>
+                    <th scope="col">曲线</th><th scope="col"><span class="visually-hidden">操作</span></th></tr></thead>
                   <tbody id="comparison-rows" role="rowgroup"></tbody>
                   <tbody id="comparison-extra-rows" role="rowgroup" hidden></tbody>
                 </table>
@@ -1104,8 +1103,6 @@ function updateComparisonFold() {
   button.setAttribute('aria-expanded', String(comparisonExpanded))
   if (!comparisonFoldMotion) comparisonExtraRows.hidden = !comparisonExpanded
   element('comparison-fold-label').textContent = `${comparisonExpanded ? '收起' : '展开'}其余 ${extraCount} 套`
-  const baselineIsHidden = !comparisonExpanded && state.plans.findIndex(plan => plan.id === state.baseline) >= visibleComparisonPlans
-  element('comparison-delta-heading').textContent = baselineIsHidden ? `较${planName(state, state.baseline)}` : '较基准'
 }
 
 function finishComparisonFold() {
@@ -1153,11 +1150,7 @@ function updateComparison(plans: EvaluatedPlan[]) {
     updateComparisonFold()
     return
   }
-  const baseline = plans.find(plan => plan.id === state.baseline)?.result
-  const baselineName = planName(state, state.baseline)
   element('comparison-count').textContent = `方案 ${plans.length}/${maxPlans} · 曲线 ${state.chartPlans.length}/${maxChartPlans}`
-  element('comparison-delta-heading').setAttribute('aria-label', `较${baselineName}`)
-  element('comparison-delta-heading').title = `较${baselineName}`
   const targets = new Set(plans.map(plan => plan.scenario.boss))
   const commonTarget = targets.size === 1
   const describeTarget = (id: string) => [bosses[id].label, bosses[id].mode].filter(Boolean).join(' / ')
@@ -1176,11 +1169,7 @@ function updateComparison(plans: EvaluatedPlan[]) {
     const potential = actor?.potentialLabels?.length || actor?.fixedPotentialRank !== undefined
       ? ` · ${scenario.potentialRank + 1} 潜` : ''
     const skill = selectedSkill(scenario)
-    const change = result && baseline ? result.dps - baseline.dps : null
-    const base = id === state.baseline
     const graphed = state.chartPlans.includes(id)
-    const percent = change !== null && baseline && baseline.dps > 0 ? `${signed.format(change / baseline.dps * 100)}%` : '—'
-    const difference = change === null ? '' : signed.format(change)
     return `<tr role="row" data-plan="${id}"${id === state.editing ? ' class="comparison-active"' : ''}>
       <th scope="row" role="rowheader"><button type="button" class="comparison-plan" data-action="edit-plan" data-plan-id="${id}"
         aria-label="编辑${label} ${escape(operator)}" aria-pressed="${id === state.editing}">
@@ -1192,13 +1181,6 @@ function updateComparison(plans: EvaluatedPlan[]) {
       <td role="cell" class="comparison-context" data-column="统计窗口">${result ? `${number.format(result.window)}s<small>${result.windowStart}</small>` : '—'}</td>
       <td role="cell" data-column="DPS">${result ? dps.format(result.dps) : '<span class="comparison-muted">待建模</span>'}</td>
       <td role="cell" data-column="总伤">${result ? integer.format(result.total) : '—'}</td>
-      <td role="cell" class="comparison-delta" data-column="较基准">
-        <button type="button" class="comparison-baseline" data-action="set-baseline" data-plan-id="${id}"
-          aria-label="设${label}为基准" aria-pressed="${base}"${base ? '' : ` aria-describedby="comparison-difference-${id}"`}>
-          <i class="dot comparison-baseline-marker" aria-hidden="true"></i>
-          <span id="comparison-difference-${id}">${base ? '基准' : `<span${change !== null && change > 0 ? ' class="comparison-gain"' : ''}>${percent}</span>${difference ? `<small>${difference}</small>` : ''}`}</span>
-        </button>
-      </td>
       <td role="cell" data-column="曲线"><label class="comparison-curve" style="--plan-color:${planColors[id]}">
         <input type="checkbox" data-chart-plan="${id}" aria-label="显示${label}曲线"${graphed ? ' checked' : ''}${!result && !graphed ? ' disabled' : ''}>
       </label></td>
@@ -1451,7 +1433,7 @@ function renderResult() {
   if (drumParameters) drumParameters.hidden = result?.windowStart !== '部署起算'
   const nextEvents = result?.damageEvents ?? []
   // 输入提交时可能重复计算同一结果，保留这种情况下正在播放的动画。
-  const key = JSON.stringify([plans.map(({ id, revision }) => [id, revision]), state.editing, state.baseline, state.chartPlans])
+  const key = JSON.stringify([plans.map(({ id, revision }) => [id, revision]), state.editing, state.chartPlans])
   const sameOutput = lastOutputKey === key
   damageEvents = nextEvents
   if (sameOutput && (allowMotion.matches || !cancelResultTransition)) return
@@ -2185,9 +2167,7 @@ app.addEventListener('click', event => {
   const button = event.target.closest<HTMLButtonElement>('button[data-action]')
   if (!button) {
     if (!event.target.closest('label, input')) {
-      const delta = event.target.closest('.comparison-delta')
-      const target = delta ?? event.target.closest('.comparison-table tbody tr')
-      target?.querySelector<HTMLButtonElement>(delta ? '[data-action="set-baseline"]' : '[data-action="edit-plan"]')?.click()
+      event.target.closest('.comparison-table tbody tr')?.querySelector<HTMLButtonElement>('[data-action="edit-plan"]')?.click()
     }
     return
   }
@@ -2282,13 +2262,6 @@ app.addEventListener('click', event => {
     if (!state.plans.some(plan => plan.id === id)) return
     if (action === 'remove-plan') {
       removeComparisonPlan(id, button.matches(':focus-visible'))
-      return
-    }
-    if (action === 'set-baseline') {
-      if (state.baseline === id) return
-      state.baseline = id
-      renderResult()
-      app.querySelector<HTMLElement>(`[data-action="set-baseline"][data-plan-id="${id}"]`)?.focus({ preventScroll: true })
       return
     }
     if (action !== 'edit-plan') return

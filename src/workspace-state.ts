@@ -5,10 +5,10 @@ export const maxChartPlans = 4
 const planIds = Array.from({ length: maxPlans }, (_, id) => id)
 
 export type WorkspacePlan = { id: number; scenario: Scenario }
-export type WorkspaceState = { plans: WorkspacePlan[]; editing: number; baseline: number; chartPlans: number[] }
+export type WorkspaceState = { plans: WorkspacePlan[]; editing: number; chartPlans: number[] }
 type RemovedPlan = {
   plan: WorkspacePlan; index: number; fallback: number
-  wasEditing: boolean; wasBaseline: boolean; chartIndex: number
+  wasEditing: boolean; chartIndex: number
 }
 
 export function planName(state: WorkspaceState, id: number) {
@@ -17,7 +17,7 @@ export function planName(state: WorkspaceState, id: number) {
 }
 
 export function firstWorkspace(scenario: Scenario): WorkspaceState {
-  return { plans: [{ id: 0, scenario }], editing: 0, baseline: 0, chartPlans: [0] }
+  return { plans: [{ id: 0, scenario }], editing: 0, chartPlans: [0] }
 }
 
 export function availablePlans(state: WorkspaceState) {
@@ -50,19 +50,16 @@ export function removePlan(state: WorkspaceState, id: number): RemovedPlan | und
   const [plan] = state.plans.splice(index, 1)
   const fallback = state.plans[0].id
   const wasEditing = state.editing === id
-  const wasBaseline = state.baseline === id
   const chartIndex = state.chartPlans.indexOf(id)
   if (wasEditing) state.editing = fallback
-  if (wasBaseline) state.baseline = fallback
   state.chartPlans = state.chartPlans.filter(value => value !== id)
-  return { plan, index, fallback, wasEditing, wasBaseline, chartIndex }
+  return { plan, index, fallback, wasEditing, chartIndex }
 }
 
-export function restorePlan(state: WorkspaceState, { plan, index, fallback, wasEditing, wasBaseline, chartIndex }: RemovedPlan) {
+export function restorePlan(state: WorkspaceState, { plan, index, fallback, wasEditing, chartIndex }: RemovedPlan) {
   if (state.plans.length >= maxPlans || state.plans.some(item => item.id === plan.id)) return false
   state.plans.splice(index, 0, plan)
   if (wasEditing && state.editing === fallback) state.editing = plan.id
-  if (wasBaseline && state.baseline === fallback) state.baseline = plan.id
   if (chartIndex >= 0 && state.chartPlans.length < maxChartPlans) state.chartPlans.splice(chartIndex, 0, plan.id)
   return true
 }
@@ -108,7 +105,7 @@ export function readWorkspaceState(serialized: string | null): WorkspaceState | 
     const chartPlans = savedCharts
       ? ids.filter(id => savedCharts.includes(id)).slice(0, maxChartPlans)
       : ids.slice(0, maxChartPlans)
-    return { plans, editing: findId(saved.editing) ?? ids[0], baseline: findId(saved.baseline) ?? ids[0], chartPlans }
+    return { plans, editing: findId(saved.editing) ?? ids[0], chartPlans }
   } catch {
     return null
   }
