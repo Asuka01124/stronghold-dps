@@ -30,6 +30,7 @@ export type Settings = {
   flatAttackBonus?: number; firstSpeed?: number; minInterval?: number
   attackBonusAt?: (frame: number) => number
   suppressAttackEvents?: boolean; finishProjectiles?: boolean
+  variableCadence?: boolean; sampleSwift?: boolean
   shot?: (frame: number, index: number, charged: boolean) => Attack[]; pulses?: TimelineHit[]
   startingElement?: ElementKind; burstStart?: { kind: ElementKind; scale: number; label: string }
   burstSegments?: { kind: ElementKind; count: number; interval: number; limit: number; segments: Attack[] }

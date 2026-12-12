@@ -206,8 +206,10 @@ function profile(actorId, status, mode) {
   const lapplandDrones = actorId === 'char_1038_whitw2'
     ? params(actor.trait.candidates[0].blackboard) : undefined
   const traitsInMode = (mode.garrisonIds ?? []).map(id => traits[id])
-  const operatorTrait = /^char_\d+_(mlynar|ebnhlz|veen|rosmon|thorns)$/.test(actorId)
-    ? params(actor.trait?.candidates?.at(-1)?.blackboard) : undefined
+  const operatorTrait = actorId === 'char_4211_snhunt'
+    ? params(actor.trait.candidates.find(entry => entry.unlockCondition.phase === status.evolvePhase).blackboard)
+    : /^char_\d+_(mlynar|ebnhlz|veen|rosmon|thorns)$/.test(actorId)
+      ? params(actor.trait?.candidates?.at(-1)?.blackboard) : undefined
   const bondGrowth = traitsInMode.flatMap(trait => {
     const values = params(trait.blackboard)
     if (!['act1autochess_gar_eff_attrByBond', 'act2autochess_gar_eff_attrByBond_add_onstart',

@@ -49,6 +49,7 @@ export function createCoreBondModel({ settings, conditions, member, age, fps }: 
   const yanField = active('yanShip', false)
   const sargon = active('sargonShip')
   const kjerag = active('kjeragShip')
+  let coldUntil = 0
   const egir = active('egirShip')
   const siracusa = active('siracusaShip')
   const kazimierz = active('kazimierzShip')
@@ -74,6 +75,9 @@ export function createCoreBondModel({ settings, conditions, member, age, fps }: 
     speedChanges: [sargonUntil, siracusaUntil, lethaniaSpeedUntil],
     speedAt: (frame: number) => (frame < sargonUntil ? sargonSpeed : 0)
       + (frame < siracusaUntil ? siracusaSpeed : 0) + (frame < lethaniaSpeedUntil ? bands * 20 : 0),
+    applyCold(frame: number, durationFrames: number) {
+      coldUntil = Math.max(coldUntil, frame + durationFrames)
+    },
     damageAt(frame: number) {
       if (!kjerag) return 1
       const { values, stacks, advanced } = kjerag
@@ -81,7 +85,8 @@ export function createCoreBondModel({ settings, conditions, member, age, fps }: 
       const duration = values['bond_eff_kjerag[storm].base_time'] + stacks * values['bond_eff_kjerag[storm].time_per_stack']
       const elapsed = age + frame / fps
       const wind = advanced && elapsed >= interval && elapsed % interval < duration
-      return conditions.kjeragCold || wind ? values.base_ex_damage_scale + stacks * values.ex_damage_scale_per_stack : values.base_damage_scale
+      return conditions.kjeragCold || frame < coldUntil || wind
+        ? values.base_ex_damage_scale + stacks * values.ex_damage_scale_per_stack : values.base_damage_scale
     },
     yanInjury: yan?.advanced ? Math.min(yan.values.ex_atk_scale_max,
       yan.values.ex_atk_scale_base + yan.stacks * yan.values.ex_atk_scale_per_stack) : 0,

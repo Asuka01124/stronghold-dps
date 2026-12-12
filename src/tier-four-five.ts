@@ -1,5 +1,6 @@
 import { distanceScale, hits, intervals, pulse, summonAttacks, talent, trait, type Attack, type Context, type Rule } from './tier-six/shared'
 import { belloneRecovery } from './tier-six/bellone'
+import { snowHunter } from './snow-hunter'
 
 const value = (params: Record<string, number | string> | undefined, key: string, fallback = 0) => Number(params?.[key] ?? fallback)
 const isElite = ({ target }: Context) => target.kind === 'boss' || Boolean(target.eliteEnemy)
@@ -508,6 +509,7 @@ const silverash: Rule = c => {
 }
 
 export const fixedTierRules = new Map<string, Rule>([
+  ['chess_char_2_05_a/skchr_snhunt_1', snowHunter], ['chess_char_2_05_a/skchr_snhunt_2', snowHunter],
   ['chess_char_3_16_a/skchr_archet_3', archetto],
   ['chess_char_4_12_a/skchr_fartth_3', fartooth], ['chess_char_4_15_a/skchr_ironmn_3', stainless],
   ['heyak/skchr_heyak_3', hoolheyak], ['chess_char_4_01_a/skchr_ebnhlz_1', ebenholz],
@@ -571,6 +573,7 @@ export const preparationRules = new Map<string, Rule>([
 
 type ParameterLabels = Partial<Record<'blocked' | 'companion' | 'special' | 'contacts' | 'incoming' | 'selfHp', string>>
 export const fixedTierParameters: Partial<Record<string, ParameterLabels>> = {
+  skchr_snhunt_2: { special: 'Boss 处于移动状态' },
   skchr_archet_3: { special: '开技前护盾已破裂', companion: '攻击空中 Boss 时范围内另有地面敌人' },
   skchr_fartth_3: { special: 'Boss 位于原攻击范围以外', companion: '战斗中持续受伤，无法维持凝神',
     blocked: '开技前有其他可用普攻回技的目标' },

@@ -16,10 +16,10 @@ const scenario = (operator, skill, overrides) => calculator.readScenario({
 const calc = (operator, skill, overrides) => calculator.calculate(scenario(operator, skill, overrides))
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, a + ' 不等于 ' + b)
 
-test('Ⅲ至Ⅴ阶已接入的 51 个技能在初始、精锐、合法模组和不同目标上均能结算', () => {
+test('Ⅱ至Ⅴ阶已接入的 53 个技能在初始、精锐、合法模组和不同目标上均能结算', () => {
   let checked = 0
   const keys = [...models.fixedTierRules.keys(), ...models.sharedTierFiveSkills]
-  assert.equal(keys.length, 51)
+  assert.equal(keys.length, 53)
   for (const key of keys) {
     const [operator, skill] = key.split('/')
     const entry = catalog.operators[operator]
@@ -47,6 +47,75 @@ test('Ⅲ至Ⅴ阶已接入的 51 个技能在初始、精锐、合法模组和�
   assert.equal(catalog.hasOutputModel('chess_char_4_12_a', 'skcom_quickattack[3]', 4), false)
   assert.ok(catalog.hasOutputModel('char_1013_chen2', 'skchr_chen2_1', 6))
   assert.ok(checked >= 600, String(checked))
+})
+
+const snow = (code, overrides) => calc('chess_char_2_05_a', 'skchr_snhunt_' + code, {
+  boss: 'trainingDummy', moduleId: 'uniequip_002_snhunt', ...overrides,
+})
+
+test('雪猎一技能按实际射击回技，空弹装填不吃攻速，X 模组每次多补一发', () => {
+  const base = snow(1)
+  assert.equal(base.windowStart, '部署起算')
+  assert.equal(base.window, 30)
+  assert.equal(base.firstReadySeconds, 8)
+  assert.equal(base.shots, 14)
+  assert.equal(base.skillUses, 2)
+  near(base.total, 981 * (12 * 1.2 + 2 * (2 * 1.2 + 1.8)))
+  assert.deepEqual(Array.from(base.damageEvents.filter(h => h.label === '强力击·β型'), h => h.frame), [165, 357])
+  const noModule = snow(1, { moduleId: '' })
+  assert.equal(noModule.shots, 13)
+  near(noModule.attack, 931)
+  const initial = snow(1, { elite: false })
+  assert.equal(initial.shots, 12)
+  near(initial.total, 799 * (10 * 1.2 + 2 * (1.85 * 1.2 + 1.5)))
+  const fast = snow(1, { extraSpeed: 100 })
+  assert.equal(fast.frames, 16)
+  assert.equal(fast.shots, 22)
+  assert.deepEqual(Array.from(fast.damageEvents.filter(h => h.label === '普通攻击'), h => h.frame).slice(6, 8), [129, 177])
+})
+
+test('雪猎二技能每次触发一次裂云兽，两段按目标移动状态分别结算，潜能加成作用于天赋', () => {
+  const base = snow(2)
+  assert.equal(base.firstReadySeconds, 7)
+  assert.equal(base.skillUses, 2)
+  assert.equal(base.shots, 16)
+  near(base.total, 981 * (14 * 1.2 + 2 * (2 * 2.1 * 1.2 + 1.8)))
+  const impacts = base.damageEvents.filter(h => h.label !== '普通攻击')
+  assert.deepEqual(Array.from(impacts, h => h.frame), [142, 144, 147, 445, 447, 450])
+  const moving = snow(2, { sixSpecial: true, potentialRank: 4, boss: 'flying' })
+  const beast = moving.damageEvents.find(h => h.label === '裂云一击')
+  near(beast.raw, 1013 * 1.85)
+  for (const hit of moving.damageEvents.filter(h => h.label === '风雪连弩')) {
+    near(hit.raw, 1013 * 1.2 * 1.8)
+    near(hit.applied, hit.raw - ground.defense)
+  }
+  const initial = snow(2, { elite: false, sixCompanion: true })
+  assert.equal(initial.firstReadySeconds, 13)
+  assert.equal(initial.skillUses, 1)
+  near(initial.total, 799 * (12 * 1.2 + 2 * 1.85 * 1.2 + 1.5))
+})
+
+test('雪猎的寒冷从裂云一击命中后生效，谢拉格增伤到期回落且不叠乘', () => {
+  const bondSettings = { kjeragShip: { count: 3, stacks: 10 } }
+  const hits = snow(2, { bondSettings }).damageEvents
+  for (const frame of [142, 216]) near(hits.find(h => h.frame === frame).multiplier, 1.25)
+  for (const frame of [144, 147, 184]) near(hits.find(h => h.frame === frame).multiplier, 1.45)
+  const always = snow(1, { bondSettings, coreBonds: { kjeragCold: true } })
+  near(always.total, snow(1).total * 1.45)
+})
+
+test('雪猎回技受初始技力、自然回复、绝技和迅捷影响，攒满连放与移动条件可分享', () => {
+  assert.equal(snow(1, { gear: ['chess_item_3_04_e_a'] }).firstReadySeconds, 3.2)
+  assert.equal(snow(2, { gear: ['chess_item_2_04_e_b'] }).firstReadySeconds, 5.6)
+  assert.equal(snow(2, { bondSettings: { suntShip: { count: 5, stacks: 0 } } }).skillUses, 3)
+  assert.equal(snow(1, { bondSettings: { swiftShip: { count: 2, stacks: 229 } } }).skillUses, 10)
+  const input = scenario('chess_char_2_05_a', 'skchr_snhunt_2', { sixSpecial: true, sixCompanion: true })
+  const parsed = share.readScenarioCode(share.writeScenarioCode(input))
+  assert.equal(parsed.sixSpecial, true)
+  assert.equal(parsed.sixCompanion, true)
+  const saved = calculator.calculate(parsed)
+  assert.equal(saved.firstReadySeconds, 21)
+  assert.deepEqual(Array.from(saved.damageEvents.filter(h => h.label === '裂云一击'), h => h.frame), [422, 445])
 })
 
 test('玛恩纳蓄力与基础攻击加成影响主击和真伤，盟约附伤独立计入', () => {

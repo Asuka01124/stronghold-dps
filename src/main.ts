@@ -759,6 +759,8 @@ function timelineParameters(scenario: Scenario) {
     : 'Boss 攻击间隔（0 为不攻击）')
   const flow = skill.startsWith('skchr_mlyss_')
   const fields = [
+    skill === 'skchr_snhunt_2' && (selectedSkill(scenario)?.maxCharges ?? 1) > 1
+      ? conditionField('six-companion', '攒满两次充能后连续释放', scenario.sixCompanion) : '',
     labels?.blocked || /^skchr_(gvial2|horn|lessng|acfend|acpion|hsgma2)_|^skchr_chen2_2$/.test(skill)
       ? conditionField('six-blocked', labels?.blocked ?? (skill === 'skchr_chen2_2' ? 'Boss 位于霰弹高伤区' : '本体持续阻挡 Boss'), scenario.sixBlocked) : '',
     skill === 'skchr_rosmon_3'
@@ -815,6 +817,8 @@ const goldenglowSplashNote = '浮游单元按集中攻击 Boss 的期望计算�
 const wisdelSplashNote = '残影爆炸按当前主目标结算。切换攻击目标后，留在附近敌人身上的残影可能额外炸到 Boss。'
 
 const operatorSkillNotes: Partial<Record<string, string>> = {
+  skchr_snhunt_1: '满弹部署，统计 30 秒。每次强力击触发一次裂云一击。空弹时按基础攻击间隔装填，模组使每次空弹装填增加一发。',
+  skchr_snhunt_2: '满弹部署，统计 30 秒。默认技力足够就开技，两段均按非移动目标计算。特殊子弹不消耗普通子弹，裂云一击每次开技触发一次。',
   skchr_nymph_2: '怵然震爆的直击和随后一段溅射都会命中主目标，两段分别累积凋亡损伤。',
   skchr_rosmon_3: '可开启旁边被阻挡目标的溅射。地面 Boss 自身未被阻挡时，也可由这发溅射命中。余震数适用于每个落点。',
   skchr_morphs_2: '按普通血条结算。目标进入噩梦后，6 秒内受到相当于最大生命值 40% 的伤害才会惊醒。附近敌人惊醒时也可能波及 Boss，此部分取决于站位。',
@@ -898,7 +902,7 @@ function renderControls(switchingPlan: boolean) {
     ? '本体血量变化对输出影响较小，模组攻速按满血档计算。'
     : scenario.operator === 'wisdel' && scenario.skill === 'skchr_wisdel_2'
       ? '「满溅射」默认开启，前半段三发主弹及余震均覆盖 Boss。关闭后，前半段每轮只计一发直击及其余震。过载每轮默认四发全中，残影爆炸按 Boss 身上的残影计算期望。'
-      : scenario.tier >= 5 ? operatorSkillNotes[scenario.skill] : undefined
+      : scenario.tier >= 5 || scenario.operator === 'chess_char_2_05_a' ? operatorSkillNotes[scenario.skill] : undefined
   controls.innerHTML = `
     <section class="form-group">
       ${operatorPicker(op ? sectionHeading('干员', op.name) : sectionHeading('选择干员'), operatorTooltip)}
@@ -1578,15 +1582,20 @@ function filterPickerRows(rows: PickerRow[], value: string) {
   return rows.filter(row => `${row.name} ${row.keyword ?? ''}`.toLowerCase().includes(query))
 }
 
-function pickerRowLabel(name: string, description = '') {
-  return `<span class="picker-row-label"><strong>${escape(name)}</strong>${description ? `<small>${escape(description)}</small>` : ''}</span>`
+function pickerRowLabel({ name, tag }: PickerRow, description = '') {
+  const label = `<span class="picker-row-label"><strong>${escape(name)}</strong>${description ? `<small>${escape(description)}</small>` : ''}</span>`
+  return tag ? `${label}<span class="picker-tag">${escape(tag)}</span>` : label
 }
 
 const pickerCheck = '<span class="picker-check" aria-hidden="true">✓</span>'
 
 function operatorRow(id: string, tier = operators[id].defaultTier) {
   const actor = operators[id]
-  return { id, name: actor.name, keyword: actor.alias, description: `${catalog.roman[tier]} 阶 · ${actor.source}` }
+  const modeled = actor.tiers[tier].some(profile => profile.skillOptions.some(skill => hasOutputModel(id, skill.id, tier)))
+  return {
+    id, name: actor.name, keyword: actor.alias, description: `${catalog.roman[tier]} 阶 · ${actor.source}`,
+    tag: modeled ? '' : '未建模',
+  }
 }
 
 const batchDialog = element<HTMLDialogElement>('batch-dialog')
@@ -1601,8 +1610,8 @@ function updateBatchCount() {
 
 function renderBatchOperators() {
   batchOperators.innerHTML = filterPickerRows(pickerRows('operator', ''), batchSearch.value)
-    .map(({ id, name, description }) => `<button type="button" class="picker-row" data-action="batch-operator" data-id="${escape(id)}"
-      aria-pressed="${batchSelection.has(id)}">${pickerRowLabel(name, description)}${pickerCheck}</button>`)
+    .map(row => `<button type="button" class="picker-row" data-action="batch-operator" data-id="${escape(row.id)}"
+      aria-pressed="${batchSelection.has(row.id)}">${pickerRowLabel(row, row.description)}${pickerCheck}</button>`)
     .join('') || '<p class="empty" role="status">没有匹配的干员</p>'
   batchOperators.scrollTop = 0
   updatePickerScrollHint(batchOperators)
@@ -1643,7 +1652,8 @@ function pickerRows(key: string, group: string): PickerRow[] {
   if (key === 'operator') return operatorIds.map(id => operatorRow(id))
   if (key === 'operator-group') {
     const category = operatorGroups.get(group)
-    return category?.ids.map(id => operatorRow(id, category.tier)) ?? []
+    const scenario = current()
+    return category?.ids.map(id => operatorRow(id, category.tier ?? (id === scenario.operator ? scenario.tier : undefined))) ?? []
   }
   if (key === 'support') return supportIds.filter(id => canUseSupport(id, current().operator)).map(id => {
     const { name, skill, effect, value, keyword, resistanceReduction, repeat }: SupportSkill = supports[id]
@@ -1690,10 +1700,8 @@ function renderPicker(picker: Picker) {
     if (key === 'support') return selectionTag('support', row.id, row, scenario.supports.some(id => id === row.id), true)
     const description = escape(row.description ?? '')
     const selected = row.id === selection
-    const summary = pickerRowLabel(row.name)
-    const tag = row.tag ? `<span class="picker-tag">${escape(row.tag)}</span>` : ''
     const check = selected ? pickerCheck : ''
-    return `<button type="button" class="picker-row" data-action="pick" data-id="${escape(row.id)}"${selected ? ' aria-current="true"' : ''}${description ? ` data-tooltip="${description}"` : ''}>${summary}${tag}${check}</button>`
+    return `<button type="button" class="picker-row" data-action="pick" data-id="${escape(row.id)}"${selected ? ' aria-current="true"' : ''}${description ? ` data-tooltip="${description}"` : ''}>${pickerRowLabel(row)}${check}</button>`
   }
   list.innerHTML = rows.map(renderRow).join('') || `<p class="empty" role="status">${key === 'operator-group' || key === 'support' ? '没有匹配的干员' : '没有匹配的记录'}</p>`
   list.scrollTop = 0

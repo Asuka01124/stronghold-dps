@@ -562,7 +562,7 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
   const swiftChance = swiftActive ? clamp(swiftData.base_prob + swiftData.prob_per_stack * swiftSettings.stacks, 0, 1) : 0
   const swift = swiftActive ? swiftSpOutcomes(swiftChance, hasBond(scenario, 'swiftShip') ? swiftData.normal_sp : 0,
     swiftSettings.stacks >= swiftData.power_bond_stack_cnt ? swiftData.power_sp : 0) : []
-  if (!swiftRoll && swift.length > 1 && ((scenario.trackHp && boss.hp > 0) || arcanePower || core.yanInjury || core.iberia
+  if (!swiftRoll && swift.length > 1 && (model?.sampleSwift || (scenario.trackHp && boss.hp > 0) || arcanePower || core.yanInjury || core.iberia
     || gearModel.burnRatio > 0 || gear.some(item => item.castAttack || item.paralysis))) {
     return sampleSwiftBattle(roll => calculateBattle(scenario, beforeSkillSeconds, roll)!, bossFps)
   }
@@ -691,7 +691,7 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
   let lastFrame = timeline?.lastFrame ?? lastAttackFrame + (wisdel === 'S3' ? aftershockFrames : 0)
   const changingSpeed = !talulah && !timeline?.fixedTiming && (core.speedChanges.some(frame => frame > 0 && frame < lastFrame)
     || timedValue(attackModifiers?.timedSpeed, 0) !== timedValue(attackModifiers?.timedSpeed, lastFrame)
-    || Boolean(model?.firstSpeed || model?.speedAt || model?.gapAfterAttack || model?.minInterval) || gearModel.changingSpeed)
+    || Boolean(model?.firstSpeed || model?.speedAt || model?.gapAfterAttack || model?.minInterval || model?.variableCadence) || gearModel.changingSpeed)
   let nextSpeed: number | null = null
   for (let candidate = Math.floor(speed) + 1; !talulah && !timeline?.fixedTiming && !changingSpeed && candidate <= 600; candidate += 1) {
     if (framesAt(interval, candidate) < frames) {
@@ -850,6 +850,7 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
     const multiplier = multiplierAt(frame)
     const applied = add(frame, label, type, raw, weight, multiplier * (hit.damageMultiplier ?? 1), hit, false, useGear, penetration)
     if (!applied) return false
+    if (hit.coldFrames) core.applyCold(frame, hit.coldFrames)
     if (useGear) {
       gearModel.applyPalsy(weight)
       for (const extra of gearModel.extraDamage) {

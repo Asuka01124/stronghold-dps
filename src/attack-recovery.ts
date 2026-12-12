@@ -11,7 +11,6 @@ export function createAttackRecovery(skill: Skill, costRatio: number, clock?: {
   const capacity = cost * Math.max(1, skill.maxCharges ?? 1)
   const increment = skill.spIncrement ?? 1
   const perFrame = skill.spType === 'INCREASE_WITH_TIME' && clock ? (increment + clock.naturalBonus) / clock.fps : 0
-  const tolerance = cost * Number.EPSILON * 64
   let points = Math.min(capacity, (skill.initSp ?? 0) + (clock?.initialBonus ?? 0))
   let lastAttack = 0
   const defeats = clock?.defeatSp?.frames ?? []
@@ -25,13 +24,14 @@ export function createAttackRecovery(skill: Skill, costRatio: number, clock?: {
   }
 
   return {
-    startAttack(frame = 0) {
+    startAttack(frame = 0, waitForFull = false) {
       const periodic = clock?.periodicSp
       const pulses = periodic ? Math.floor(frame / periodic.frames) - Math.floor(lastAttack / periodic.frames) : 0
       points = Math.min(capacity, points + (frame - lastAttack) * perFrame + pulses * (periodic?.amount ?? 0)
         + consumeDefeats(frame) * defeatAmount)
       lastAttack = frame
-      if (points >= cost - tolerance) {
+      const required = waitForFull ? capacity : cost
+      if (points >= required - required * Number.EPSILON * 64) {
         points = Math.max(0, points - cost)
         return true
       }

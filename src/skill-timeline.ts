@@ -3,6 +3,7 @@ import type { ElementKind } from './elemental-state'
 
 export type TimelineDamage = {
   weight?: number
+  coldFrames?: number
   proc?: RawDamageProc
   skillHit?: boolean
   injury?: { kind: ElementKind; ratio: number; basis: 'attack' | 'dealt' | 'flat' }
