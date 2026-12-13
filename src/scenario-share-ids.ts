@@ -439,6 +439,6 @@ export const shareIds = {
     "aceffect_band_94", "aceffect_band_96", "aceffect_band_97", "aceffect_band_98", "aceffect_band_99",
   ],
   support: [
-    "civilight", "pramanix", "reed", "saria", "silverash", "skadiS2", "skadiS3", "suzuran",
+    "civilight", "pramanix", "reed", "saria", "silverash", "skadiS2", "skadiS3", "suzuran", "tocka",
   ],
 }

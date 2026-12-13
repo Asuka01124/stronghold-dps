@@ -11,7 +11,7 @@ import { coreBondSettings, type CoreBondSetting } from './core-bonds'
 import { mountGarrisonSync } from './garrison-import'
 import { applyGarrisonLoadout } from './garrison-records'
 import { mountGarrisonView } from './garrison-view'
-import { advancedScopeEquipment, combineEquipment, conversionEquipment, conversionLoadout, gearHammerKinds, hammerOptions } from './gear-model'
+import { advancedScopeEquipment, combineEquipment, conversionEquipment, conversionLoadout, gearHammerKinds, hammerOptions, scopeBonuses } from './gear-model'
 import { escapeHtml as escape } from './html'
 import { lapplandLimits, lapplandSkillIds } from './lappland'
 import { lemuenLimits, lemuenSkillIds } from './lemuen'
@@ -24,7 +24,7 @@ import { fetchSharedScenario, publishShare } from './share-service'
 import { hasTimelineModel } from './tier-six'
 import { fixedTierParameters } from './tier-four-five'
 import { mountScreenshotImport } from './screenshot-import'
-import { canUseSupport, civilightAttackFields, civilightOperatorId, civilightProfile, createCivilightLoadout, defaultSkadiAttack, isSupportId, skadiOperatorId, supportAttackRange, supportIds, supports, type CivilightAttackField, type SupportSkill } from './support'
+import { canUseSupport, civilightAttackFields, civilightOperatorId, civilightProfile, createCivilightLoadout, defaultSkadiAttack, isSupportId, skadiOperatorId, supportAttackRange, supportIds, supports, tockaSupport, type CivilightAttackField, type SupportSkill } from './support'
 import {
   activePlan, addPlans, availablePlans, firstWorkspace, maxChartPlans, maxPlans, planName,
   readWorkspaceState, removePlan, restorePlan, setChartPlan, type WorkspacePlan, type WorkspaceState,
@@ -143,7 +143,7 @@ app.innerHTML = `
         <dt>逐击结算</dt>
         <dd>按 ${bossFps} 逻辑帧/秒安排出手和命中，逐段处理防御、法抗、血线与生效中的增减伤。元素损伤独立累计，达到阈值后结算爆发。概率伤害按期望估算，部分动画和弹道使用估计时点。</dd>
         <dt>方案条件</dt>
-        <dd>初始或精锐面板、模组、装备、盟约档位与层数、策略和辅助都取当前方案。距离、阻挡、已在场时间和预叠层等条件可在对应的「可改参数」中设置。辅助默认在统计窗口开始时开技，按各自的持续时间提供增益。</dd>
+        <dd>初始或精锐面板、模组、装备、盟约档位与层数、策略和辅助都取当前方案。距离、阻挡、已在场时间和预叠层等条件可在对应的「可改参数」中设置。辅助默认在统计窗口开始时开技。冻河 S2 默认在输出干员技能首次就绪或开启时触发一次，被动技能无法获得此效果。</dd>
         <dt>读图与对比</dt>
         <dd>累计伤害图显示窗口内的伤害进度，DPS 曲线显示最近一秒的平滑输出。展开「伤害明细」中的「逐击记录」可核对命中时点和计入值。对比时先核对目标、方案条件、起算时点和窗口时长。计算暂未覆盖的项目会标注「待建模」。</dd>
         <dt>数据版本与来源</dt>
@@ -446,7 +446,8 @@ function supportParameters(scenario: Scenario) {
     const label = `${supports[id].name} ${supports[id].skill.code}${id === 'silverash' || id === 'reed' ? ' 首次命中' : ' 开始生效'}`
     return { label, markup: `<label class="effect-parameter" id="support-time-${id}" hidden>
       <span>${label}</span>
-      <input type="number" data-support-time="${id}" min="0" step="any" value="${scenario.supportStartTimes[id] ?? 0}" inputmode="decimal">
+      <input type="number" data-support-time="${id}" min="0" step="any" value="${scenario.supportStartTimes[id] ?? (id === 'tocka' ? '' : 0)}"
+        ${id === 'tocka' ? 'placeholder="自动" aria-describedby="tocka-help"' : ''} inputmode="decimal">
       <span>秒</span>
     </label>` }
   })
@@ -464,7 +465,12 @@ function supportParameters(scenario: Scenario) {
     attackRow('skadi', '浊心斯卡蒂战斗攻击力', scenario.skadiAttack), ...civilightFields]
     .sort((a, b) => labelLength(a.label) - labelLength(b.label))
   return `<div class="support-parameters">
+    <div class="effect-parameter" id="tocka-state" hidden>
+      <span>冻河 S2</span>${operatorPhase(scenario.tockaElite, 'tocka')}
+      <output class="result-note" id="tocka-bonus"></output>
+    </div>
     ${rows.map(row => row.markup).join('')}
+    <p class="result-note effect-parameter" id="tocka-help" hidden>留空时，技能首次就绪或开启即触发。填 0 则从窗口起点生效。</p>
     <p class="result-note effect-parameter" id="support-attack-help" hidden>魔王攻击力留空时按配置自动计算。</p>
     <div class="gear-grid" id="civilight-gear" hidden>
       ${gearPresetControls('civilight', civilightProfile(scenario.civilightLoadout?.elite ?? true).equipmentSlots)}
@@ -477,7 +483,7 @@ function supportParameters(scenario: Scenario) {
 }
 
 function supportSelection(scenario: Scenario) {
-  return scenario.supports.filter(id => canUseSupport(id, scenario.operator))
+  return scenario.supports.filter(id => canUseSupport(id, scenario))
     .map(id => supports[id].operatorId === skadiOperatorId ? `${supports[id].name} ${supports[id].skill.code}` : supports[id].name)
     .join('、')
 }
@@ -596,11 +602,12 @@ function lapplandParameters(skill: Skill, { lappland }: Scenario, open: boolean)
   </details>`
 }
 
-function operatorPhase(elite: boolean | null) {
+function operatorPhase(elite: boolean | null, support?: 'tocka') {
   const disabled = elite === null ? ' disabled' : ''
-  return `<div class="segments" aria-label="干员状态">
-    <button type="button" data-action="normal" aria-pressed="${elite === false}"${disabled}>初始</button>
-    <button type="button" data-action="elite" aria-pressed="${elite === true}"${disabled}>精锐</button>
+  const prefix = support ? `${support}-` : ''
+  return `<div class="segments" role="group" aria-label="${support ? '冻河状态' : '干员状态'}">
+    <button type="button" data-action="${prefix}normal" aria-pressed="${elite === false}"${disabled}>初始</button>
+    <button type="button" data-action="${prefix}elite" aria-pressed="${elite === true}"${disabled}>精锐</button>
   </div>`
 }
 
@@ -883,9 +890,9 @@ function renderControls(switchingPlan: boolean) {
   const lapplandSkill = stats?.lapplandDrones ? selectedSkill(scenario) : undefined
   const items = worn(scenario)
   const combinations = [...new Set(combineEquipment(scenario.gear.slice(0, slots)).combinedIds.map(id => equipment[id].name))]
-  const hasScope = items.some(item => item.model === 'scope')
-  const lemuenDistance = scenario.moduleId === 'uniequip_003_lemuen' && scenario.skill !== 'skchr_lemuen_3'
-  const moduleDistance = scenario.tier === 6 && !!module?.traitEffects?.[0]?.params.max_dist
+  const scope = stats ? scopeBonuses(items, stats, module, selectedSkill(scenario)) : undefined
+  const moduleDistance = !!module?.traitEffects?.[0]?.params.max_dist && scenario.skill !== 'skchr_lemuen_3'
+  const skillDistance = ['skchr_heyak_3', 'skchr_pasngr_3', 'skchr_thorns_3', 'skchr_qiubai_3'].includes(scenario.skill)
   const hasRations = items.some(item => item.model === 'deployment-sp')
   const bondsOpen = controls.querySelector<HTMLDetailsElement>('#bond-group')?.open ?? true
   const showBondParameters = bondParameterIds.some(id => scenario.bondSettings[id])
@@ -967,10 +974,10 @@ function renderControls(switchingPlan: boolean) {
         <span class="target-stat-tip" tabindex="0" data-tooltip="降低受到的法术伤害。">法抗 <b>${boss.resistance}</b>${icon('info')}</span>
         <span>最大生命 <b>${boss.hp > 0 ? integer.format(boss.hp) : '—'}</b></span>
       </div>
-      ${hasScope || lemuenDistance || moduleDistance || scenario.skill === 'skchr_heyak_3' ? `<label class="effect-parameter">
+      ${moduleDistance || skillDistance ? `<label class="effect-parameter">
         <span>目标中心距离（格）</span>
         <input id="target-distance" type="number" min="0" step="any" inputmode="decimal"
-          value="${scenario.targetDistance ?? ''}" placeholder="${hasScope ? '默认触发狙击镜' : moduleDistance ? '默认最短距离' : '默认 1 格'}">
+          value="${scenario.targetDistance ?? ''}" placeholder="${moduleDistance ? '默认最短距离' : scenario.skill === 'skchr_pasngr_3' ? '默认超过 4 格' : '默认 1 格'}">
       </label>` : ''}
     </section>
     <details id="bond-group"${bondsOpen ? ' open' : ''}>
@@ -999,6 +1006,7 @@ function renderControls(switchingPlan: boolean) {
         ${Array.from({ length: slots }, (_, i) => pickerField(`gear-${i}`, `装备栏 ${i + 1}`, equipment[scenario.gear[i] ?? 'none'].label)).join('')}
       </div>` : '<p class="gear-note">选择干员后可配置装备。</p>'}
       ${combinations.length ? `<p class="gear-note">已合成 ${combinations.map(escape).join('、')}</p>` : ''}
+      ${scope?.skill === 1 ? '<p class="gear-note" role="status">精准狙击镜无法触发，当前技能攻击范围不超过 3 格。</p>' : ''}
       ${gearParameters(scenario, items)}
       ${hasRations ? `<label class="effect-parameter">
         <span>同盟约的其他干员数</span>
@@ -1328,7 +1336,10 @@ function updateCivilightSupport(scenario: Scenario) {
 
 function updateResultControls(scenario: Scenario) {
   updateCivilightSupport(scenario)
-  const selected = scenario.supports.filter(id => canUseSupport(id, scenario.operator))
+  const selected = scenario.supports.filter(id => canUseSupport(id, scenario))
+  element('tocka-state').hidden = element('tocka-help').hidden = !selected.includes('tocka')
+  const tocka = tockaSupport(scenario.tockaElite)
+  element('tocka-bonus').textContent = `攻速 +${tocka.value} · ${tocka.duration} 秒`
   const skadi = selected.find(id => supports[id].operatorId === skadiOperatorId)
   element('skadi-attack-field').hidden = !skadi
   if (skadi) element('skadi-inspiration').textContent =
@@ -1424,7 +1435,8 @@ function updateResult({ plans, result, empty, skill, approximation, reasons }: R
   const swift = result.swiftChance === undefined ? '' : ` · 迅捷单次概率 ${number.format(result.swiftChance * 100)}%${result.swiftSampled ? '（伤害按样本估算）' : ''}`
   const casts = result.skillUses === undefined ? ''
     : ` · ${result.swiftChance === undefined ? '' : '期望'}开技 ${number.format(result.skillUses)} 次`
-  element('result-note').textContent = `局内攻速 ${number.format(result.speed)} · ${next}${opening}${casts}${swift}${result.phaseReduction ? ' · 已计入低血量减伤' : ''}${approximation}`
+  const tocka = result.tockaStartSeconds === undefined ? '' : ` · 冻河增益从第 ${number.format(result.tockaStartSeconds)} 秒生效`
+  element('result-note').textContent = `局内攻速 ${number.format(result.speed)} · ${next}${opening}${casts}${swift}${tocka}${result.phaseReduction ? ' · 已计入低血量减伤' : ''}${approximation}`
 }
 
 function renderResult() {
@@ -1638,9 +1650,9 @@ element('batch-form').addEventListener('submit', event => {
   event.preventDefault()
   const scenario = current()
   const { boss, hp, trackHp, targetDistance, bondSettings, coreBonds, activeBondKinds: kinds,
-    strategy, carrionStacks, eliteCount, supports, supportAttack, civilightAttack, civilightLoadout, skadiAttack, supportStartTimes } = scenario
+    strategy, carrionStacks, eliteCount, supports, supportAttack, civilightAttack, civilightLoadout, skadiAttack, tockaElite, supportStartTimes } = scenario
   const shared = { boss, hp, trackHp, targetDistance, bondSettings, coreBonds, activeBondKinds: kinds,
-    strategy, carrionStacks, eliteCount, supports, supportAttack, civilightAttack, civilightLoadout, skadiAttack, supportStartTimes }
+    strategy, carrionStacks, eliteCount, supports, supportAttack, civilightAttack, civilightLoadout, skadiAttack, tockaElite, supportStartTimes }
   const added = addPlans(state, Array.from(batchSelection, operator => Object.assign(createScenario(operator), structuredClone(shared))))
   if (!added.length) return
   batchDialog.close()
@@ -1655,15 +1667,17 @@ function pickerRows(key: string, group: string): PickerRow[] {
     const scenario = current()
     return category?.ids.map(id => operatorRow(id, category.tier ?? (id === scenario.operator ? scenario.tier : undefined))) ?? []
   }
-  if (key === 'support') return supportIds.filter(id => canUseSupport(id, current().operator)).map(id => {
+  if (key === 'support') return supportIds.filter(id => canUseSupport(id, current())).map(id => {
     const { name, skill, effect, value, keyword, resistanceReduction, repeat }: SupportSkill = supports[id]
     const percent = number.format((id === 'civilight' ? civilightSupportAttack(current()).inspiration : value) * 100) + '%'
-    const description = effect === 'mitigation' ? `防御 −${percent}、法抗 −${number.format(resistanceReduction! * 100)}%`
+    const description = effect === 'attackSpeed' ? `初始攻速 +${tockaSupport(false).value}，精锐攻速 +${value}，期间技能自动开启`
+      : effect === 'mitigation' ? `防御 −${percent}、法抗 −${number.format(resistanceReduction! * 100)}%`
       : effect === 'arts' ? `受到的法术伤害 +${percent}`
       : effect === 'artsFragility' ? `命中后 ${percent} 法术脆弱`
       : effect === 'fragility' ? `${repeat ? '命中后 ' : ''}${percent} 脆弱`
       : `攻击力的 ${percent} 转为鼓舞`
-    const duration = skill.duration < 0 ? '持续生效' : `${skill.duration} 秒`
+    const duration = effect === 'attackSpeed' ? `${skill.params.buff_duration} 秒`
+      : skill.duration < 0 ? '持续生效' : `${skill.duration} 秒`
     return {
       id, name: `${name} · ${skill.code}`, keyword: `${skill.name} ${keyword}`,
       description: `${skill.name} · ${description} · ${duration}`,
@@ -2320,9 +2334,17 @@ app.addEventListener('click', event => {
     return
   }
   switch (action) {
+    case 'tocka-normal':
+    case 'tocka-elite':
+      scenario.tockaElite = action === 'tocka-elite'
+      for (const option of element('tocka-state').querySelectorAll('button')) {
+        option.setAttribute('aria-pressed', String(option === button))
+      }
+      renderResult()
+      return
     case 'support-toggle': {
       const id = button.dataset.id
-      if (!isSupportId(id) || !canUseSupport(id, scenario.operator)) return
+      if (!isSupportId(id) || !canUseSupport(id, scenario)) return
       const selected = !scenario.supports.includes(id)
       const other = scenario.supports.filter(item => supports[item].operatorId !== supports[id].operatorId)
       scenario.supports = selected ? [...other, id] : other
@@ -2576,11 +2598,11 @@ function updateParameterInput(input: HTMLInputElement, commit = false) {
   if (isSupportId(timedSupport)) {
     if (input.validity.valid && (input.value === '' || Number.isFinite(input.valueAsNumber))) {
       const seconds = input.valueAsNumber
-      if (seconds > 0) scenario.supportStartTimes[timedSupport] = seconds
+      if (seconds > 0 || timedSupport === 'tocka' && seconds === 0) scenario.supportStartTimes[timedSupport] = seconds
       else delete scenario.supportStartTimes[timedSupport]
       renderResult()
     }
-    if (commit) input.value = String(scenario.supportStartTimes[timedSupport] ?? 0)
+    if (commit) input.value = String(scenario.supportStartTimes[timedSupport] ?? (timedSupport === 'tocka' ? '' : 0))
     return
   }
   if (input.id === 'skadi-attack') {

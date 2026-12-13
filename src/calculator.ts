@@ -8,7 +8,7 @@ import { degenbrecherAttackBonus, degenbrecherTimeline } from './degenbrecher'
 import { createElementalState, type ElementBurst, type ElementKind } from './elemental-state'
 import { elementalSkill } from './elemental-skills'
 import { createGuardTimeline } from './guard-timelines'
-import { combineEquipment, createGearModel, defaultGearConditions, equipmentBondIds, type GearConditions } from './gear-model'
+import { combineEquipment, createGearModel, defaultGearConditions, equipmentBondIds, scopeBonuses, type GearConditions } from './gear-model'
 import { ireneTimeline } from './irene'
 import { createLapplandModel, defaultLappland, lapplandTimeline, readLappland } from './lappland'
 import { createLemuenModel, defaultLemuenConditions, lemuenLimits, lemuenSkillIds, type LemuenConditions } from './lemuen'
@@ -18,7 +18,7 @@ import { periodicSkillTimeline } from './periodic-skills'
 import { readPotentialRank, withPotential } from './potential'
 import { surtrModifiers, surtrTimeline } from './surtr'
 import { sampleSwiftBattle, swiftSpOutcomes, type SwiftRoll } from './swift-recovery'
-import { canUseSupport, civilightOperatorId, civilightTier, createCivilightLoadout, defaultCivilightAttack, defaultSkadiAttack, defaultSupportAttack, isSupportId, readCivilightAttack, readCivilightLoadout, supportAttackRange, supportIds, supports, type CivilightLoadout, type SupportEffect, type SupportId, type SupportSkill } from './support'
+import { canUseSupport, civilightOperatorId, civilightTier, createCivilightLoadout, defaultCivilightAttack, defaultSkadiAttack, defaultSupportAttack, isSupportId, readCivilightAttack, readCivilightLoadout, supportAttackRange, supportIds, supports, tockaSupport, type CivilightLoadout, type SupportEffect, type SupportId, type SupportSkill } from './support'
 import { createThorn2Model, defaultThorn2Conditions, type Thorn2Conditions } from './thorn2'
 import { createTimelineModel, defaultTierSixConditions, type TierSixConditions } from './tier-six'
 import type { TimelineDamage } from './skill-timeline'
@@ -35,7 +35,7 @@ export type Scenario = BasicAttackConditions & DirectAttackConditions & Thorn2Co
   surtrBlocked: boolean; degenbrecherBlocked: boolean
   supports: SupportId[]; supportAttack: number | null; civilightAttack: typeof defaultCivilightAttack
   civilightLoadout: CivilightLoadout | null
-  skadiAttack: number | null
+  skadiAttack: number | null; tockaElite: boolean
   supportStartTimes: Partial<Record<SupportId, number>>
   gearDrumDefeatTimes: number[]
   carrionStacks: number
@@ -127,7 +127,7 @@ export function createScenario(operator = ''): Scenario {
     overloadHits: 4, wisdelFullSplash: true, heyakHitGapFrames: 0, trackHp: false,
     talulahWaveHits: 1, talulahFlightFrames: 0, talulahTrail: false, surtrBlocked: false, degenbrecherBlocked: false,
     supports: [], supportAttack: null, civilightAttack: { ...defaultCivilightAttack }, civilightLoadout: null,
-    skadiAttack: null, supportStartTimes: {},
+    skadiAttack: null, tockaElite: true, supportStartTimes: {},
     carrionStacks: 0, targetDistance: null, activeBondKinds: null, sameBondAllies: 0,
     pallasHp: 100, pallasBlocked: false, pallasFrontAlly: false,
     nearlBlocker: 'none', nearlDeploymentHits: 1, nearlSunHits: true,
@@ -276,7 +276,7 @@ export function readScenario(input: unknown, allowUnselected = false): Scenario 
     const times = raw.supportStartTimes as Record<string, unknown>
     for (const id of supportIds) {
       const value = times[id]
-      if (typeof value === 'number' && Number.isFinite(value) && value > 0) result.supportStartTimes[id] = value
+      if (typeof value === 'number' && Number.isFinite(value) && (value > 0 || id === 'tocka' && value === 0)) result.supportStartTimes[id] = value
     }
   }
   if (result.supports.includes('civilight') && typeof raw.supportAttack === 'number' && Number.isFinite(raw.supportAttack)) {
@@ -307,7 +307,7 @@ export function readScenario(input: unknown, allowUnselected = false): Scenario 
   for (const key of ['elite', 'arcaneMember', 'owned', 'trackHp', 'talulahTrail', 'surtrBlocked', 'degenbrecherBlocked',
     'pallasBlocked', 'pallasFrontAlly', 'nearlSunHits', 'thorn2NearbyAlly', 'thorn2DoubledSpeed', 'thorn2AlchemyHits',
     'silverashMelee', 'huangBlocked', 'huangAboveHalf', 'sharpBlocked', 'lemuenWanted', 'sixBlocked', 'sixCompanion', 'sixSpecial',
-    'sixFlowArts', 'gearPalsy', 'wisdelFullSplash', 'rosmontisSplash'] as const) {
+    'sixFlowArts', 'gearPalsy', 'wisdelFullSplash', 'rosmontisSplash', 'tockaElite'] as const) {
     if (typeof raw[key] === 'boolean') result[key] = raw[key]
   }
   if (raw.bondSettings && typeof raw.bondSettings === 'object' && !Array.isArray(raw.bondSettings)) {
@@ -349,6 +349,7 @@ export type Result = {
   changingSpeed?: boolean
   observationWindow?: boolean
   firstReadySeconds?: number
+  tockaStartSeconds?: number
   openingSeconds?: number
   skillUses?: number
   swiftChance?: number
@@ -594,7 +595,7 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
   const baseAttack = (op.attack + (moduleStats.atk ?? 0)) * op.attackMultiplier + core.baseAttack
   const baseAttackAt = (frame: number) => baseAttack + growthAt(frame, 'baseAttack')
   const attackScale = 1 + (thorn2 || model?.ignoreSkillAttack || skill.id === 'skchr_huang_3' ? 0 : skill.params.atk ?? 0) + bonusAttack
-  const activeSupports = scenario.supports.filter(id => canUseSupport(id, scenario.operator)).map(id => {
+  const activeSupports = scenario.supports.filter(id => id !== 'tocka' && canUseSupport(id, scenario)).map(id => {
     const support: SupportSkill = supports[id]
     const civilight = id === 'civilight' ? civilightSupportAttack(scenario) : undefined
     const value = civilight?.inspiration ?? support.value
@@ -629,6 +630,20 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
   const startsWithRecovery = deploymentWindow || model?.recovery
   const opensWithSkill = canActivateSkill && !startsWithRecovery
   const skillStartFrame = Math.round((model?.activationDelay ?? 0) * bossFps)
+  // 冻河的技能本身没有结束时间，触发后的攻速只持续一次。手填时间表示实际触发时点。
+  const tocka = canActivateSkill && scenario.supports.includes('tocka') && canUseSupport('tocka', scenario)
+    ? tockaSupport(scenario.tockaElite) : undefined
+  const openingDrumSp = defeatSp ? defeatSp.frames.filter(frame => frame === 0).length * defeatSp.amount : 0
+  const readyAtDeployment = startsWithRecovery && missingSp <= (model?.initialSp ?? 0) + openingDrumSp
+  const trigger = scenario.supportStartTimes.tocka
+  let tockaStart = trigger !== undefined ? Math.round(trigger * bossFps)
+    : opensWithSkill ? skillStartFrame : readyAtDeployment ? 0 : undefined
+  const boostFrames = tocka ? Math.round(tocka.duration * bossFps) : 0
+  const tockaActive = (frame: number) => tockaStart !== undefined && frame >= tockaStart && frame < tockaStart + boostFrames
+  const onReady = tocka ? (frame: number) => {
+    tockaStart ??= frame
+    return tockaActive(frame)
+  } : undefined
   if (opensWithSkill) gearModel.cast(skillStartFrame)
   const skillDuration = scenario.tier < 6 ? model?.duration ?? skill.duration : skill.duration
   const skillActiveAt = (frame: number) => opensWithSkill && frame >= skillStartFrame
@@ -652,7 +667,8 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
     + (model?.attackSpeed ?? 0)
     + ((basicAttack || morphs || lemuenAiming || model) && !model?.ignoreSkillAttackSpeed ? skill.params.attack_speed ?? 0 : 0)
   const speedAt = (frame: number, attacks = 0) => clamp(baseSpeed + core.speedAt(frame) + timedValue(attackModifiers?.timedSpeed, frame)
-    + gearModel.speedAt(attacks, skillActiveAt(frame)) + growthAt(frame, 'speed'), 20, 600)
+    + gearModel.speedAt(attacks, skillActiveAt(frame)) + growthAt(frame, 'speed')
+    + (tocka && tockaActive(frame) ? tocka.value : 0), 20, 600)
   const speed = speedAt(skillStartFrame)
   const interval = op.interval + (model?.ignoreSkillInterval ? 0 : skill.params.base_attack_time ?? 0) + (model?.intervalBonus ?? 0)
   const nextFrames = (frame: number, additionalSpeed = 0, attacks = 0) => framesAt(interval, clamp(speedAt(frame, attacks) + additionalSpeed, 20, 600))
@@ -667,14 +683,14 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
     : lemuen && skill.code === 'S3' ? lemuen.barrage()
     : guard ? guard.timeline
     : thorn2 ? thorn2.timeline(nextAttackFrames)
-    : model ? model.timeline(nextFrames, costRatio, naturalBonus, initialBonus, defeatSp, swift, swiftRoll)
+    : model ? model.timeline(nextFrames, costRatio, naturalBonus, initialBonus, defeatSp, swift, swiftRoll, onReady)
     : periodicSkillTimeline(skill, bossFps)
   if (timeline?.skillStarts) gearModel.setCasts(timeline.skillStarts)
   const fixedResPenetration = (moduleStats.magic_resist_penetrate_fixed ?? 0) + (surtrEffects?.resistanceIgnore ?? 0)
     + (attackModifiers?.resistanceIgnore ?? 0) + (model?.resistanceIgnore ?? 0)
   const aftershockFrames = Math.round(wisdelTiming.aftershockDelay * bossFps)
   const attackRecovery = deploymentWindow
-    ? createAttackRecovery(skill, costRatio, { fps: bossFps, naturalBonus, initialBonus, periodicSp: attackModifiers?.periodicSp, defeatSp }) : undefined
+    ? createAttackRecovery(skill, costRatio, { fps: bossFps, naturalBonus, initialBonus, periodicSp: attackModifiers?.periodicSp, defeatSp, onReady }) : undefined
   const wisdelRounds: number[] = []
   if (wisdel === 'S3') {
     let frame = 0
@@ -689,7 +705,9 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
     : wisdel === 'S3' ? wisdelRounds.at(-1) ?? 0
     : Math.floor(skill.duration * bossFps)
   let lastFrame = timeline?.lastFrame ?? lastAttackFrame + (wisdel === 'S3' ? aftershockFrames : 0)
+  const tockaChangesSpeed = tocka && (tockaStart === undefined || (tockaStart > 0 ? tockaStart < lastFrame : boostFrames < lastFrame))
   const changingSpeed = !talulah && !timeline?.fixedTiming && (core.speedChanges.some(frame => frame > 0 && frame < lastFrame)
+    || Boolean(tockaChangesSpeed)
     || timedValue(attackModifiers?.timedSpeed, 0) !== timedValue(attackModifiers?.timedSpeed, lastFrame)
     || Boolean(model?.firstSpeed || model?.speedAt || model?.gapAfterAttack || model?.minInterval || model?.variableCadence) || gearModel.changingSpeed)
   let nextSpeed: number | null = null
@@ -700,10 +718,8 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
     }
   }
 
-  const damageMultiplier = gear.reduce((value, item) =>
-    value * (item.model === 'scope' && (scenario.targetDistance === null || scenario.targetDistance > (item.radius ?? 0))
-      ? item.multiplier ?? 1 : 1), 1)
-    * effects.reduce((value, effect) => value * (effect.damage ?? 1), 1)
+  const scope = scopeBonuses(gear, op, modulePhase, selected)
+  const damageMultiplier = effects.reduce((value, effect) => value * (effect.damage ?? 1), 1)
   const points: Point[] = [{ time: 0, total: 0 }]
   let shots = 0
   let skillUses = 0
@@ -821,10 +837,13 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
     queueIberiaTick(frame)
   }
 
-  const multiplierAt = (frame: number) => {
+  const multiplierAt = (frame: number, skillHit = false) => {
     const rage = talulah ? Math.min(talulah.maxRage, Math.max(0,
       Math.floor((frame / bossFps - talulah.idleDelay) / talulah.rageInterval)) * talulah.rageStep) : 0
-    return damageMultiplier * core.damageAt(frame) * (1 + rage)
+    // 开技窗口内的延迟命中沿用技能射程。部署起算时区分普攻和技能攻击。
+    const skillRange = !preparing && (startsWithRecovery ? skillHit : frame >= skillStartFrame)
+    const scopeScale = scope ? skillRange ? scope.skill : scope.normal : 1
+    return damageMultiplier * scopeScale * core.damageAt(frame) * (1 + rage)
   }
 
   let burstDotUntil = 0
@@ -847,7 +866,7 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
     }
     if (hit.noSource) return add(frame, label, type, raw, weight, hit.damageMultiplier ?? 1, hit, true) > 0
     const burstBonus = hit.skillHit && elementSkill.burstBonus?.kind === activeElement ? elementSkill.burstBonus : undefined
-    const multiplier = multiplierAt(frame)
+    const multiplier = multiplierAt(frame, hit.skillHit)
     const applied = add(frame, label, type, raw, weight, multiplier * (hit.damageMultiplier ?? 1), hit, false, useGear, penetration)
     if (!applied) return false
     if (hit.coldFrames) core.applyCold(frame, hit.coldFrames)
@@ -1199,6 +1218,7 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
   if (points.at(-1)?.time !== window) points.push({ time: window, total })
   return {
     dps: total / window, total, window, shots, frames, speed, attack, phaseReduction,
+    ...(tocka && tockaStart !== undefined && tockaStart < lastFrame ? { tockaStartSeconds: tockaStart / bossFps } : {}),
     windowStart: startsWithRecovery ? '部署起算' : lemuenAiming ? '瞄准窗口' : opensWithSkill ? '开技起算' : '观察窗口',
     ...(talulah ? { waveIntervals: talulahWaveIntervals } : {}),
     ...(timeline?.fixedTiming || lemuenAiming ? { fixedTiming: true } : {}),

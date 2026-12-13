@@ -105,10 +105,10 @@ export function createTimelineModel(operator: string, tier: number, context: Con
   const duration = settings.duration ?? (settings.recovery || skill.duration <= 0 ? 30 : skill.duration)
   function timeline(nextFrames: (frame: number, extraSpeed?: number, attacks?: number) => number,
     costRatio: number, naturalBonus: number, initialBonus: number, defeatSp?: DefeatSp,
-    swift: readonly SwiftSpOutcome[] = [], roll?: SwiftRoll): SkillTimeline {
+    swift: readonly SwiftSpOutcome[] = [], roll?: SwiftRoll, onReady?: (frame: number) => boolean): SkillTimeline {
     const recovery = settings.recovery ? createAttackRecovery(skill, costRatio, {
       fps, naturalBonus: naturalBonus + (settings.naturalSp ?? 0), initialBonus: initialBonus + (settings.initialSp ?? 0),
-      periodicSp: settings.periodicSp, defeatSp,
+      periodicSp: settings.periodicSp, defeatSp, onReady,
     }) : undefined
     if (recovery && settings.recoveryTimeline) {
       return settings.recoveryTimeline({ nextFrames, recovery, lastFrame: Math.round(duration * fps), swift, roll })

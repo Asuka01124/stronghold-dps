@@ -311,7 +311,7 @@ export function mountGarrisonView(
         ? `（阵容第 ${record.members.indexOf(member) + 1} 名）` : ''
       return `<label class="bond-tier">
         <input type="checkbox" name="supporter" value="${index}" data-operator="${escapeHtml(operatorId)}"${selected ? ' checked' : ''}>
-        <span class="bond-control"><span class="bond-tier-mark" aria-hidden="true">✓</span>${escapeHtml(name)} · ${skill.code}${position}</span>
+        <span class="bond-control"><span class="bond-tier-mark" aria-hidden="true">✓</span>${escapeHtml(name)} · ${skill.code}${id === 'tocka' ? member.loadout?.elite ? ' · 精锐' : ' · 初始' : ''}${position}</span>
       </label>`
     }).join('')
     pendingImport = { record: imported, loadouts, options }

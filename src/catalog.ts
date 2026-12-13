@@ -22,7 +22,7 @@ export type SurtrModule = {
 }
 type ProfileData = {
   phase: number; level: number; bondIds: string[]; equipmentSlots: number
-  position: string
+  position: string; rangeId: string
   instructorAttackScale?: number
   morphsToken?: { attack: number; interval: number }
   summons?: Record<string, { name: string; attack: number; interval: number }>
@@ -99,6 +99,7 @@ type Catalog = {
   tierFourFiveVersion?: DataVersion
   equipmentVersion?: DataVersion
   roman: string[]; operators: Record<string, Operator>; targets: Record<string, Target>
+  ranges: Record<string, [number, number][]>
   targetGroups: Record<string, { name: string; targets: string[] }>
   gear: Record<string, Gear>; modules: Record<string, Module>; bonds: Record<string, Bond>
   strategies: Strategy[]; commands: Strategy[]; commandAttack: number

@@ -216,6 +216,58 @@ test('灼痕和钙质化各自乘算，凛御银灰与铃兰脆弱取最高', ()
   assert.ok(physical.damageEvents.every(hit => hit.type === '物理' && hit.artsVulnerability === 0))
 })
 
+test('冻河 S2 在指定的 15 秒内加攻速，维什戴尔三技能耗弹加快且单击伤害不变', () => {
+  const input = { ...calculator.createScenario('wisdel'), skill: 'skchr_wisdel_3', boss: 'trainingDummy' }
+  const base = calculator.calculate(input)
+  const run = options => calculator.calculate({ ...input, supports: ['tocka'], ...options })
+  const elite = run()
+  const initial = run({ tockaElite: false })
+  assert.equal(elite.speed, base.speed + 35)
+  assert.equal(initial.speed, base.speed + 25)
+  assert.equal(elite.shots, 6)
+  assert.ok(elite.window < initial.window && initial.window < base.window)
+  closeTo(elite.total, base.total)
+  const main = result => Array.from(result.damageEvents.filter(hit => hit.label === '主弹'), hit => hit.frame)
+  assert.deepEqual(main(elite), [71, 142, 213, 284, 355, 450])
+  const delayed = run({ supportStartTimes: { tocka: 5 } })
+  assert.equal(delayed.speed, base.speed)
+  assert.equal(delayed.changingSpeed, true)
+  assert.deepEqual(main(delayed), [95, 190, 261, 332, 403, 498])
+  assert.deepEqual(run({ supportStartTimes: { tocka: 30 } }), base)
+})
+
+test('冻河自动触发区分自然回复和攻击回复，生效期间雪猎不等满充能，到期后恢复攒满策略', () => {
+  const run = (operator, skill, options) => calculator.calculate({
+    ...calculator.createScenario(operator), skill, supports: ['tocka'], ...options,
+  })
+  assert.equal(run('chess_char_1_07_a', 'skchr_swllow_1').tockaStartSeconds, 5)
+  const first = run('chess_char_2_05_a', 'skchr_snhunt_1')
+  assert.equal(first.tockaStartSeconds, 6.4)
+  assert.equal(first.firstReadySeconds, 7.6)
+  const second = run('chess_char_2_05_a', 'skchr_snhunt_2', { sixCompanion: true })
+  assert.equal(second.tockaStartSeconds, 7)
+  assert.equal(second.firstReadySeconds, 7)
+  assert.equal(second.skillUses, 1)
+  assert.equal(run('chess_char_2_05_a', 'skchr_snhunt_2', { sixCompanion: true, supports: [] }).firstReadySeconds, 21)
+})
+
+test('冻河不能辅助被动技能或自己，方案码保留初始状态、零秒手动触发和小数时间', () => {
+  for (const operator of ['chess_char_3_21_a', 'chess_char_5_25_a']) {
+    const target = calculator.createScenario(operator)
+    assert.equal(support.canUseSupport('tocka', target), false)
+    assert.deepEqual(calculator.calculate({ ...target, supports: ['tocka'] }), calculator.calculate(target))
+  }
+  for (const start of [undefined, 0, 3.25]) {
+    const input = { ...calculator.createScenario('chess_char_2_05_a'), supports: ['suzuran', 'tocka'],
+      tockaElite: false, supportStartTimes: start === undefined ? {} : { tocka: start } }
+    const restored = share.readScenarioCode(share.writeScenarioCode(input))
+    assert.equal(restored.tockaElite, false)
+    assert.equal(restored.supportStartTimes.tocka, start)
+    assert.deepEqual(Array.from(restored.supports), input.supports)
+    assert.equal(calculator.calculate(restored).tockaStartSeconds, start ?? 7)
+  }
+})
+
 test('浊心斯卡蒂 S2 持续鼓舞，S3 限时，并与魔王按倍率覆盖', () => {
   const input = scenario({ bondSettings: {}, gear: [] })
   const baseResult = calculator.calculate(input)

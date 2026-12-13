@@ -28,7 +28,7 @@ export const snowHunter: Rule = c => {
       let ammo = capacity
       let nextShot = nextFrames(0)
       let canCastFrom = 0
-      let queued = 0
+      let queued = false
       for (let frame = 0; frame <= lastFrame; frame++) {
         // 二技能就绪即开，可在装填途中使用。攒满连放时仍按每次释放分别扣技力。
         const volley = manual && frame >= canCastFrom && recovery.startAttack(frame, saveCharges && !queued)
@@ -42,7 +42,8 @@ export const snowHunter: Rule = c => {
             scale: Number(beast.atk_scale), coldFrames })
         }
         if (volley) {
-          if (saveCharges) queued = (queued || charges) - 1
+          // 自动开启可能只消耗第一份充能，不能预支下一次开技。
+          queued = saveCharges && recovery.ready()
           const multiplier = conditions.sixSpecial ? skill.params.atk_scale_1 : skill.params.atk_scale_2
           for (const marker of animation.volley) {
             hits.push({ ...shot, frame: frame + Math.round(marker * fps / 30), label: skill.name, scale: scale * multiplier })

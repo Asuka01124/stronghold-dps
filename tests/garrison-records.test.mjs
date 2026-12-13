@@ -122,6 +122,27 @@ test('确认加入同局魔王 S2 后，队友的辅助配置带入他的实际�
   assert.equal(calculator.civilightSupportAttack(withHammer).attack, 450)
 })
 
+test('战绩仅识别冻河二技能，按同局卡片状态加速可受益的方案', () => {
+  const tocka = rosterMember('chess_char_5_25_a')
+  const passive = rosterMember('chess_char_3_21_a')
+  for (const elite of [false, true]) {
+    const [record] = garrison.readGarrisonRecords({ activityId: 'act3autochess', records: [{
+      squad: [wisdel, passive, tocka, { ...tocka, skillId: 'skchr_tocka_2', charLevel: elite ? 60 : 1 }],
+    }] }).records
+    const [output, other] = record.members.map(member => member.loadout)
+    const choices = garrison.garrisonSupportOptions(record, [output, other])
+    assert.deepEqual(asJson(choices.map(item => item.id)), ['tocka'])
+    assert.equal(garrison.garrisonSupportOptions(record, [other]).length, 0)
+    const target = calculator.createScenario()
+    garrison.applyGarrisonLoadout(target, record, output, choices)
+    assert.equal(target.tockaElite, elite)
+    const base = calculator.calculate({ ...target, supports: [] })
+    assert.equal(calculator.calculate(target).speed - base.speed, elite ? 35 : 25)
+    garrison.applyGarrisonLoadout(target, record, other, choices)
+    assert.equal(target.supports.length, 0)
+  }
+})
+
 test('只列出能给所选方案使用的实际辅助技能，并按勾选结果加入各套方案', () => {
   const skadi = rosterMember('chess_char_6_03_a')
   const correctReed = { ...rosterMember('char_1020_reed2'), skillId: 'skchr_reed2_3' }

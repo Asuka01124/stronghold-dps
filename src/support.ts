@@ -1,9 +1,10 @@
 import { equipment, modules, operators } from './catalog'
+import type { Scenario } from './calculator'
 import { readPotentialRank, withPotential } from './potential'
 
-function supportSkill(operatorId: string, skillId: string) {
+function supportSkill(operatorId: string, skillId: string, elite = true) {
   const operator = operators[operatorId]
-  const profile = operator.tiers[operator.defaultTier][1]
+  const profile = operator.tiers[operator.defaultTier][Number(elite)]
   const skill = profile.skillOptions.find(option => option.id === skillId)!
   return { operatorId, name: operator.name, operator, profile, skill }
 }
@@ -89,7 +90,18 @@ const skadiTalent = skadiProfile.talents.find(talent => talent.name === '捕食�
 export const defaultSkadiAttack = Math.round((skadiProfile.attack + (skadiModule?.stats.atk ?? 0))
   * skadiProfile.attackMultiplier * (1 + Number(skadiTalent['skadi2_t_2[atk][1].atk'])))
 
-export type SupportEffect = 'arts' | 'artsFragility' | 'fragility' | 'inspiration' | 'mitigation'
+function tockaPreset(elite: boolean) {
+  const { operatorId, name, skill } = supportSkill('chess_char_5_25_a', 'skchr_tocka_2', elite)
+  return {
+    operatorId, name, skill, effect: 'attackSpeed' as const, keyword: '东河 攻速 攻击速度',
+    value: skill.params.attack_speed, duration: skill.params.buff_duration,
+  }
+}
+const initialTocka = tockaPreset(false)
+const eliteTocka = tockaPreset(true)
+export const tockaSupport = (elite: boolean) => elite ? eliteTocka : initialTocka
+
+export type SupportEffect = 'arts' | 'artsFragility' | 'fragility' | 'inspiration' | 'mitigation' | 'attackSpeed'
 export type SupportSkill = {
   operatorId: string
   name: string
@@ -136,12 +148,19 @@ export const supports = {
     value: silverash.skill.params.damage_scale_display, keyword: '异银灰 银灰',
     repeat: { interval: silverash.profile.interval, duration: silverash.skill.params['weak[limit]'] },
   },
+  tocka: eliteTocka,
 } satisfies Record<string, SupportSkill>
 
 export type SupportId = keyof typeof supports
 
 export const supportIds = Object.keys(supports) as SupportId[]
-export function canUseSupport(id: SupportId, operator: string) {
+export function canUseSupport(id: SupportId, target: Pick<Scenario, 'operator' | 'tier' | 'elite' | 'skill'>) {
+  const { operator, tier, elite, skill } = target
+  if (id === 'tocka') {
+    if (!operator) return true
+    const selected = operators[operator].tiers[tier][Number(elite)].skillOptions.find(item => item.id === skill)
+    return operator !== supports.tocka.operatorId && !!selected && selected.skillType !== 'PASSIVE'
+  }
   return supports[id].effect !== 'inspiration' || supports[id].operatorId !== operator
 }
 

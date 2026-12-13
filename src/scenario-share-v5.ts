@@ -226,7 +226,7 @@ const scenario = record<Scenario>({
   sixFlowAttack: 0, sixFlowInterval: 1.6, sixFlowArts: false,
   gearPriorCasts: 0, gearRedeploys: 0, gearKineticStacks: 0, gearHammerMask: 0, gearPalsy: false,
   gearBossAttackInterval: 0, gearFlagFieldSeconds: null, gearDrumDefeatTimes: [],
-  wisdelFullSplash: true, rosmontisSplash: false,
+  wisdelFullSplash: true, rosmontisSplash: false, tockaElite: true,
 }, {
   operator: catalogId(shareIds.operator), skill: catalogId(shareIds.skill), moduleId, boss: catalogId(shareIds.boss),
   strategy: catalogId(shareIds.strategy), gear: list(gearId),

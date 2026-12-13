@@ -1,4 +1,30 @@
-import { equipment, type Gear, type HammerKind } from './catalog'
+import { catalog, equipment, type Gear, type HammerKind, type ModulePhase, type Profile, type Skill } from './catalog'
+
+// 全场索敌和无限直线没有对应的有限格表。
+const unlimitedRange = new Set(['skchr_gdglow_3', 'skchr_whitw2_1', 'skchr_whitw2_3', 'skchr_fartth_3', 'skchr_aphris_2'])
+
+function reachSquared(profile: Profile, module?: ModulePhase, skill?: Skill) {
+  if (skill && unlimitedRange.has(skill.id)) return Infinity
+  const grids = catalog.ranges[skill?.rangeId ?? profile.rangeId]
+  const extend = Number(module?.traitEffects?.[0]?.params.ability_range_forward_extend ?? 0)
+    + (skill?.params.ability_range_forward_extend ?? 0)
+  // 突进、贯穿箭和塔露拉的火浪用技能给出的最远距离。
+  const distance = skill?.params.max_dist ?? skill?.params.wave_exit_distance ?? 0
+  let furthest = distance ** 2
+  for (const [row, col] of grids) {
+    const forward = col > 0 ? Math.max(0, col + extend) : col
+    furthest = Math.max(furthest, row ** 2 + forward ** 2)
+  }
+  return furthest
+}
+
+export function scopeBonuses(items: readonly Gear[], profile: Profile, module?: ModulePhase, skill?: Skill) {
+  const scopes = items.filter(item => item.model === 'scope')
+  if (!scopes.length) return undefined
+  const multiplier = (reach: number) => scopes.reduce((scale, item) =>
+    reach > (item.radius ?? 0) ** 2 ? scale * (item.multiplier ?? 1) : scale, 1)
+  return { normal: multiplier(reachSquared(profile, module)), skill: multiplier(reachSquared(profile, module, skill)) }
+}
 
 export const defaultGearConditions = {
   gearPriorCasts: 0, gearRedeploys: 0, gearKineticStacks: 0, gearHammerMask: 0, gearPalsy: false, gearBossAttackInterval: 0,

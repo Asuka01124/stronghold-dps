@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 const [, , input, mode, operatorId] = process.argv
 assert(input, '请提供卫戍赛季整理数据目录')
-assert(mode === undefined || ['--boss-only', '--operator-only', '--core-bonds-only', '--tier-six-only', '--tier-four-five-only', '--equipment-only', '--potentials-only'].includes(mode),
+assert(mode === undefined || ['--boss-only', '--operator-only', '--core-bonds-only', '--tier-six-only', '--tier-four-five-only', '--equipment-only', '--potentials-only', '--ranges-only'].includes(mode),
   `无法识别的更新选项 ${mode}`)
 if (mode === '--operator-only') assert(operatorId, '请提供干员 ID')
 const read = name => JSON.parse(readFileSync(join(input, name + '.json'), 'utf8'))
@@ -28,6 +28,8 @@ if (mode === '--boss-only') {
 
 const { shop, traits } = read('operators')
 const characters = read('characters')
+const ranges = Object.fromEntries(Object.entries(read('ranges')).map(([id, range]) =>
+  [id, range.grids.map(({ row, col }) => [row, col])]))
 const skillData = read('skills')
 const { equipment: modules, attributes: moduleData } = read('modules')
 const loadouts = read('operator-loadouts')
@@ -255,7 +257,7 @@ function profile(actorId, status, mode) {
     }]
   })
   return {
-    phase, level: status.charLevel, bondIds: mode.bondIds, equipmentSlots: mode.equipSlotNum, position: actor.position,
+    phase, rangeId: actor.phases[phase].rangeId, level: status.charLevel, bondIds: mode.bondIds, equipmentSlots: mode.equipSlotNum, position: actor.position,
     ...(actor.subProfessionId === 'instructor' ? {
       instructorAttackScale: params(actor.trait?.candidates.find(candidate => unlocked(candidate.unlockCondition))?.blackboard).atk_scale,
     } : {}),
@@ -464,7 +466,7 @@ for (const row of Object.values(equipment.cards)) {
   gear[row.chessId] = {
     name: effect.effectName, label,
     description: model === 'scope'
-      ? `目标中心距离超过 ${values.radius} 格时，伤害提高 ${fmt((values.damage_scale - 1) * 100)}%，多件独立乘算。`
+      ? `理论射程超过 ${values.radius} 格时，伤害提高 ${fmt((values.damage_scale - 1) * 100)}%。按普攻和技能范围自动判断，多件独立乘算。`
       : model === 'bond-only' ? '仅用于转职，搭配变形同构体获得谢拉格盟约归属。' : clean(effect.effectDesc),
     kind: row.itemType, ...(row.isGolden ? { advanced: true } : {}),
     modeled: Boolean(model), model, bond: row.giveBondId || undefined,
@@ -638,6 +640,39 @@ if (mode === '--potentials-only') {
   process.exit(0)
 }
 
+if (mode === '--ranges-only') {
+  const current = JSON.parse(readFileSync(outputPath, 'utf8'))
+  // 历史卡位可能已更换干员，按原技能核对形态，避免套用新卡位的范围。
+  let raw
+  for (const [id, operator] of Object.entries(current.operators)) {
+    for (const profile of Object.values(operator.tiers).flat()) {
+      const matches = actor => actor?.name === operator.name &&
+        profile.skillOptions.every(skill => actor.skills.some(row => row.skillId === skill.id))
+      let actor = characters[operatorActors.get(id)]
+      if (!matches(actor)) {
+        raw ??= Object.values(read('../raw/characters'))
+        actor = raw.find(matches)
+      }
+      const rangeId = actor?.phases[profile.phase]?.rangeId
+      assert(ranges[rangeId], `缺少 ${operator.name} 的攻击范围 ${rangeId}`)
+      profile.rangeId = rangeId
+      for (const skill of profile.skillOptions) {
+        if (skill.rangeId) assert(ranges[skill.rangeId], `缺少 ${skill.id} 的攻击范围`)
+      }
+    }
+  }
+  for (const [id, item] of Object.entries(current.gear)) {
+    if (item.model === 'scope') {
+      assert.equal(gear[id].multiplier, item.multiplier)
+      assert.equal(gear[id].radius, item.radius)
+      item.description = gear[id].description
+    }
+  }
+  save({ ...current, ranges })
+  console.log(`已核对 ${Object.keys(current.operators).length} 个干员条目的攻击范围`)
+  process.exit(0)
+}
+
 if (mode === '--tier-six-only' || mode === '--tier-four-five-only') {
   const current = JSON.parse(readFileSync(outputPath, 'utf8'))
   const tiers = mode === '--tier-six-only' ? [6] : [4, 5]
@@ -655,7 +690,7 @@ if (mode === '--tier-six-only' || mode === '--tier-four-five-only') {
   }
   const importedModules = selectableModulesFor(profiles)
   const versionField = mode === '--tier-six-only' ? 'tierSixVersion' : 'tierFourFiveVersion'
-  save({ ...current, modules: { ...current.modules, ...importedModules }, [versionField]: version })
+  save({ ...current, ranges, modules: { ...current.modules, ...importedModules }, [versionField]: version })
   console.log(`已同步 ${profiles.length / 2} 个${tiers.map(tier => roman[tier]).join('、')}阶干员条目，国服 ${version.clientVersion}`)
   process.exit(0)
 }
@@ -666,7 +701,7 @@ if (mode === '--operator-only') {
   assert(operator, `找不到干员 ${operatorId}`)
   const importedModules = selectableModulesFor(Object.values(operator.tiers).flat())
   save({
-    ...current, operators: { ...current.operators, [operatorId]: operator },
+    ...current, ranges, operators: { ...current.operators, [operatorId]: operator },
     modules: { ...current.modules, ...importedModules },
   })
   console.log(`已更新干员 ${operator.name} 与 ${Object.keys(importedModules).length} 件可选模组`)
@@ -674,7 +709,7 @@ if (mode === '--operator-only') {
 }
 assert(Object.keys(operators).length === 218 && Object.keys(gear).length === 117)
 const output = {
-  version, roman, operators, targets, targetGroups, gear, modules: seasonModules, bonds: seasonBonds,
+  version, roman, operators, ranges, targets, targetGroups, gear, modules: seasonModules, bonds: seasonBonds,
   strategies: Object.values(bands).map(row => strategy(row, row.bandDesc)),
   commands: Object.values(commands).map(row => strategy(row, row.skillDesc)),
   commandAttack: command.atk_per_cnt, solidarityTiers,

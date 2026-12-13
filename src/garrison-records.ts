@@ -2,7 +2,7 @@ import { bondNumberFields, maxActiveBondKinds, normalizeBondSetting, selectOpera
 import { bonds, equipment, harmonyBond, modeledBonds, modules, operators } from './catalog'
 import { combineEquipment, equipmentBondIds, gearHammerKinds, hammerOptions } from './gear-model'
 import { rosterBondCounts, rosterBondCount, type RosterBondTier } from './roster-bonds'
-import { civilightOperatorId, civilightProfile, supportIds, supports, type SupportId } from './support'
+import { canUseSupport, civilightOperatorId, civilightProfile, supportIds, supports, type SupportId } from './support'
 import { readPotentialRank } from './potential'
 
 type Fields = Record<string, unknown>
@@ -198,9 +198,10 @@ export function readGarrisonRecords(input: unknown) {
 export function garrisonSupportOptions(record: GarrisonRecord, loadouts: readonly Loadout[]): GarrisonSupport[] {
   return record.members.flatMap(member => {
     const { loadout, skillKnown } = member
-    if (!loadout || !skillKnown || !loadouts.some(output => output.operator !== loadout.operator)) return []
+    if (!loadout || !skillKnown) return []
     const id = supportIds.find(id => supports[id].operatorId === loadout.operator && supports[id].skill.id === loadout.skill)
-    return id ? [{ id, member }] : []
+    if (!id || !loadouts.some(output => output.operator !== loadout.operator && canUseSupport(id, output))) return []
+    return [{ id, member }]
   })
 }
 
@@ -215,9 +216,10 @@ export function applyGarrisonLoadout(target: Scenario, record: GarrisonRecord, l
   const selected = new Map<string, GarrisonSupport>()
   for (const choice of chosenSupports) {
     const operator = supports[choice.id].operatorId
-    if (operator !== target.operator) selected.set(operator, choice)
+    if (operator !== target.operator && canUseSupport(choice.id, target)) selected.set(operator, choice)
   }
   target.supports = [...selected.values()].map(choice => choice.id)
+  target.tockaElite = selected.get(supports.tocka.operatorId)?.member.loadout?.elite ?? true
 
   if (target.operator === civilightOperatorId) return
   const allies = record.members.filter(({ loadout }) => loadout?.operator === civilightOperatorId)

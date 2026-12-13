@@ -87,16 +87,41 @@ test('海沫的一技能强化为两段，二技能只改变攻击力，两者�
   }
 })
 
-test('狙击镜严格超过三格才生效，叠戴独立乘算并支持距离方案码', () => {
-  const input = testScenario('acrbot', 'skchr_acrbot_1')
-  const total = calculator.calculate(input).total
-  const equipped = { ...input, gear: ['chess_item_3_02_e_a', 'chess_item_3_02_e_b'] }
-  near(calculator.calculate({ ...equipped, targetDistance: 2.999 }).total, total)
-  near(calculator.calculate({ ...equipped, targetDistance: 3 }).total, total)
-  near(calculator.calculate({ ...equipped, targetDistance: 3.001 }).total, total * 1.3 * 1.5)
-  near(calculator.calculate(equipped).total, total * 1.3 * 1.5)
-  const code = share.writeScenarioCode({ ...equipped, targetDistance: 3.125 })
-  assert.equal(share.readScenarioCode(code).targetDistance, 3.125)
+test('狙击镜只看理论射程，斜向三格加一格满足条件，叠戴独立乘算', () => {
+  const gear = ['chess_item_3_02_e_a', 'chess_item_3_02_e_b']
+  for (const [operator, skill, scale] of [
+    ['acrbot', 'skchr_acrbot_1', 1],
+    ['chess_char_6_13_a', 'skchr_surtr_3', 1], // 前方一格加两格，恰好三格
+    ['char_103_angel', 'skchr_angel_1', 1.3 * 1.5],
+    ['chess_char_6_08_a', 'skchr_logos_2', 1],
+    ['chess_char_6_08_a', 'skchr_logos_3', 1.3 * 1.5],
+    ['chess_char_6_06_a', 'skchr_whitw2_3', 1.3 * 1.5],
+  ]) {
+    const input = testScenario(operator, skill)
+    const total = calculator.calculate(input).total
+    for (const targetDistance of [null, 1, 3, 4.5]) {
+      const equipped = { ...input, gear, targetDistance }
+      near(calculator.calculate(equipped).total, total * scale)
+    }
+  }
+})
+
+test('乌尔比安三技能扩大射程，狙击镜不加成开技前的普攻', () => {
+  const input = testScenario('chess_char_5_10_a', 'skchr_ulpia_3')
+  const equipped = { ...input, gear: ['chess_item_3_02_e_a'] }
+  near(calculator.calculate(equipped, 10).total, calculator.calculate(input, 10).total)
+  near(calculator.calculate(equipped).total, calculator.calculate(input).total * 1.3)
+})
+
+test('霍尔海雅的距离仍影响旋风，方案码中的距离不决定狙击镜是否触发', () => {
+  const input = testScenario('heyak', 'skchr_heyak_3')
+  for (const targetDistance of [1, 3.125]) {
+    const base = { ...input, targetDistance }
+    const code = share.writeScenarioCode({ ...base, gear: ['chess_item_3_02_e_a'] })
+    const restored = share.readScenarioCode(code)
+    assert.equal(restored.targetDistance, targetDistance)
+    near(calculator.calculate(restored).total, calculator.calculate(base).total * 1.3)
+  }
 })
 
 test('叙拉古正装的普通和进阶版读取佩戴者攻速', () => {
