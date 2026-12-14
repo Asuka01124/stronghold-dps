@@ -16,43 +16,37 @@
 
 | 变量 | 填写内容 | 留空时 |
 | --- | --- | --- |
-| `VITE_SHARE_API_BASE` | 分享 Worker 的公开地址 | 无法生成或读取方案码 |
-| `VITE_HG_BASE` | 支持站点跨域请求的扫码代理地址，含 `/hg` 前缀 | 隐藏扫码入口 |
-| `VITE_ZONAI_BASE` | 战绩代理地址，含 `/zonai` 前缀 | 按下文规则推导或直连 |
+| `VITE_SHARE_API_BASE` | Worker 公开地址，末尾不加路径 | 无法生成或读取方案码 |
+| `VITE_HG_BASE` | 同一地址后加 `/hg` | 隐藏扫码入口 |
+| `VITE_ZONAI_BASE` | 同一地址后加 `/zonai` | 从扫码代理的源推导，未配置代理时直连森空岛 |
 
-这些地址会写入公开的前端文件，请勿填入密钥或个人凭证。GitHub Pages 只托管静态文件，仓库中的 `edge-functions/` 和 `share-worker/` 需要另行部署。
-
-### 战绩同步
-
-本地开发由 [Vite 配置](../vite.config.ts)代理 `/hg` 和 `/zonai`。生产构建默认隐藏扫码入口。要启用扫码，可参考 [edge-functions](../edge-functions/) 在站点同源部署这两组路由，然后在构建前设置以下变量。
-
-```powershell
-$env:VITE_HG_BASE = '/hg'
-$env:VITE_ZONAI_BASE = '/zonai'
-npm run build
-```
-
-如果 `VITE_HG_BASE` 使用完整 URL，前端默认从该地址的源推导 `/zonai`。项目自带的代理会校验同源请求。详见[同步逻辑](../src/skland-sync.ts)。
+这些地址会写入公开的前端文件，请勿填入密钥或个人凭证。只配置自己信任的代理，扫码与战绩请求会携带授权信息。修改仓库变量后需要重新运行 Pages 工作流。
 
 ## 运行分享服务
 
-本地先在项目根目录执行 D1 迁移，再启动 Worker。开发版网页默认连接 `http://127.0.0.1:8787`。
+[Worker 入口](../share-worker/index.ts)同时提供三组接口。只有 `/api/shares` 会访问 D1。`/hg` 和 `/zonai` 复用[战绩代理](../edge-functions/_lib/skland-proxy.mjs)，只转发指定路径、方法和必要请求头。Worker 禁用调用日志，响应禁止缓存。原 EdgeOne 入口保留用于同源部署，GitHub Pages 版不需要再部署 EdgeOne。
+
+### 本地验证
+
+在项目根目录执行本地 D1 迁移，再启动 Worker。开发版的分享功能默认连接 `http://127.0.0.1:8787`。战绩功能默认走 [Vite 本地代理](../vite.config.ts)。如需一起测试 Worker，将 `VITE_HG_BASE` 和 `VITE_ZONAI_BASE` 分别设为 `http://127.0.0.1:8787/hg` 和 `http://127.0.0.1:8787/zonai` 再启动 Vite。
 
 ```powershell
 npx --yes wrangler@4 d1 migrations apply SHARES_DB --local --config share-worker/wrangler.toml
 npx --yes wrangler@4 dev --ip 127.0.0.1 --port 8787 --config share-worker/wrangler.toml
 ```
 
-部署时用 `npx --yes wrangler@4 login` 登录，然后用 `npx --yes wrangler@4 d1 create stronghold-dps-shares` 建库。把返回的 `database_id` 填入 `share-worker/wrangler.toml`，确认其中的 `SHARE_ALLOWED_ORIGINS` 包含正式站点的源（协议和主机，无路径）。在根目录执行以下命令。
+### 部署 Cloudflare 后端
+
+首次部署时用 `npx --yes wrangler@4 login` 登录，运行 `npx --yes wrangler@4 d1 create stronghold-dps-shares --location apac` 建库。已有数据库请用 `npx --yes wrangler@4 d1 list` 查找原库，复用它才能继续读取已分享的方案。
+
+复制 [wrangler.toml](../share-worker/wrangler.toml) 为同目录的 `wrangler.production.toml`，将全零的 `database_id` 替换为实际数据库 ID。`SHARE_ALLOWED_ORIGINS` 填前端的源（协议和主机，无路径），多个源用逗号分隔。生产配置不提交到 Git。后续部署前要同步模板的变动并保留原库 ID。
 
 ```powershell
-npx --yes wrangler@4 d1 migrations apply SHARES_DB --remote --config share-worker/wrangler.toml
-npx --yes wrangler@4 deploy --config share-worker/wrangler.toml
-$env:VITE_SHARE_API_BASE = '替换为上一条命令返回的 Worker 地址'
-npm run build
+npx --yes wrangler@4 d1 migrations apply SHARES_DB --remote --config share-worker/wrangler.production.toml
+npx --yes wrangler@4 deploy --config share-worker/wrangler.production.toml
 ```
 
-将 `dist/` 部署到 GitHub Pages。`VITE_SHARE_API_BASE` 填 Worker 的公开地址，D1 凭据由 Worker 的绑定提供。
+用部署返回的 Worker 地址配置[三个 Pages 变量](#github-pages)。推送到 `main` 会更新前端。修改 Worker 代码后还需单独执行上面的部署命令。
 
 ## 模型覆盖与验证
 

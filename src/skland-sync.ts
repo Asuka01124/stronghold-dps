@@ -20,7 +20,8 @@
  *   - VITE_HG_BASE 配置了反代 → 扫码可用，两条链路都走反代
  *   - 没配置（如 GitHub Pages 纯静态）→ 扫码不可用，改用 cred 读取，zonai 直连
  *
- * cred 只保存在内存变量里，不写 localStorage、不上传。
+ * 同步请求会携带 cred 发往战绩接口或所配置的代理。Worker 不持久化凭证。
+ * 用户选择记住设备时，浏览器凭证库只保存经 PIN 加密的凭证。
  */
 
 const env = import.meta.env

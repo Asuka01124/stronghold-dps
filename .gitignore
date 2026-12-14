@@ -3,6 +3,7 @@ dist/
 *.local
 .workbuddy/
 .wrangler/
+/share-worker/wrangler.production.toml
 
 # 本地配置、战绩导出和浏览器预览产物
 .env

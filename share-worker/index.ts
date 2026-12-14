@@ -1,4 +1,5 @@
 import { decodeScenarioPayload } from '../src/scenario-payload'
+import { forwardSklandRequest } from '../edge-functions/_lib/skland-proxy.mjs'
 import { isShareCode, maxSharePayloadLength, shareAlphabet, shareCodeLength, sharesPath } from '../src/share-protocol'
 
 interface Statement {
@@ -66,12 +67,18 @@ async function storeShare(db: Env['SHARES_DB'], payload: string) {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const path = new URL(request.url).pathname
+    const { pathname: path, hostname } = new URL(request.url)
+    const allowedOrigins = env.SHARE_ALLOWED_ORIGINS.split(',').map(value => value.trim())
+    if (hostname === '127.0.0.1' || hostname === 'localhost') {
+      allowedOrigins.push('http://127.0.0.1:5173', 'http://localhost:5173')
+    }
+    if (path.startsWith('/hg/') || path.startsWith('/zonai/')) {
+      return forwardSklandRequest(request, allowedOrigins)
+    }
     const origin = request.headers.get('Origin')
     const headers = new Headers({ 'Cache-Control': 'no-store', Vary: 'Origin' })
     const json = (body: object, status = 200) => Response.json(body, { status, headers })
     if (origin) {
-      const allowedOrigins = env.SHARE_ALLOWED_ORIGINS.split(',').map(value => value.trim())
       if (!allowedOrigins.includes(origin)) return json({ error: '此站点未获准使用分享服务' }, 403)
       headers.set('Access-Control-Allow-Origin', origin)
     }
@@ -97,8 +104,7 @@ export default {
         return payload === null ? json({ error: '找不到方案' }, 404) : json({ payload })
       }
       return json({ error: '接口不支持此请求方式' }, 405)
-    } catch (error) {
-      console.error(error)
+    } catch {
       return json({ error: '分享服务暂时不可用' }, 503)
     }
   },
