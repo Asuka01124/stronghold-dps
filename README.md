@@ -6,6 +6,8 @@
 
 在浏览器里计算干员对单个 Boss 的理论 DPS，比较配装收益，逐击核对伤害。
 
+**[在线打开卫戍伤害实验室](https://asuka01124.github.io/stronghold-dps/)**
+
 [上手示例](#满溅射能多打多少伤害) · [战绩与分享](#战绩与分享) · [本地运行](#本地运行) · [建模说明](docs/modeling.md) · [部署与维护](docs/development.md) · [开源许可](#开源许可与第三方资源)
 
 </div>
@@ -54,6 +56,8 @@
 - **看覆盖。** 标有「待建模」的技能暂时没有输出结果。部分技能可将鼠标悬停在「干员」标题上查看假设，更多限制见[各技能的建模说明](docs/modeling.md)。
 
 ## 战绩与分享
+
+GitHub Pages 版支持战绩截图识别。16 位方案码和扫码登录分别需要站点配置分享服务和登录代理，详见[部署说明](docs/development.md#github-pages)。
 
 <p align="center">
   <img src="docs/images/share.png" width="452" alt="页眉的分享与导入面板，可复制链接或方案码、粘贴方案码、从战绩截图识别">

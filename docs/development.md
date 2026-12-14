@@ -8,6 +8,20 @@
 
 计算和截图识别可以独立运行。分享码和扫码同步分别依赖不同的服务，可按需启用。前端环境变量在构建时读取，修改后需重新构建。
 
+### GitHub Pages
+
+[在线站点](https://asuka01124.github.io/stronghold-dps/)由 [Pages 工作流](../.github/workflows/pages.yml)发布。推送到 `main` 后，GitHub Actions 会安装依赖、运行测试并构建，全部通过后发布 `dist/`。也可以在 Actions 中选择「部署 GitHub Pages」手动运行。
+
+自行部署时，在仓库 Settings → Pages 中将 Source 设为 GitHub Actions。需要外部服务时，在 Settings → Secrets and variables → Actions → Variables 添加对应的仓库变量，再运行工作流。
+
+| 变量 | 填写内容 | 留空时 |
+| --- | --- | --- |
+| `VITE_SHARE_API_BASE` | 分享 Worker 的公开地址 | 无法生成或读取方案码 |
+| `VITE_HG_BASE` | 支持站点跨域请求的扫码代理地址，含 `/hg` 前缀 | 隐藏扫码入口 |
+| `VITE_ZONAI_BASE` | 战绩代理地址，含 `/zonai` 前缀 | 按下文规则推导或直连 |
+
+这些地址会写入公开的前端文件，请勿填入密钥或个人凭证。GitHub Pages 只托管静态文件，仓库中的 `edge-functions/` 和 `share-worker/` 需要另行部署。
+
 ### 战绩同步
 
 本地开发由 [Vite 配置](../vite.config.ts)代理 `/hg` 和 `/zonai`。生产构建默认隐藏扫码入口。要启用扫码，可参考 [edge-functions](../edge-functions/) 在站点同源部署这两组路由，然后在构建前设置以下变量。
