@@ -3,10 +3,11 @@ import { readScenarioCode, writeScenarioCode } from './scenario-share'
 import { isShareCode, maxSharePayloadLength, sharesPath } from './share-protocol'
 
 const defaultBase = import.meta.env.DEV ? 'http://127.0.0.1:8787' : ''
-const base = (import.meta.env.VITE_SHARE_API_BASE ?? defaultBase).trim().replace(/\/+$/, '')
+const configuredBase = (import.meta.env.VITE_SHARE_API_BASE ?? defaultBase).trim()
+const base = configuredBase.replace(/\/+$/, '')
 
 async function requestShare(path: string, init: RequestInit = {}) {
-  if (!base) throw new Error('分享服务尚未配置。')
+  if (!base && configuredBase !== '/') throw new Error('分享服务尚未配置。')
   const timeout = AbortSignal.timeout(10_000)
   const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout
   try {

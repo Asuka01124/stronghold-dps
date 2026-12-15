@@ -22,6 +22,25 @@
 
 这些地址会写入公开的前端文件，请勿填入密钥或个人凭证。只配置自己信任的代理，扫码与战绩请求会携带授权信息。修改仓库变量后需要重新运行 Pages 工作流。
 
+### 腾讯云 EdgeOne Makers
+
+腾讯云站点单独构建和发布。浏览器通过同源的 `/hg` 和 `/zonai` 访问扫码和战绩接口，通过 `/api/shares` 访问分享服务。构建时将 `EDGEONE_SHARE_ORIGIN` 设为 GitHub Pages 使用的同一个 Worker 地址，两站就能互相导入方案码。浏览器的本地方案和记住的设备按域名隔离。
+
+在腾讯云中国站登录后核对原工作区和项目名。以下命令适用于直接上传类型的项目，`overseas` 代表全球可用区（不含中国大陆）。将示例地址替换为实际的 Worker 源地址。
+
+```powershell
+npx --yes edgeone@1.7.8 login --site china
+npx --yes edgeone@1.7.8 whoami
+$env:EDGEONE_SHARE_ORIGIN = 'https://example.workers.dev'
+npm test
+npm run build:edgeone
+npx --yes edgeone@1.7.8 makers deploy ./dist-edgeone --name stronghold-dps --area overseas --env production --skip-ai-gateway-sync
+```
+
+测试与构建成功后只上传 `dist-edgeone/`。保留构建生成的 `package.json` 和 `edge-functions/`，不要再压缩函数名，避免 EdgeOne 无法识别 `onRequest`。推送到 GitHub 不会自动更新这个直接上传的项目。
+
+部署后在「域名管理」核对自定义域名已生效和证书已部署。通过原域名打开首页，生成一个 16 位方案码，再到 GitHub Pages 导入并核对配置。在战绩页确认扫码窗口能显示二维码并进入「等待扫码」状态。
+
 ## 运行分享服务
 
 [Worker 入口](../share-worker/index.ts)同时提供三组接口。只有 `/api/shares` 会访问 D1。`/hg` 和 `/zonai` 复用[战绩代理](../edge-functions/_lib/skland-proxy.mjs)，只转发指定路径、方法和必要请求头。Worker 禁用调用日志，响应禁止缓存。原 EdgeOne 入口保留用于同源部署，GitHub Pages 版不需要再部署 EdgeOne。

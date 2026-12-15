@@ -11,3 +11,8 @@ dist/
 !.env.example
 /data-snapshots/garrison/
 /output/playwright/
+
+# 腾讯云 EdgeOne 的本地配置和构建产物
+.edgeone/
+.tef_dist/
+/dist-edgeone/

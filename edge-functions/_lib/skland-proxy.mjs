@@ -1,3 +1,5 @@
+import { readBody } from './read-body.mjs'
+
 const hg = 'https://as.hypergryph.com'
 const zonai = 'https://zonai.skland.com'
 const routes = new Map([
@@ -19,28 +21,6 @@ const responseHeaders = {
   vary: 'Origin',
 }
 
-async function readBody(request) {
-  if (Number(request.headers.get('content-length')) > maxBodyBytes) return null
-  if (!request.body) return ''
-  const reader = request.body.getReader()
-  const bytes = new Uint8Array(maxBodyBytes)
-  let length = 0
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) return new TextDecoder().decode(bytes.subarray(0, length))
-      if (length + value.byteLength > maxBodyBytes) {
-        await reader.cancel()
-        return null
-      }
-      bytes.set(value, length)
-      length += value.byteLength
-    }
-  } finally {
-    reader.releaseLock()
-  }
-}
-
 // EdgeOne 原有入口仅用于同源请求。Pages 的跨域请求由 Worker 显式传入允许的站点。
 export function onRequest({ request }) {
   return forwardSklandRequest(request)
@@ -49,7 +29,8 @@ export function onRequest({ request }) {
 export async function forwardSklandRequest(request, allowedOrigins = null) {
   const incoming = new URL(request.url)
   const outgoing = new Headers(responseHeaders)
-  const reject = (status, message) => Response.json({ code: status, message }, { status, headers: outgoing })
+  const reject = (status, message) =>
+    new Response(JSON.stringify({ code: status, message }), { status, headers: outgoing })
   const origin = request.headers.get('origin')
   if (allowedOrigins) {
     if (!origin || !allowedOrigins.includes(origin)) return reject(403, '此站点未获准同步战绩')
@@ -83,7 +64,7 @@ export async function forwardSklandRequest(request, allowedOrigins = null) {
   }
 
   try {
-    const body = method === 'POST' ? await readBody(request) : undefined
+    const body = method === 'POST' ? await readBody(request, maxBodyBytes) : undefined
     if (body === null) return reject(413, '请求内容过大')
 
     const upstream = await fetch(`${upstreamOrigin}${path}${incoming.search}`, {
