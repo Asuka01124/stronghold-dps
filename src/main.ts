@@ -88,7 +88,9 @@ const sectionHighlight = '<svg class="section-highlight" aria-hidden="true"><rec
 const app = document.querySelector<HTMLDivElement>('#app')!
 app.innerHTML = `
   <header class="site-header">
-    <h1 class="heading"><a class="brand" href="./">${icon('mark')}卫戍伤害实验室</a></h1>
+    <h1 class="heading">
+      <a class="brand" href="./">${icon('mark')}卫戍演算<small lang="en">STRONGHOLD CALC</small></a>
+    </h1>
     <div class="header-actions" role="group" aria-label="页眉操作">
       <div class="header-nav" role="tablist" aria-label="主视图">
         <button class="header-action" id="calculator-tab" type="button" role="tab" aria-selected="true" aria-controls="workbench">计算器</button>
