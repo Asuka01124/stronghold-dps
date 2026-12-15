@@ -1,4 +1,4 @@
-name: 部署 GitHub Pages
+name: 部署 GitHub Pages 和腾讯云 EdgeOne
 
 on:
   push:
@@ -35,9 +35,22 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
+      - name: 构建腾讯云站点与边缘函数
+        if: github.ref == 'refs/heads/main' && vars.EDGEONE_PROJECT_NAME != ''
+        env:
+          EDGEONE_SHARE_ORIGIN: ${{ vars.VITE_SHARE_API_BASE }}
+        run: npm run build:edgeone
+      - name: 上传腾讯云部署包
+        if: github.ref == 'refs/heads/main' && vars.EDGEONE_PROJECT_NAME != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: edgeone
+          path: dist-edgeone/
+          if-no-files-found: error
+          retention-days: 3
 
   deploy:
-    name: 发布站点
+    name: 发布 GitHub Pages
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -49,3 +62,43 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v5
+
+  edgeone:
+    name: 发布腾讯云 EdgeOne
+    if: github.ref == 'refs/heads/main' && vars.EDGEONE_PROJECT_NAME != ''
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    environment:
+      name: edgeone
+      url: ${{ vars.EDGEONE_URL }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: edgeone
+          path: dist-edgeone
+      - name: 核对边缘函数并安装 EdgeOne CLI
+        run: |
+          test -s dist-edgeone/index.html
+          test -s dist-edgeone/package.json
+          for route in api hg zonai; do
+            grep -q 'function onRequest(' "dist-edgeone/edge-functions/$route/[[default]].js"
+          done
+          npm install --prefix "$RUNNER_TEMP/edgeone-cli" --no-audit --no-fund --ignore-scripts edgeone@1.7.8
+      - name: 部署到原有境外加速项目
+        env:
+          EDGEONE_PAGES_API_TOKEN: ${{ secrets.EDGEONE_API_TOKEN }}
+          EDGEONE_PAGES_API_REGION: china
+          EDGEONE_PROJECT_NAME: ${{ vars.EDGEONE_PROJECT_NAME }}
+        run: |
+          if [[ -z "$EDGEONE_PAGES_API_TOKEN" ]]; then
+            echo "::error::请在 edgeone 环境中配置 EDGEONE_API_TOKEN"
+            exit 1
+          fi
+          "$RUNNER_TEMP/edgeone-cli/node_modules/.bin/edgeone" makers deploy ./dist-edgeone \
+            --name "$EDGEONE_PROJECT_NAME" --area overseas --env production --skip-ai-gateway-sync

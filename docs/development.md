@@ -8,9 +8,13 @@
 
 计算和截图识别可以独立运行。分享码和扫码同步分别依赖不同的服务，可按需启用。前端环境变量在构建时读取，修改后需重新构建。
 
-### GitHub Pages
+### 推送后自动发布
 
-[在线站点](https://asuka01124.github.io/stronghold-dps/)由 [Pages 工作流](../.github/workflows/pages.yml)发布。推送到 `main` 后，GitHub Actions 会安装依赖、运行测试并构建，全部通过后发布 `dist/`。也可以在 Actions 中选择「部署 GitHub Pages」手动运行。
+推送到 `main` 后，[发布工作流](../.github/workflows/pages.yml)先安装依赖、运行测试并构建两个版本。检查通过后，[GitHub Pages](https://asuka01124.github.io/stronghold-dps/) 与[腾讯云 EdgeOne](https://dps.arknights.dpdns.org/) 分别发布。某个发布任务失败时，可在 GitHub Actions 中重跑失败任务。手动发布时选择「部署 GitHub Pages 和腾讯云 EdgeOne」及 `main` 分支。
+
+工作流更新前端和腾讯云边缘函数。若修改了 Cloudflare Worker 或 D1 表结构，还要按[后端部署步骤](#部署-cloudflare-后端)单独更新。
+
+### GitHub Pages
 
 自行部署时，在仓库 Settings → Pages 中将 Source 设为 GitHub Actions。需要外部服务时，在 Settings → Secrets and variables → Actions → Variables 添加对应的仓库变量，再运行工作流。
 
@@ -26,7 +30,15 @@
 
 腾讯云站点单独构建和发布。浏览器通过同源的 `/hg` 和 `/zonai` 访问扫码和战绩接口，通过 `/api/shares` 访问分享服务。构建时将 `EDGEONE_SHARE_ORIGIN` 设为 GitHub Pages 使用的同一个 Worker 地址，两站就能互相导入方案码。浏览器的本地方案和记住的设备按域名隔离。
 
-在腾讯云中国站登录后核对原工作区和项目名。以下命令适用于直接上传类型的项目，`overseas` 代表全球可用区（不含中国大陆）。将示例地址替换为实际的 Worker 源地址。
+**首次配置自动部署**
+
+1. 在 GitHub 仓库 Settings → Environments 新建 `edgeone` 环境，将部署分支限制为 `main`。
+2. 在原项目所属的腾讯云 Makers 工作空间[创建专用令牌](https://cloud.tencent.com/document/product/1552/127422)，保存到该环境的 Secrets，名称为 `EDGEONE_API_TOKEN`。到期前替换该密钥。不要把令牌写入源码、Variables 或前端环境变量。
+3. 在仓库 Actions → Variables 设置 `EDGEONE_URL` 为站点完整地址、`VITE_SHARE_API_BASE` 为 Worker 源地址，再将 `EDGEONE_PROJECT_NAME` 设为现有的直接上传项目名。留空项目名会跳过腾讯云构建和发布。工作流使用 `overseas` 区域，即全球可用区（不含中国大陆）。
+
+**从本地手动发布**
+
+在腾讯云中国站登录后核对原工作区和项目名，将示例地址替换为实际的 Worker 源地址。
 
 ```powershell
 npx --yes edgeone@1.7.8 login --site china
@@ -37,7 +49,7 @@ npm run build:edgeone
 npx --yes edgeone@1.7.8 makers deploy ./dist-edgeone --name stronghold-dps --area overseas --env production --skip-ai-gateway-sync
 ```
 
-测试与构建成功后只上传 `dist-edgeone/`。保留构建生成的 `package.json` 和 `edge-functions/`，不要再压缩函数名，避免 EdgeOne 无法识别 `onRequest`。推送到 GitHub 不会自动更新这个直接上传的项目。
+测试与构建成功后只上传 `dist-edgeone/`。保留构建生成的 `package.json` 和 `edge-functions/`，不要再压缩函数名，避免 EdgeOne 无法识别 `onRequest`。
 
 部署后在「域名管理」核对自定义域名已生效和证书已部署。通过原域名打开首页，生成一个 16 位方案码，再到 GitHub Pages 导入并核对配置。在战绩页确认扫码窗口能显示二维码并进入「等待扫码」状态。
 
