@@ -1,4 +1,5 @@
 import { readScenario, type Scenario } from './calculator'
+import { hasOutputModel, operators } from './catalog'
 
 export const maxPlans = 10
 export const maxChartPlans = 4
@@ -22,6 +23,16 @@ export function firstWorkspace(scenario: Scenario): WorkspaceState {
 
 export function availablePlans(state: WorkspaceState) {
   return maxPlans - state.plans.length + Number(!state.plans[0].scenario.operator)
+}
+
+// 同一干员在不同阶级的技能建模情况可能不同，按精锐档分别选择可计算的技能。
+export function batchOperatorOptions(operator: string) {
+  return Object.entries(operators[operator].tiers).flatMap(([key, [, profile]]) => {
+    const tier = Number(key)
+    const skills = profile.skillOptions.filter(skill => hasOutputModel(operator, skill.id, tier))
+    const skill = skills.find(skill => skill.id === profile.defaultSkill) ?? skills[0]
+    return skill ? [{ operator, tier, skill }] : []
+  })
 }
 
 export function activePlan(state: WorkspaceState) {

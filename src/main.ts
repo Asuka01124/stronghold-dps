@@ -27,7 +27,7 @@ import { fixedTierParameters } from './tier-four-five'
 import { mountScreenshotImport } from './screenshot-import'
 import { canUseSupport, civilightAttackFields, civilightOperatorId, civilightProfile, createCivilightLoadout, defaultSkadiAttack, isSupportId, skadiOperatorId, supportAttackRange, supportIds, supports, tockaSupport, type CivilightAttackField, type SupportSkill } from './support'
 import {
-  activePlan, addPlans, availablePlans, firstWorkspace, maxChartPlans, maxPlans, planName,
+  activePlan, addPlans, availablePlans, batchOperatorOptions, firstWorkspace, maxChartPlans, maxPlans, planName,
   readWorkspaceState, removePlan, restorePlan, setChartPlan, type WorkspacePlan, type WorkspaceState,
 } from './workspace-state'
 
@@ -260,11 +260,20 @@ app.innerHTML = `
   </main>
   <dialog class="dialog-panel batch-dialog" id="batch-dialog" aria-labelledby="batch-title">
     <form class="dialog-form" id="batch-form">
-      <header class="dialog-header"><h2 id="batch-title">批量添加干员</h2><button class="dialog-button dialog-close" type="button" data-action="close-batch" aria-label="关闭"><span aria-hidden="true">×</span></button></header>
+      <header class="dialog-header">
+        <h2 id="batch-title">批量添加干员</h2>
+        <button class="target-stat-tip" type="button" aria-label="批量添加说明" data-tooltip-on-click
+          data-tooltip="沿用当前目标、盟约、策略和辅助。&#10;仅显示有输出模型的干员和阶级。使用默认模组和技能，默认技能未建模时改用首个已建模技能。">${icon('info')}</button>
+        <button class="dialog-button dialog-close" type="button" data-action="close-batch" aria-label="关闭"><span aria-hidden="true">×</span></button>
+      </header>
       <div class="batch-body inline-picker--plain">
-        <p>沿用当前方案的目标、盟约、策略和辅助。每名干员使用默认技能与模组。</p>
-        ${pickerSearch('<input id="batch-search" type="search" data-picker-search aria-label="搜索要添加的干员" placeholder="搜索名称或简称" aria-controls="batch-operators" autocomplete="off">')}
-        <div class="picker-list-frame">
+        ${pickerSearch('<input id="batch-search" type="search" data-picker-search aria-label="搜索要添加的干员" placeholder="搜索干员名称或简称" aria-controls="batch-operators" autocomplete="off">')}
+        <div class="selection-tags" id="batch-selected" role="group" aria-label="已选干员" hidden></div>
+        <div class="selection-tags" id="batch-tiers" role="group" aria-label="按阶级筛选">
+          ${catalog.roman.map((roman, tier) => `<button class="selection-tag" type="button" data-action="batch-tier"
+            data-tier="${tier}" aria-controls="batch-operators" aria-pressed="${!tier}">${tier ? `${roman} 阶` : '全部'}</button>`).join('')}
+        </div>
+        <div class="picker-list-frame picker-list-frame--with-footer">
           <div class="picker-list batch-operators" id="batch-operators" role="group" aria-label="要添加的干员"></div>
           ${pickerScrollButton('干员')}
         </div>
@@ -1600,7 +1609,7 @@ function transientPicker() {
 
 type PickerRow = { id: string; name: string; description?: string; keyword?: string; tag?: string }
 
-function filterPickerRows(rows: PickerRow[], value: string) {
+function filterPickerRows<T extends PickerRow>(rows: T[], value: string) {
   const query = value.trim().toLowerCase()
   return rows.filter(row => `${row.name} ${row.keyword ?? ''}`.toLowerCase().includes(query))
 }
@@ -1624,28 +1633,60 @@ function operatorRow(id: string, tier = operators[id].defaultTier) {
 const batchDialog = element<HTMLDialogElement>('batch-dialog')
 const batchSearch = element<HTMLInputElement>('batch-search')
 const batchOperators = element('batch-operators')
+const batchSelected = element('batch-selected')
+const batchTiers = new Set<number>()
+const batchOptions = new Map(operatorIds.flatMap(batchOperatorOptions).map(option => {
+  const { operator, tier, skill } = option
+  const { name, alias, source } = operators[operator]
+  const id = `${operator}-${tier}`
+  const description = `${source} · ${skill.code} ${skill.name}`
+  return [id, { ...option, id, name, keyword: alias, description, tag: catalog.roman[tier] }]
+}))
 const batchSelection = new Set<string>()
 
-function updateBatchCount() {
-  element('batch-count').textContent = `已选 ${batchSelection.size} / ${availablePlans(state)} 名`
+function updateBatchSelection() {
+  const limit = availablePlans(state)
+  batchSelected.hidden = !batchSelection.size
+  batchSelected.innerHTML = Array.from(batchSelection, id => {
+    const { name, tag } = batchOptions.get(id)!
+    return `<button type="button" class="selection-tag" data-action="batch-operator" data-id="${escape(id)}"
+      aria-label="移除${escape(name)} ${tag} 阶">${escape(name)}<span>${tag}</span><span aria-hidden="true">×</span></button>`
+  }).join('')
+  element('batch-count').innerHTML = `已选 <strong>${batchSelection.size}</strong> / ${limit}`
   element<HTMLButtonElement>('batch-submit').disabled = !batchSelection.size
 }
 
-function renderBatchOperators() {
-  batchOperators.innerHTML = filterPickerRows(pickerRows('operator', ''), batchSearch.value)
-    .map(row => `<button type="button" class="picker-row" data-action="batch-operator" data-id="${escape(row.id)}"
-      aria-pressed="${batchSelection.has(row.id)}">${pickerRowLabel(row, row.description)}${pickerCheck}</button>`)
-    .join('') || '<p class="empty" role="status">没有匹配的干员</p>'
-  batchOperators.scrollTop = 0
+function syncBatchRows() {
+  const full = batchSelection.size >= availablePlans(state)
+  for (const button of batchOperators.querySelectorAll('button')) {
+    const selected = batchSelection.has(button.dataset.id!)
+    button.setAttribute('aria-pressed', String(selected))
+    button.disabled = !selected && full
+  }
   updatePickerScrollHint(batchOperators)
+}
+
+function renderBatchOperators() {
+  for (const button of element('batch-tiers').querySelectorAll('button')) {
+    const tier = Number(button.dataset.tier)
+    button.setAttribute('aria-pressed', String(tier ? batchTiers.has(tier) : !batchTiers.size))
+  }
+  batchOperators.innerHTML = filterPickerRows([...batchOptions.values()], batchSearch.value)
+    .filter(row => !batchTiers.size || batchTiers.has(row.tier))
+    .map(row => `<button type="button" class="picker-row" data-action="batch-operator" data-id="${escape(row.id)}"
+      aria-label="${escape(row.name)} ${row.tag} 阶" data-tooltip="${escape(row.description)}">${pickerRowLabel(row)}</button>`)
+    .join('') || '<p class="empty" role="status">没有匹配的已建模干员</p>'
+  batchOperators.scrollTop = 0
+  syncBatchRows()
 }
 
 function openBatch() {
   if (!availablePlans(state)) return
   batchSelection.clear()
+  batchTiers.clear()
   batchSearch.value = ''
+  updateBatchSelection()
   renderBatchOperators()
-  updateBatchCount()
   batchDialog.showModal()
   updatePickerScrollHint(batchOperators)
   batchSearch.focus()
@@ -1664,7 +1705,13 @@ element('batch-form').addEventListener('submit', event => {
     strategy, carrionStacks, eliteCount, supports, supportAttack, civilightAttack, civilightLoadout, skadiAttack, tockaElite, supportStartTimes } = scenario
   const shared = { boss, hp, trackHp, targetDistance, bondSettings, coreBonds, activeBondKinds: kinds,
     strategy, carrionStacks, eliteCount, supports, supportAttack, civilightAttack, civilightLoadout, skadiAttack, tockaElite, supportStartTimes }
-  const added = addPlans(state, Array.from(batchSelection, operator => Object.assign(createScenario(operator), structuredClone(shared))))
+  const added = addPlans(state, Array.from(batchSelection, id => {
+    const { operator, tier, skill } = batchOptions.get(id)!
+    const plan = createScenario()
+    selectOperator(plan, operator, tier)
+    plan.skill = skill.id
+    return Object.assign(plan, structuredClone(shared))
+  }))
   if (!added.length) return
   batchDialog.close()
   refresh()
@@ -1672,7 +1719,6 @@ element('batch-form').addEventListener('submit', event => {
 })
 
 function pickerRows(key: string, group: string): PickerRow[] {
-  if (key === 'operator') return operatorIds.map(id => operatorRow(id))
   if (key === 'operator-group') {
     const category = operatorGroups.get(group)
     const scenario = current()
@@ -2321,14 +2367,28 @@ app.addEventListener('click', event => {
     batchDialog.close()
     return
   }
+  if (action === 'batch-tier') {
+    const tier = Number(button.dataset.tier)
+    if (!tier) batchTiers.clear()
+    else if (!batchTiers.delete(tier)) batchTiers.add(tier)
+    renderBatchOperators()
+    return
+  }
   if (action === 'batch-operator') {
     const id = button.dataset.id!
+    const fromTag = batchSelected.contains(button)
     if (!batchSelection.delete(id)) {
       if (batchSelection.size >= availablePlans(state)) return
       batchSelection.add(id)
     }
-    button.setAttribute('aria-pressed', String(batchSelection.has(id)))
-    updateBatchCount()
+    updateBatchSelection()
+    syncBatchRows()
+    if (fromTag) {
+      if (!event.detail) (batchSelected.querySelector('button') ?? batchSearch).focus()
+    } else {
+      button.scrollIntoView({ block: 'nearest' })
+      batchSelected.scrollTop = batchSelected.scrollHeight
+    }
     return
   }
   if (action === 'show-comparison') {
@@ -2844,7 +2904,7 @@ app.addEventListener('keydown', event => {
   if (!navigation) return
   const { search, list } = navigation
   if (event.key !== 'Enter' && event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-  const rows = Array.from(list.querySelectorAll<HTMLElement>('.picker-row, .selection-tag'))
+  const rows = Array.from(list.querySelectorAll<HTMLElement>('.picker-row:not(:disabled), .selection-tag'))
   if (picker && target === search && event.key === 'Enter') {
     event.preventDefault()
     rows[0]?.click()

@@ -2,7 +2,24 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { loadModel } from '../scripts/load-model.mjs'
 
-const { calculator, 'workspace-state': workspace } = await loadModel('calculator', 'workspace-state')
+const { calculator, catalog, 'workspace-state': workspace } = await loadModel('calculator', 'catalog', 'workspace-state')
+
+test('批量添加按阶级列出已建模干员，优先选择可计算的默认技能', () => {
+  for (const [id, operator] of Object.entries(catalog.operators)) {
+    const options = workspace.batchOperatorOptions(id)
+    for (const [key, [, elite]] of Object.entries(operator.tiers)) {
+      const tier = Number(key)
+      const modeled = elite.skillOptions.filter(skill => catalog.hasOutputModel(id, skill.id, tier))
+      const matches = options.filter(option => option.tier === tier)
+      const label = `${operator.name} ${tier} 阶`
+      assert.equal(matches.length, modeled.length ? 1 : 0, label)
+      if (!modeled.length) continue
+      const choice = matches[0]
+      assert.equal(choice.operator, id, label)
+      assert.equal(choice.skill.id, modeled.some(skill => skill.id === elite.defaultSkill) ? elite.defaultSkill : modeled[0].id, label)
+    }
+  }
+})
 
 test('首次选择干员时使用干净的配装', () => {
   const fresh = calculator.createScenario('acrbot')

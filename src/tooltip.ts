@@ -67,6 +67,11 @@ export function mountHoverTooltips(root: HTMLElement, tooltip: HTMLElement) {
   root.addEventListener('pointerdown', event => {
     if (event.target instanceof Node && !tooltip.contains(event.target)) hide()
   })
+  root.addEventListener('click', event => {
+    if (!(event.target instanceof Element)) return
+    const source = event.target.closest<HTMLElement>('[data-tooltip-on-click]')
+    if (source) show(source)
+  })
   document.addEventListener('keydown', event => { if (event.key === 'Escape') hide() })
   window.addEventListener('resize', hide)
   window.addEventListener('scroll', event => {
