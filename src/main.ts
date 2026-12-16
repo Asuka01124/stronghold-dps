@@ -1,4 +1,5 @@
 import './style.css'
+import githubMark from './github-mark.svg?url'
 import { isAttackCycle } from './basic-attacks'
 import {
   activeBondKinds, bondNumberFields, bossFps, calculate, civilightSupportAttack, clamp, createScenario, defaultBond, hasBond, maxActiveBondKinds, numberFields,
@@ -61,8 +62,6 @@ function saveWorkspace() {
   }
 }
 
-let noticeTimer: ReturnType<typeof setTimeout> | undefined
-let noticeUndo: (() => void) | undefined
 const bondErrorTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>()
 const current = () => activePlan(state).scenario
 const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
@@ -74,6 +73,11 @@ const paths = {
   folder: '<path d="M3 6h6l2 2h10v12H3z"/><path d="M3 10h18"/>',
   search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>',
+  check: '<path d="m4 12 5 5 11-11"/>',
+  success: '<circle cx="12" cy="12" r="10"/><path d="m7.5 12 3 3 6-6"/>',
+  warning: '<path d="M10.3 4a2 2 0 0 1 3.4 0l8.1 14a2 2 0 0 1-1.7 3H3.9a2 2 0 0 1-1.7-3zM12 9v5m0 3h.01"/>',
+  error: '<circle cx="12" cy="12" r="10"/><path d="m8.5 8.5 7 7m0-7-7 7"/>',
+  loading: '<path d="M22 12a10 10 0 1 1-10-10"/>',
   link: '<path d="M10 13a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7l-1.7 1.7m.4 4.6a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7l1.7-1.7"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
   clipboard: '<rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h3v15H5V5h3m1 7h6m-6 4h6"/>',
@@ -155,6 +159,10 @@ app.innerHTML = `
         </dd>
       </dl>
     </div>
+    <a class="header-action github-link" href="https://github.com/Asuka01124/stronghold-dps" target="_blank" rel="noopener noreferrer"
+      aria-label="在 GitHub 上查看源码（新标签页打开）" data-tooltip="在 GitHub 上查看源码">
+      <img src="${githubMark}" width="20" height="20" alt="">
+    </a>
   </header>
   <main>
     <section id="workbench" class="page" role="tabpanel" aria-labelledby="calculator-tab" tabindex="0">
@@ -265,7 +273,8 @@ app.innerHTML = `
     </form>
   </dialog>
   <div class="notice" id="notice" hidden>
-    <span id="notice-text" role="status"></span>
+    <span id="notice-icon" aria-hidden="true"></span>
+    <span id="notice-text" role="status" aria-atomic="true"></span>
     <button class="dialog-button" id="notice-undo" type="button" data-action="undo-remove-plan" hidden>撤销</button>
   </div>
   <div class="tooltip hover-tooltip" id="hover-tooltip" role="tooltip" hidden></div>
@@ -1092,9 +1101,9 @@ function removeComparisonPlan(id: number, focusUndo: boolean) {
   const name = operators[removed.plan.scenario.operator]?.name
   const suffix = name ? ` · ${name}` : ''
   refresh()
-  showNotice(`已移除${label}${suffix}`, () => {
+  showNotice(`已移除${label}${suffix}`, 'success', () => {
     if (state !== workspace || !restorePlan(workspace, removed)) {
-      showNotice('无法撤销这次移除')
+      showNotice('无法撤销这次移除', 'error')
       focusComparisonPlan(state.editing)
       return
     }
@@ -1796,9 +1805,9 @@ function applyGearPreset(scenario: Scenario, civilight: boolean, bond?: string) 
   const signature = gearSignature()
   refresh()
   const label = bond ? `已应用转${bonds[bond].name}配装` : '已全装进阶狙击镜'
-  showNotice(civilight ? `魔王${label}` : label, () => {
+  showNotice(civilight ? `魔王${label}` : label, 'success', () => {
     if (!state.plans.some(plan => plan.scenario === scenario) || gearSignature() !== signature) {
-      showNotice('装备配置已变更，无法撤销这次预设')
+      showNotice('装备配置已变更，无法撤销这次预设', 'warning')
       return
     }
     if (civilight) scenario.civilightLoadout = previousLoadout
@@ -1808,24 +1817,71 @@ function applyGearPreset(scenario: Scenario, civilight: boolean, bond?: string) 
   })
 }
 
-function hideNotice() {
-  clearTimeout(noticeTimer)
-  noticeUndo = undefined
-  element('notice').hidden = true
+type NoticeKind = 'success' | 'warning' | 'error' | 'loading'
+const notice = element('notice')
+const noticeControls = app.querySelectorAll<HTMLElement>('.brand, .header-actions, #share-panel, .github-link, .toolbar > *')
+let activeNotice: { onUndo?: () => void; remaining: number; started: number; timer?: number } | undefined
+
+// 窄屏和长消息可能挡住导航或方案操作，只在相交时让出控件所在行。
+function placeNotice() {
+  if (!activeNotice) return
+  const { left, right, height } = notice.getBoundingClientRect()
+  let top = 24
+  for (const control of noticeControls) {
+    if (control.hidden) continue
+    const box = control.getBoundingClientRect()
+    if (!box.width || box.right + 8 <= left || box.left >= right + 8) continue
+    if (box.top < top + height + 8 && box.bottom + 8 > top && box.bottom + height + 16 < window.innerHeight) {
+      top = box.bottom + 8
+    }
+  }
+  notice.style.setProperty('--notice-top', `${top}px`)
 }
 
-function showNotice(value: string, onUndo?: () => void) {
-  const area = element('notice')
-  noticeUndo = onUndo
+window.addEventListener('resize', placeNotice)
+window.addEventListener('scroll', placeNotice, { passive: true })
+
+function pauseNotice() {
+  if (!activeNotice?.onUndo || activeNotice.timer === undefined) return
+  clearTimeout(activeNotice.timer)
+  activeNotice.timer = undefined
+  activeNotice.remaining = Math.max(0, activeNotice.remaining - (performance.now() - activeNotice.started))
+}
+
+function resumeNotice() {
+  if (!activeNotice || activeNotice.timer !== undefined || notice.dataset.kind === 'loading') return
+  if (activeNotice.onUndo && notice.matches(':hover, :focus-within')) return
+  activeNotice.started = performance.now()
+  activeNotice.timer = window.setTimeout(hideNotice, activeNotice.remaining)
+}
+
+function hideNotice() {
+  clearTimeout(activeNotice?.timer)
+  activeNotice = undefined
+  notice.inert = notice.hidden = true
+}
+
+notice.addEventListener('pointerenter', pauseNotice)
+notice.addEventListener('pointerleave', resumeNotice)
+notice.addEventListener('focusin', pauseNotice)
+notice.addEventListener('focusout', () => queueMicrotask(resumeNotice))
+
+function showNotice(value: string, kind: NoticeKind = 'success', onUndo?: () => void) {
+  clearTimeout(activeNotice?.timer)
+  const remaining = onUndo ? 8000 : kind === 'success' ? 2500 : 4000
+  const entry = { onUndo, remaining, started: 0 }
+  activeNotice = entry
+  notice.dataset.kind = kind
+  element('notice-icon').innerHTML = icon(kind)
   element('notice-text').textContent = value
   element('notice-undo').hidden = !onUndo
-  area.hidden = false
-  clearTimeout(noticeTimer)
-  const dismiss = () => {
-    if (noticeUndo && area.matches(':hover, :focus-within')) noticeTimer = setTimeout(dismiss, 2000)
-    else hideNotice()
+  notice.inert = notice.hidden = false
+  placeNotice()
+  resumeNotice()
+  // 异步请求结束时只收起自己的加载提示，保留后续操作的反馈。
+  return () => {
+    if (activeNotice === entry) hideNotice()
   }
-  noticeTimer = setTimeout(dismiss, onUndo ? 8000 : 2000)
 }
 
 function setHeaderPanel(key: 'rules' | 'share', open: boolean, restoreFocus = false) {
@@ -1833,6 +1889,7 @@ function setHeaderPanel(key: 'rules' | 'share', open: boolean, restoreFocus = fa
   button.setAttribute('aria-expanded', String(open))
   const panel = element(`${key}-panel`)
   panel.inert = panel.hidden = !open
+  placeNotice()
   if (restoreFocus) button.focus({ preventScroll: true })
 }
 
@@ -2117,16 +2174,34 @@ element('import-form').addEventListener('submit', event => {
   if (!importSubmit.disabled) void renderImportPreview()
 })
 
-async function copyScenario(asCode: boolean) {
+let resetCopyFeedback: (() => void) | undefined
+
+function confirmCopy(button: HTMLButtonElement) {
+  const original = button.innerHTML
+  button.innerHTML = icon('check')
+  button.classList.add('is-copied')
+  const reset = () => {
+    clearTimeout(timer)
+    button.innerHTML = original
+    button.classList.remove('is-copied')
+    resetCopyFeedback = undefined
+  }
+  const timer = setTimeout(reset, 1800)
+  resetCopyFeedback = reset
+}
+
+async function copyScenario(button: HTMLButtonElement) {
   const scenario = current()
   const actions = element('share-copy-actions')
   if (!scenario.operator || actions.getAttribute('aria-busy') === 'true') return
+  const asCode = button.dataset.action === 'copy-scenario-code'
+  resetCopyFeedback?.()
   const buttons = actions.querySelectorAll<HTMLButtonElement>('button')
   const fallback = element('share-fallback')
   fallback.hidden = true
   actions.setAttribute('aria-busy', 'true')
   buttons.forEach(button => { button.disabled = true })
-  showNotice('正在生成方案码…')
+  const stopLoading = showNotice('正在生成方案码…', 'loading')
   try {
     const code = await publishShare(scenario)
     const label = asCode ? '方案码' : '配置链接'
@@ -2139,19 +2214,25 @@ async function copyScenario(asCode: boolean) {
 
     try {
       await navigator.clipboard.writeText(value)
+      confirmCopy(button)
       showNotice(`${label}已复制`)
     } catch {
-      if (element('share-panel').hidden) return
+      if (element('share-panel').hidden) {
+        showNotice('复制失败，请重新打开「分享与导入」', 'error')
+        return
+      }
       const field = element<HTMLTextAreaElement>('share-value')
       element('share-fallback-label').textContent = `手动复制${label}`
       field.value = value
       fallback.hidden = false
       field.focus({ preventScroll: true })
       field.select()
+      showNotice(`请手动复制${label}`, 'warning')
     }
   } catch (error) {
-    showNotice(error instanceof Error ? error.message : '无法生成方案码。')
+    showNotice(error instanceof Error ? error.message : '无法生成方案码。', 'error')
   } finally {
+    stopLoading()
     actions.removeAttribute('aria-busy')
     buttons.forEach(button => { button.disabled = false })
   }
@@ -2213,7 +2294,7 @@ app.addEventListener('click', event => {
     return
   }
   if (action === 'copy-scenario-link' || action === 'copy-scenario-code') {
-    void copyScenario(action === 'copy-scenario-code')
+    void copyScenario(button)
     return
   }
   if (action === 'import-current' || action === 'import-compare') {
@@ -2259,7 +2340,7 @@ app.addEventListener('click', event => {
     return
   }
   if (action === 'undo-remove-plan') {
-    noticeUndo?.()
+    activeNotice?.onUndo?.()
     return
   }
   if (action === 'choose') {
@@ -2659,7 +2740,7 @@ app.addEventListener('change', event => {
     if (!state.plans.some(plan => plan.id === id)) return
     if (!setChartPlan(state, id, input.checked)) {
       input.checked = false
-      showNotice(`最多同时显示 ${maxChartPlans} 条曲线`)
+      showNotice(`最多同时显示 ${maxChartPlans} 条曲线`, 'warning')
       return
     }
     renderResult()
@@ -2793,20 +2874,20 @@ async function openLinkedShare() {
   const request = new AbortController()
   linkedShareRequest = request
   const previousWorkspace = JSON.stringify(state)
-  showNotice('正在载入分享方案…')
+  const stopLoading = showNotice('正在载入分享方案…', 'loading')
   try {
     const scenario = await fetchSharedScenario(code, request.signal)
     if (request.signal.aborted || location.hash !== hash || JSON.stringify(state) !== previousWorkspace) return
-    hideNotice()
     state = firstWorkspace(scenario)
     lastWorkspace = JSON.stringify(state)
     selectView(calculatorTab)
     refresh()
   } catch (error) {
     if (!request.signal.aborted && location.hash === hash) {
-      showNotice(error instanceof Error ? error.message : '无法打开分享链接。')
+      showNotice(error instanceof Error ? error.message : '无法打开分享链接。', 'error')
     }
   } finally {
+    stopLoading()
     if (linkedShareRequest === request) linkedShareRequest = undefined
   }
 }
@@ -2821,7 +2902,7 @@ screenshotTrigger.addEventListener('click', () => setHeaderPanel('share', false,
 
 mountScreenshotImport(app, [screenshotTrigger], current, () => availablePlans(state), (target, selections, bondSettings, civilightLoadout) => {
   if (!state.plans.some(plan => plan.scenario === target)) {
-    showNotice('原方案已更换，请重新导入截图')
+    showNotice('原方案已更换，请重新导入截图', 'warning')
     return false
   }
   return addImportedPlans(selections.map(selection => {

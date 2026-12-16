@@ -120,6 +120,7 @@ npm run dev
 | [PaddlePaddle PP-OCRv6 Tiny ONNX](https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx) | [随项目提供的模型](src/data/ocr/pp-ocrv6-tiny-rec.onnx)，用于识别盟约层数 | [Apache-2.0](public/ocr-model-license.txt) |
 | [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) · Microsoft | 在浏览器中运行识别模型 | MIT |
 | [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) · Kazuhiko Arase | 生成登录二维码 | MIT |
+| [Octicons](https://github.com/primer/octicons/blob/main/icons/mark-github-24.svg) · GitHub | 页眉的 [GitHub 仓库图标](src/github-mark.svg) | [MIT](https://github.com/primer/octicons/blob/main/LICENSE) |
 | [Vite](https://github.com/vitejs/vite) / [TypeScript](https://github.com/microsoft/TypeScript) | 开发、构建与类型检查 | MIT / Apache-2.0 |
 
 具体依赖版本和间接依赖见 [package-lock.json](package-lock.json)。更新头像图集的脚本另用到 [Pillow](https://github.com/python-pillow/Pillow)。
