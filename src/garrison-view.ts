@@ -4,6 +4,7 @@ import { bonds, catalog, equipment, modeledBonds, modules, operators } from './c
 import { clearGarrisonCache, readGarrisonCache } from './garrison-cache'
 import { garrisonSupportOptions, resolveGarrisonBonds, type GarrisonRecord, type GarrisonSupport, type readGarrisonRecords } from './garrison-records'
 import { escapeHtml } from './html'
+import { icon } from './icons'
 import { bondIconUrl, portraitUrl } from './ocr-image-assets'
 import { pickerScrollButton, updatePickerScrollHint } from './picker-scroll'
 import { supports } from './support'
@@ -29,13 +30,14 @@ function operatorCard(member: Member, index: number, selected: boolean) {
   const portrait = loadout ? portraitUrl(loadout.operator) : undefined
   const name = escapeHtml(member.name)
   return `
-    <button type="button" class="ocr-card" data-member="${index}" aria-pressed="${selected}">
-      ${portrait ? `<img class="ocr-card-portrait" src="${portrait}" loading="lazy" decoding="async" draggable="false" width="180" height="180" alt="">`
-        : `<span class="ocr-card-portrait records-portrait-placeholder" aria-hidden="true">${escapeHtml(Array.from(member.name)[0] ?? '·')}</span>`}
-      <span class="ocr-card-name">
-        ${name}
-        <small>${loadout ? `${catalog.roman[loadout.tier] ?? loadout.tier} 阶` : '无法导入'}</small>
+    <button type="button" class="ocr-card" data-member="${index}" aria-pressed="${selected}" aria-controls="record-preview">
+      <span class="records-avatar">
+        ${portrait ? `<img class="ocr-card-portrait" src="${portrait}" loading="lazy" decoding="async" draggable="false" width="180" height="180" alt="">`
+          : `<span class="ocr-card-portrait records-portrait-placeholder" aria-hidden="true">${escapeHtml(Array.from(member.name)[0] ?? '·')}</span>`}
+        ${loadout ? `<span class="records-tier">${catalog.roman[loadout.tier] ?? loadout.tier}<span class="visually-hidden">阶</span></span>` : ''}
+        <span class="records-check">${icon('check')}</span>
       </span>
+      <span class="ocr-card-name">${name}${loadout ? '' : '<small>无法导入</small>'}</span>
     </button>`
 }
 
@@ -46,8 +48,8 @@ function loadoutDetails(member: Member, loadout: Loadout) {
   const module = modules[loadout.moduleId]?.name ?? '未装备'
   const gear = loadout.gear.filter(id => id !== 'none').map(id => equipment[id].name).join('、') || '未装备'
   return `<p class="ocr-profile">
-      <span><i class="dot" aria-hidden="true"></i>${escapeHtml(member.name)}</span>
-      <span><i class="dot" aria-hidden="true"></i>${stage}</span>
+      <span>${escapeHtml(member.name)}</span>
+      <span class="records-note">${stage}</span>
     </p>
     <dl class="records-loadout-fields">
       <div><dt>技能</dt><dd>${escapeHtml(skill)}</dd></div>
@@ -57,11 +59,16 @@ function loadoutDetails(member: Member, loadout: Loadout) {
     </dl>`
 }
 
+function bondHint(estimate: number | null, manual: boolean) {
+  if (estimate === null) return manual ? '无法从阵容推算人数，已采用手动选择的档位。' : '无法从阵容推算人数，请核对是否进阶。'
+  return `根据本局干员和装备推算为 ${estimate} 人。${manual ? '已采用手动选择的档位。' : ''}`
+}
+
 function bondDetails(record: GarrisonRecord, overrides: ReadonlyMap<string, boolean>) {
   const ids = new Set([...Object.keys(record.bondSettings), ...Object.keys(record.bondTiers)])
   if (!ids.size) return '<p class="ocr-bond-empty">无可导入的盟约</p>'
   return `<dl class="ocr-bonds bond-parameter-list">${[...ids].map(id => {
-    const icon = bondIconUrl(id)
+    const image = bondIconUrl(id)
     const name = escapeHtml(bonds[id].name)
     const model = modeledBonds.get(id)
     const tier = record.bondTiers[id]
@@ -70,11 +77,13 @@ function bondDetails(record: GarrisonRecord, overrides: ReadonlyMap<string, bool
     const layers = model?.stacks !== undefined || model?.toggle?.stacks !== undefined
     const label = model?.upgrade?.label ?? (tier ? `${tier.advancedAt} 人进阶` : '')
     const checked = tier ? (overrides.get(id) ?? (tier.count !== null && tier.count >= tier.advancedAt)) : false
-    const estimate = tier?.count ?? null
+    const hint = tier && bondHint(tier.count, overrides.has(id))
     return `<div class="ocr-bond-row bond-parameter">
       <dt class="ocr-bond-name bond-name">
-        ${icon ? `<img src="${icon}" width="24" height="24" loading="lazy" alt="">` : ''}${name}
-        ${tier ? `<small id="record-bond-status-${id}">${overrides.has(id) ? '手动选档' : estimate === null ? '进阶待确认' : `${estimate} 人 · 阵容推算`}</small>` : ''}
+        ${image ? `<img src="${image}" width="24" height="24" loading="lazy" alt="">` : ''}${name}
+        ${hint ? `<button type="button" class="target-stat-tip" aria-label="${name}进阶说明" data-tooltip-on-click data-tooltip="${hint}">
+          ${icon('info')}<span class="visually-hidden" id="record-bond-status-${id}">${hint}</span>
+        </button>` : ''}
       </dt>
       <dd class="ocr-bond-values">
         ${layers && layer !== undefined ? `<span class="bond-control">${layer} 层</span>` : ''}
@@ -94,20 +103,31 @@ export function mountGarrisonView(
   apply: (record: GarrisonRecord, loadouts: Loadout[], chosenSupports: GarrisonSupport[]) => boolean,
 ) {
   panel.innerHTML = markup
-  const syncTrigger = panel.querySelector<HTMLButtonElement>('#sync-open')!
-  const clear = panel.querySelector<HTMLButtonElement>('#clear-records')!
-  const status = panel.querySelector<HTMLElement>('[data-records-status]')!
-  const empty = panel.querySelector<HTMLElement>('.records-empty')!
-  const workbench = panel.querySelector<HTMLElement>('.workbench')!
-  const list = panel.querySelector<HTMLElement>('#records-match-list')!
-  const count = panel.querySelector<HTMLElement>('#match-count')!
-  const detail = panel.querySelector<HTMLElement>('#records-detail')!
-  const detailsLink = panel.querySelector<HTMLButtonElement>('#records-details-link')!
-  const filters = panel.querySelector<HTMLElement>('#records-filters')!
-  const supportDialog = panel.querySelector<HTMLDialogElement>('#records-support-dialog')!
-  const supportForm = supportDialog.querySelector<HTMLFormElement>('form')!
-  const supportChoices = supportDialog.querySelector<HTMLElement>('.records-support-choices')!
-  const confirmSupports = supportDialog.querySelector<HTMLButtonElement>('button[value="apply"]')!
+  const get = <T extends HTMLElement = HTMLElement>(selector: string) => panel.querySelector<T>(selector)!
+  const syncTrigger = get<HTMLButtonElement>('#sync-open')
+  const actions = get('.records-actions')
+  const more = get('.records-more')
+  const moreToggle = get<HTMLButtonElement>('.records-more > button')
+  const clear = get('#clear-records')
+  const status = get('[data-records-status]')
+  const empty = get('.records-empty')
+  const workbench = get('.records-workbench')
+  const matchToggle = get<HTMLButtonElement>('#records-match-toggle')
+  const matches = get('#records-matches')
+  const list = get('#records-match-list')
+  const count = get('#match-count')
+  const filters = get('#records-filters')
+  const detail = get('#records-detail')
+  const crew = get('.records-crew .ocr-cards')
+  const preview = get('#record-preview')
+  const bondList = get('#record-bond-list')
+  const bondSection = get<HTMLDetailsElement>('#record-bonds')
+  const applyButton = get<HTMLButtonElement>('#apply-config')
+  const selectionStatus = get('.records-apply [role="status"]')
+  const supportDialog = get<HTMLDialogElement>('#records-support-dialog')
+  const supportForm = get<HTMLFormElement>('#records-support-dialog form')
+  const supportChoices = get('.records-support-choices')
+  const confirmSupports = get<HTMLButtonElement>('#records-support-dialog button[value="apply"]')
   let pendingImport: { record: GarrisonRecord; loadouts: Loadout[]; options: GarrisonSupport[] } | null = null
   list.insertAdjacentHTML('afterend', pickerScrollButton('对局'))
   new ResizeObserver(() => updatePickerScrollHint(list)).observe(list)
@@ -130,71 +150,70 @@ export function mountGarrisonView(
     memberIndex = match < 0 ? 0 : match
   }
 
+  function renderMatchTitle() {
+    const record = records[selected]
+    matchToggle.querySelector('span')!.textContent = record
+      ? [matchTitle(record, selected), record.round === null ? '' : `第 ${record.round} 回合`, outcome(record)].filter(Boolean).join(' · ')
+      : '选择对局'
+  }
+
   function renderList() {
     const shown = records.flatMap((record, index) =>
       filter === 'all' || record.cleared === (filter === 'won') ? [{ record, index }] : [])
     if (!shown.some(({ index }) => index === selected)) selectRecord(shown[0]?.index ?? -1)
     list.innerHTML = shown.map(({ record, index }) => `
       <button type="button" class="picker-row" data-match="${index}" aria-current="${index === selected}">
-        <span class="picker-row-label">
-          <strong>${matchTitle(record, index)}</strong>
-          ${record.round === null ? '' : `<small>第 ${record.round} 回合</small>`}
-        </span>
-        <span class="picker-tag">${outcome(record)}</span>
-        <span class="picker-check" aria-hidden="true">${index === selected ? '✓' : ''}</span>
+        <span>${matchTitle(record, index)}</span>
+        <span class="records-note">${record.round === null ? '' : `${record.round} 回合`}</span>
+        <span>${outcome(record)}</span>
       </button>`).join('')
     updatePickerScrollHint(list)
-    count.textContent = `显示 ${shown.length} 局${careerTotal === null ? '' : ` · 生涯累计 ${careerTotal} 局`}`
+    count.textContent = `共 ${shown.length} 局${careerTotal === null ? '' : ` · 生涯累计 ${careerTotal} 局`}`
     for (const button of filters.querySelectorAll('button')) {
       button.setAttribute('aria-pressed', String(button.dataset.filter === filter))
     }
   }
 
-  function renderDetail() {
-    const record = records[selected]
-    detailsLink.hidden = !record
-    if (!record) {
-      detail.innerHTML = '<p class="records-note">当前筛选下没有对局。</p>'
+  function renderPreview(index: number) {
+    const member = records[selected]?.members[index]
+    crew.querySelector('[data-preview]')?.removeAttribute('data-preview')
+    crew.children[index]?.setAttribute('data-preview', '')
+    if (!member) {
+      preview.innerHTML = '<p class="records-note">选择干员查看配置。</p>'
       return
     }
-    const member = record.members[memberIndex]
-    const loadout = member?.loadout
-    const notes = [...(member?.notes ?? [])]
-    if (record.skippedBonds.length) notes.push(`未导入盟约：${record.skippedBonds.join('、')}`)
-    const chosen = selectedMembers.size
-    const remaining = remainingPlans()
-    const ready = chosen > 0 && chosen <= remaining
-    detail.innerHTML = `
-      <section class="form-group records-crew" aria-labelledby="crew-title">
-        <h3 id="crew-title">本局阵容</h3>
-        ${record.members.length
-          ? `<div class="ocr-cards" role="group" aria-label="选择干员">${record.members.map((entry, index) => operatorCard(entry, index, selectedMembers.has(index))).join('')}</div>`
-          : '<p class="records-note">这局没有阵容数据。</p>'}
-      </section>
-      <section class="ocr-results records-loadout" aria-labelledby="loadout-title">
-        <div>
-          <h3 id="loadout-title">当局配置</h3>
-          ${member && loadout ? loadoutDetails(member, loadout) : '<p class="records-note">没有可带入计算器的配置。</p>'}
-        </div>
-        <div>
-          <h3>本局盟约</h3>
-          ${bondDetails(record, bondOverrides)}
-        </div>
-      </section>
-      <footer class="records-apply">
-        <div>
-          <p class="records-note" role="status">${escapeHtml(selectionNotice || `已选 ${chosen} 名 · 可新增 ${remaining} 套方案`)}</p>
-          ${notes.length ? `<p class="records-note">${escapeHtml(notes.join('。'))}</p>` : ''}
-        </div>
-        <button class="dialog-button dialog-primary" id="apply-config" type="button"${ready ? '' : ' disabled'}>${chosen ? `计算 ${chosen} 名` : '计算'}</button>
-      </footer>`
+    const notes = member.notes.length ? `<p class="records-note">${escapeHtml(member.notes.join('。'))}</p>` : ''
+    preview.innerHTML = (member.loadout ? loadoutDetails(member, member.loadout)
+      : `<p>${escapeHtml(member.name)} · 无法导入</p>`) + notes
   }
 
-  function render() {
-    empty.hidden = records.length > 0
-    workbench.hidden = !empty.hidden
-    renderList()
-    renderDetail()
+  function renderSelection() {
+    const chosen = selectedMembers.size
+    const remaining = remainingPlans()
+    selectionStatus.textContent = !remaining ? '方案已满，请先移除方案'
+      : chosen > remaining ? `已选 ${chosen} 名，最多可选 ${remaining} 名`
+      : selectionNotice || `已选 ${chosen} / ${remaining} 名`
+    applyButton.disabled = !chosen || chosen > remaining
+    applyButton.textContent = chosen ? `计算 ${chosen} 名` : '计算'
+  }
+
+  function renderDetail() {
+    renderMatchTitle()
+    const record = records[selected]
+    detail.hidden = !record
+    get('#records-no-match').hidden = Boolean(record)
+    if (!record) {
+      crew.replaceChildren()
+      preview.replaceChildren()
+      bondList.replaceChildren()
+      return
+    }
+    crew.innerHTML = record.members.map((member, index) => operatorCard(member, index, selectedMembers.has(index))).join('')
+    get('.records-crew p').hidden = Boolean(record.members.length)
+    renderPreview(memberIndex)
+    bondList.innerHTML = bondDetails(record, bondOverrides) + (record.skippedBonds.length
+      ? `<p class="records-note">未导入盟约：${escapeHtml(record.skippedBonds.join('、'))}</p>` : '')
+    renderSelection()
   }
 
   function update(result: Records | null, cached: boolean) {
@@ -204,8 +223,56 @@ export function mountGarrisonView(
     const sameMatch = previous?.startedAt != null
       ? records.findIndex(record => record.startedAt === previous.startedAt && record.round === previous.round) : -1
     selectRecord(sameMatch >= 0 ? sameMatch : 0)
-    clear.hidden = !cached
-    render()
+    more.hidden = !cached
+    empty.hidden = records.length > 0
+    workbench.hidden = !empty.hidden
+    if (empty.hidden && empty.contains(syncTrigger)) actions.prepend(syncTrigger)
+    if (!empty.hidden) empty.append(syncTrigger)
+    renderList()
+    renderDetail()
+  }
+
+  // 窄屏和桌面共用筛选与对局列表，只切换其展示方式。
+  const compact = matchMedia('(max-width: 1000px)')
+  function setExpanded(trigger: HTMLButtonElement, open: boolean) {
+    trigger.setAttribute('aria-expanded', String(open))
+    get('#' + trigger.getAttribute('aria-controls')).hidden = !open
+    if (open && trigger === matchToggle) revealCurrent()
+  }
+  function revealCurrent() {
+    const row = list.querySelector<HTMLElement>('[aria-current="true"]')
+    if (row && !matches.hidden) {
+      const top = row.getBoundingClientRect().top - list.getBoundingClientRect().top
+      if (top < 0) list.scrollTop += top
+      else if (top + row.offsetHeight > list.clientHeight) list.scrollTop += top + row.offsetHeight - list.clientHeight
+    }
+    updatePickerScrollHint(list)
+  }
+  function setLayout() {
+    setExpanded(matchToggle, false)
+    matchToggle.hidden = !compact.matches
+    matches.classList.toggle('gear-popover', compact.matches)
+    matches.hidden = compact.matches
+    bondSection.open = !compact.matches
+    if (!compact.matches) revealCurrent()
+  }
+  compact.addEventListener('change', setLayout)
+  setLayout()
+
+  for (const trigger of [matchToggle, moreToggle]) {
+    const root = trigger.closest<HTMLElement>('.records-dropdown')!
+    trigger.addEventListener('click', () => setExpanded(trigger, trigger.getAttribute('aria-expanded') !== 'true'))
+    const dismiss = (event: Event) => {
+      if (trigger.getAttribute('aria-expanded') === 'true' && !root.contains(event.target as Node)) setExpanded(trigger, false)
+    }
+    document.addEventListener('pointerdown', dismiss)
+    document.addEventListener('focusin', dismiss)
+    root.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || trigger.getAttribute('aria-expanded') !== 'true') return
+      event.preventDefault()
+      setExpanded(trigger, false)
+      trigger.focus({ preventScroll: true })
+    })
   }
 
   filters.addEventListener('click', event => {
@@ -213,22 +280,23 @@ export function mountGarrisonView(
     if (!button || button.dataset.filter === filter) return
     filter = button.dataset.filter!
     list.scrollTop = 0
-    render()
-    const current = list.querySelector('[aria-current="true"]')
-    if (current) {
-      list.scrollTop = Math.max(0, current.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom)
-    }
+    renderList()
+    renderDetail()
+    revealCurrent()
   })
   list.addEventListener('click', event => {
     const button = (event.target as Element).closest<HTMLButtonElement>('[data-match]')
-    if (!button || Number(button.dataset.match) === selected) return
-    const previous = list.querySelector<HTMLButtonElement>('[aria-current="true"]')
-    previous?.setAttribute('aria-current', 'false')
-    if (previous) previous.querySelector('.picker-check')!.textContent = ''
-    button.setAttribute('aria-current', 'true')
-    button.querySelector('.picker-check')!.textContent = '✓'
-    selectRecord(Number(button.dataset.match))
-    renderDetail()
+    if (!button) return
+    if (Number(button.dataset.match) !== selected) {
+      list.querySelector('[aria-current="true"]')?.setAttribute('aria-current', 'false')
+      button.setAttribute('aria-current', 'true')
+      selectRecord(Number(button.dataset.match))
+      renderDetail()
+    }
+    if (compact.matches) {
+      setExpanded(matchToggle, false)
+      matchToggle.focus({ preventScroll: true })
+    }
   })
   list.addEventListener('keydown', event => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
@@ -238,13 +306,49 @@ export function mountGarrisonView(
     event.preventDefault()
     next.focus()
   })
-  detailsLink.addEventListener('click', () => {
-    detail.focus({ preventScroll: true })
-    detail.scrollIntoView({ block: 'start' })
+
+  // 预览只替换配置，保留卡片焦点、已选阵容和手动选择的盟约档位。
+  crew.addEventListener('pointerover', event => {
+    if (event.pointerType !== 'mouse') return
+    const card = (event.target as Element).closest<HTMLButtonElement>('[data-member]')
+    if (card && !card.contains(event.relatedTarget as Node | null)) renderPreview(Number(card.dataset.member))
   })
+  crew.addEventListener('pointerleave', event => {
+    if (event.pointerType !== 'mouse') return
+    const focused = crew.querySelector<HTMLButtonElement>('[data-member]:focus-visible')
+    renderPreview(focused ? Number(focused.dataset.member) : memberIndex)
+  })
+  crew.addEventListener('focusin', event => {
+    const card = event.target
+    if (card instanceof HTMLButtonElement && card.matches(':focus-visible')) renderPreview(Number(card.dataset.member))
+  })
+  crew.addEventListener('focusout', event => {
+    if (!crew.contains(event.relatedTarget as Node | null)) renderPreview(memberIndex)
+  })
+  crew.addEventListener('click', event => {
+    const card = (event.target as Element).closest<HTMLButtonElement>('[data-member]')
+    if (!card) return
+    const index = Number(card.dataset.member)
+    selectionNotice = ''
+    if (selectedMembers.delete(index)) {
+      memberIndex = [...selectedMembers].at(-1) ?? -1
+    } else if (!records[selected].members[index].loadout) {
+      memberIndex = index
+    } else if (selectedMembers.size >= remainingPlans()) {
+      selectionNotice = `最多可选 ${remainingPlans()} 名，请先取消其他选择`
+    } else {
+      selectedMembers.add(index)
+      memberIndex = index
+    }
+    card.setAttribute('aria-pressed', String(selectedMembers.has(index)))
+    renderPreview(memberIndex)
+    renderSelection()
+  })
+
   function importMatch(record: GarrisonRecord, loadouts: Loadout[], choices: GarrisonSupport[]) {
     if (!apply(record, loadouts, choices)) return false
     selectedMembers.clear()
+    memberIndex = -1
     selectionNotice = ''
     return true
   }
@@ -272,24 +376,9 @@ export function mountGarrisonView(
     if (importMatch(record, loadouts, chosen)) supportDialog.close()
   })
 
-  detail.addEventListener('click', event => {
+  applyButton.addEventListener('click', () => {
     const record = records[selected]
-    if (!record || !(event.target instanceof Element)) return
-    const card = event.target.closest<HTMLButtonElement>('[data-member]')
-    if (card) {
-      memberIndex = Number(card.dataset.member)
-      selectionNotice = ''
-      if (selectedMembers.has(memberIndex)) {
-        selectedMembers.delete(memberIndex)
-      } else if (record.members[memberIndex]?.loadout) {
-        if (selectedMembers.size < remainingPlans()) selectedMembers.add(memberIndex)
-        else selectionNotice = `当前只可新增 ${remainingPlans()} 套方案`
-      }
-      renderDetail()
-      detail.querySelector<HTMLButtonElement>(`[data-member="${memberIndex}"]`)?.focus({ preventScroll: true })
-      return
-    }
-    if (!event.target.closest('#apply-config') || !selectedMembers.size || selectedMembers.size > remainingPlans()) return
+    if (!record || !selectedMembers.size || selectedMembers.size > remainingPlans()) return
     const loadouts = [...selectedMembers].flatMap(index => {
       const loadout = record.members[index]?.loadout
       return loadout ? [loadout] : []
@@ -324,12 +413,16 @@ export function mountGarrisonView(
     const id = input.dataset.recordBond
     if (!records[selected]?.bondTiers[id]) return
     bondOverrides.set(id, input.checked)
-    const badge = detail.querySelector(`#record-bond-status-${id}`)
-    if (badge) badge.textContent = '手动选档'
+    const badge = get(`#record-bond-status-${id}`)
+    const hint = bondHint(records[selected].bondTiers[id].count, true)
+    badge.textContent = hint
+    badge.parentElement!.dataset.tooltip = hint
   })
   clear.addEventListener('click', () => {
+    setExpanded(moreToggle, false)
     if (!clearGarrisonCache()) {
       status.textContent = '未能清除本地战绩。'
+      moreToggle.focus()
       return
     }
     filter = 'all'
@@ -342,7 +435,10 @@ export function mountGarrisonView(
   update(cached?.result ?? null, cached !== null)
   return {
     syncTrigger,
-    refreshSelection: renderDetail,
+    refreshSelection() {
+      selectionNotice = ''
+      renderDetail()
+    },
     showSyncedRecords(result: Records, savedAt: number | null) {
       status.textContent = savedAt === null ? '本次战绩仅在当前页面可用。' : ''
       update(result, savedAt !== null || readGarrisonCache() !== null)

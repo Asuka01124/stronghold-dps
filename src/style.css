@@ -252,8 +252,8 @@ span.selection-tag--pending { cursor: help; }
   .selection-tag:hover { background: #f5f5f5; color: #000; }
   .selection-tag:is([aria-pressed="true"], [aria-expanded="true"]):hover { background: #e3e3e3; }
 }
-.bond-parameters, .support-parameters, .records-support-choices { --parameter-control-height: 34px; }
-.bond-parameters, .records-support-choices { --bond-control-padding: 8px; --bond-control-gap: 4px; }
+.bond-parameters, .support-parameters, .records-support-choices, .records-loadout { --parameter-control-height: 34px; }
+.bond-parameters, .records-support-choices, .records-loadout { --bond-control-padding: 8px; --bond-control-gap: 4px; }
 .bond-parameters {
   margin-block-start: 18px; padding-inline: var(--selection-tag-padding);
 }
@@ -345,7 +345,7 @@ span.selection-tag--pending { cursor: help; }
   .bond-parameter { grid-template-columns: minmax(72px,24%) minmax(0,1fr); }
 }
 @media (max-width: 800px), (pointer: coarse) {
-  .bond-parameters, .support-parameters, .records-support-choices { --parameter-control-height: 44px; }
+  .bond-parameters, .support-parameters, .records-support-choices, .records-loadout { --parameter-control-height: 44px; }
 }
 .effect-parameter {
   display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px;
@@ -437,7 +437,7 @@ span.selection-tag--pending { cursor: help; }
 #operator-selection { margin-inline-start: calc(0px - var(--plain-picker-padding)); }
 #operator-selection > .section-trigger { margin-inline-start: 0; }
 .operator-categories { position: relative; margin-block-end: 8px; }
-:is(.gear-grid, .operator-categories) .gear-popover {
+:is(.gear-grid, .operator-categories, .records-dropdown) .gear-popover {
   --gear-popover-gap: 4px;
   position: absolute; z-index: 1; inset-inline-end: 0; inset-block-start: calc(100% + var(--gear-popover-gap));
   width: min(100%, 340px); margin: 0; padding: 5px;
@@ -946,14 +946,14 @@ thead th, tbody td:nth-child(2) { color: var(--muted); }
     }
 
     @supports (interpolate-size: allow-keywords) {
-      #workbench details { interpolate-size: allow-keywords; }
-      #workbench details::details-content {
+      :is(#workbench, #records-detail) details { interpolate-size: allow-keywords; }
+      :is(#workbench, #records-detail) details::details-content {
         block-size: 0; opacity: 0; overflow: clip;
         transition: block-size var(--panel-duration) var(--disclosure-easing),
           opacity var(--dropdown-duration) ease-out,
           content-visibility var(--panel-duration) allow-discrete;
       }
-      #workbench details[open]::details-content { block-size: auto; opacity: 1; }
+      :is(#workbench, #records-detail) details[open]::details-content { block-size: auto; opacity: 1; }
       :is(#gear, #operator-selection, #civilight-parameters)[open]:has(.gear-popover:not([hidden]))::details-content { overflow: visible; }
       #result-panel.result-jump::details-content { transition: none; }
 
