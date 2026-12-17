@@ -25,7 +25,7 @@ import { fetchSharedScenario, publishShare } from './share-service'
 import { hasTimelineModel } from './tier-six'
 import { fixedTierParameters } from './tier-four-five'
 import { mountScreenshotImport } from './screenshot-import'
-import { canUseSupport, civilightAttackFields, civilightOperatorId, civilightProfile, createCivilightLoadout, defaultSkadiAttack, isSupportId, skadiOperatorId, supportAttackRange, supportIds, supports, tockaSupport, type CivilightAttackField, type SupportSkill } from './support'
+import { canUseSupport, civilightAttackFields, civilightOperatorId, civilightProfile, createCivilightLoadout, defaultSkadiAttack, isSupportId, skadiOperatorId, supportAttackRange, supportIds, supports, tockaSupport, type CivilightAttackField, type SupportId, type SupportSkill } from './support'
 import {
   activePlan, addPlans, availablePlans, batchOperatorOptions, firstWorkspace, maxChartPlans, maxPlans, planName,
   readWorkspaceState, removePlan, restorePlan, setChartPlan, type WorkspacePlan, type WorkspaceState,
@@ -268,7 +268,7 @@ app.innerHTML = `
       </header>
       <div class="batch-body inline-picker--plain">
         ${pickerSearch('<input id="batch-search" type="search" data-picker-search aria-label="搜索要添加的干员" placeholder="搜索干员名称或简称" aria-controls="batch-operators" autocomplete="off">')}
-        <div class="selection-tags" id="batch-selected" role="group" aria-label="已选干员" hidden></div>
+        <div class="selection-tags removable-tags" id="batch-selected" role="group" aria-label="已选干员" hidden></div>
         <div class="selection-tags" id="batch-tiers" role="group" aria-label="按阶级筛选">
           ${catalog.roman.map((roman, tier) => `<button class="selection-tag" type="button" data-action="batch-tier"
             data-tier="${tier}" aria-controls="batch-operators" aria-pressed="${!tier}">${tier ? `${roman} 阶` : '全部'}</button>`).join('')}
@@ -368,6 +368,7 @@ function inlinePicker(key: string, label: string, content: string, className = '
     <div class="picker-heading">
       <button class="${className}" type="button" data-action="choose" data-key="${key}" aria-expanded="false" aria-controls="picker-${key}"${tooltip ? ` data-tooltip="${escape(tooltip)}"` : ''}>${content}<i class="chevron" aria-hidden="true"></i></button>
       ${gear ? '' : pickerSearchField(key, label, placeholder)}
+      ${key === 'support' ? '<span id="support-selection-summary" class="section-selection"></span>' : ''}
     </div>
     ${gear ? popoverPickerPanel(key, label) : `<div id="picker-${key}" class="picker-panel" data-picker-panel hidden>
       ${filter ? `<div class="picker-list-heading"><span>${label}列表</span><div data-picker-filter></div></div>` : ''}
@@ -407,8 +408,8 @@ function sectionHeading(label: string, value = '', summaryId?: string) {
   return `${icon('folder')}<span class="section-heading-label">${escape(label)}${detail}</span>${sectionHighlight}`
 }
 
-function pickerField(key: string, label: string, value: string, summaryId?: string) {
-  if (!key.startsWith('gear-')) return inlinePicker(key, label, sectionHeading(label, value, summaryId), 'picker-trigger section-trigger')
+function pickerField(key: string, label: string, value: string) {
+  if (!key.startsWith('gear-')) return inlinePicker(key, label, sectionHeading(label, value), 'picker-trigger section-trigger')
   const detail = value ? `<span>${escape(value)}</span>` : ''
   return inlinePicker(key, label, `<span class="gear-slot-name">${escape(label)}</span>${detail}`)
 }
@@ -449,63 +450,85 @@ function selectionTag(kind: 'bond' | 'strategy' | 'support', id: string, { name,
     aria-pressed="${selected}"${controls} data-tooltip="${title}"><span class="selection-tag-mark" aria-hidden="true"></span>${escape(name)}</button>`
 }
 
+function selectedSupports(scenario: Scenario) {
+  return scenario.supports.filter(id => canUseSupport(id, scenario))
+}
+
+function supportTimeValue(scenario: Scenario, id: SupportId) {
+  return String(scenario.supportStartTimes[id] ?? (id === 'tocka' ? '' : 0))
+}
+
 function supportParameters(scenario: Scenario) {
-  const attackRow = (key: 'skadi' | 'civilight', label: string, value: number | null) => {
-    const skadi = key === 'skadi'
-    const field = skadi ? 'skadi-attack' : 'support-attack'
-    const output = skadi ? 'skadi-inspiration' : 'support-inspiration'
-    return { label, markup: `<div id="${field}-field" class="effect-parameter" hidden>
-      <label for="${field}">${label}</label>
+  const chosen = supportIds.map(id => {
+    const { name, skill } = supports[id]
+    return `<button class="selection-tag" type="button" id="support-selected-${id}" data-action="support-toggle"
+      data-id="${id}" aria-label="移除${escape(name)} ${skill.code}" hidden>${escape(name)} <span>${skill.code}</span><span aria-hidden="true">×</span></button>`
+  })
+  const times = supportIds.map(id => {
+    const { name, skill } = supports[id]
+    const label = `${name} ${skill.code}${id === 'silverash' || id === 'reed' ? ' · 首次命中' : ''}`
+    return `<label class="effect-parameter" id="support-time-${id}" hidden>
+      <span>${escape(label)}</span>
+      <input type="number" data-support-time="${id}" min="0" step="any" value="${supportTimeValue(scenario, id)}"
+        ${id === 'tocka' ? 'placeholder="自动" aria-describedby="tocka-help"' : ''} inputmode="decimal">
+      <span>秒</span>
+    </label>`
+  })
+  const attackRow = (field: 'skadi-attack' | 'support-attack', value: number | null) => {
+    const skadi = field === 'skadi-attack'
+    return `<label class="effect-parameter" id="${field}-field">
+      <span><span class="visually-hidden">${skadi ? '浊心斯卡蒂' : '魔王'}</span>战斗攻击力</span>
       <input type="number" id="${field}" min="${supportAttackRange[0]}" max="${supportAttackRange[1]}"
         step="1" value="${value ?? ''}" inputmode="numeric"${skadi ? ` placeholder="${defaultSkadiAttack}"`
           : ' aria-describedby="support-attack-help"'}>
-      <output class="result-note" id="${output}" for="${field}"></output>
-    </div>` }
+    </label>`
   }
-  const times = supportIds.map(id => {
-    const label = `${supports[id].name} ${supports[id].skill.code}${id === 'silverash' || id === 'reed' ? ' 首次命中' : ' 开始生效'}`
-    return { label, markup: `<label class="effect-parameter" id="support-time-${id}" hidden>
-      <span>${label}</span>
-      <input type="number" data-support-time="${id}" min="0" step="any" value="${scenario.supportStartTimes[id] ?? (id === 'tocka' ? '' : 0)}"
-        ${id === 'tocka' ? 'placeholder="自动" aria-describedby="tocka-help"' : ''} inputmode="decimal">
-      <span>秒</span>
-    </label>` }
-  })
   const civilightFields = (Object.keys(civilightAttackFields) as CivilightAttackField[]).map(key => {
     const { label, max } = civilightAttackFields[key]
-    return { label, markup: `<label class="effect-parameter" id="civilight-${key}-field" hidden>
+    return `<label class="effect-parameter" id="civilight-${key}-field" hidden>
       <span>${label}</span>
       <input id="civilight-${key}" type="number" min="0" max="${max}" step="1" inputmode="numeric"
         data-civilight-attack="${key}" value="${scenario.civilightAttack[key]}">
-    </label>` }
+    </label>`
   })
-  // 中文字符以两个文本列计，便于将含技能编号的标签与全中文标签一同排序。
-  const labelLength = (label: string) => label.replace(/[^\x00-\x7f]/g, '  ').length
-  const rows = [...times, attackRow('civilight', '魔王战斗攻击力', scenario.supportAttack),
-    attackRow('skadi', '浊心斯卡蒂战斗攻击力', scenario.skadiAttack), ...civilightFields]
-    .sort((a, b) => labelLength(a.label) - labelLength(b.label))
-  return `<div class="support-parameters">
-    <div class="effect-parameter" id="tocka-state" hidden>
-      <span>冻河 S2</span>${operatorPhase(scenario.tockaElite, 'tocka')}
-      <output class="result-note" id="tocka-bonus"></output>
-    </div>
-    ${rows.map(row => row.markup).join('')}
-    <p class="result-note effect-parameter" id="tocka-help" hidden>留空时，技能首次就绪或开启即触发。填 0 则从窗口起点生效。</p>
-    <p class="result-note effect-parameter" id="support-attack-help" hidden>魔王攻击力留空时按配置自动计算。</p>
-    <div class="gear-grid" id="civilight-gear" hidden>
-      ${gearPresetControls('civilight', civilightProfile(scenario.civilightLoadout?.elite ?? true).equipmentSlots)}
-      ${Array.from({ length: civilightProfile(scenario.civilightLoadout?.elite ?? true).equipmentSlots }, (_, i) => {
-        const id = scenario.civilightLoadout?.gear[i]
-        return pickerField(`gear-civilight-${i}`, `魔王装备 ${i + 1}`, id === null ? '待确认' : equipment[id ?? 'none'].label)
-      }).join('')}
-    </div>
+  const slots = civilightProfile(scenario.civilightLoadout?.elite ?? true).equipmentSlots
+  const chevron = '<i class="chevron" aria-hidden="true"></i>'
+  return `<div class="selection-tags removable-tags" id="support-selected" role="group" aria-label="已选辅助干员" hidden>${chosen.join('')}</div>
+  <div class="support-parameters">
+    <details id="support-times" hidden>
+      <summary>生效时间${chevron}<span class="section-selection" id="support-time-summary"></span></summary>
+      <button type="button" class="selection-tag" id="reset-support-times" data-action="reset-support-times" aria-label="重置辅助生效时间">重置</button>
+      <div class="support-fields">
+        ${times.join('')}
+        <p class="result-note" id="tocka-help" hidden>冻河留空时，技能首次就绪或开启即触发。填 0 则从窗口起点生效。</p>
+      </div>
+    </details>
+    <details id="civilight-parameters" hidden>
+      <summary>魔王 S2${chevron}<output class="result-note" id="support-inspiration" for="support-attack"></output></summary>
+      <div class="support-fields">
+        ${attackRow('support-attack', scenario.supportAttack)}
+        ${civilightFields.join('')}
+        <p class="result-note" id="support-attack-help">攻击力留空时按配置自动计算。</p>
+      </div>
+      <div class="gear-grid" id="civilight-gear" hidden>
+        ${gearPresetControls('civilight', slots)}
+        ${Array.from({ length: slots }, (_, i) => {
+          const id = scenario.civilightLoadout?.gear[i]
+          return pickerField(`gear-civilight-${i}`, `魔王装备 ${i + 1}`, id === null ? '待确认' : equipment[id ?? 'none'].label)
+        }).join('')}
+      </div>
+    </details>
+    <details id="skadi-parameters" hidden>
+      <summary><span id="skadi-title"></span>${chevron}<output class="result-note" id="skadi-inspiration" for="skadi-attack"></output></summary>
+      <div class="support-fields">${attackRow('skadi-attack', scenario.skadiAttack)}</div>
+    </details>
+    <details id="tocka-parameters" hidden>
+      <summary>冻河 S2${chevron}<output class="result-note" id="tocka-bonus"></output></summary>
+      <div class="effect-parameter" id="tocka-state">
+        <span>干员状态</span>${operatorPhase(scenario.tockaElite, 'tocka')}
+      </div>
+    </details>
   </div>`
-}
-
-function supportSelection(scenario: Scenario) {
-  return scenario.supports.filter(id => canUseSupport(id, scenario))
-    .map(id => supports[id].operatorId === skadiOperatorId ? `${supports[id].name} ${supports[id].skill.code}` : supports[id].name)
-    .join('、')
 }
 
 function showCoreBondParameter(key: CoreBondSetting, scenario: Scenario, advanced: boolean) {
@@ -917,7 +940,7 @@ function renderControls(switchingPlan: boolean) {
   const bondsOpen = controls.querySelector<HTMLDetailsElement>('#bond-group')?.open ?? true
   const showBondParameters = bondParameterIds.some(id => scenario.bondSettings[id])
   const openGroups = [...controls.querySelectorAll('details[open]')]
-    .filter(group => !switchingPlan || !group.closest('#operator-parameters'))
+    .filter(group => !switchingPlan || !group.closest('#operator-parameters, .support-parameters'))
     .map(group => group.id)
   const strategyScroll = controls.querySelector('#strategy-tags')?.scrollTop ?? 0
   element('current-plan').textContent = planName(state, state.editing)
@@ -1052,8 +1075,8 @@ function renderControls(switchingPlan: boolean) {
         <output id="carrion-attack" for="carrion-stacks"></output>
       </div>
     </details>
-    <section class="form-group">
-      ${pickerField('support', '辅助干员', supportSelection(scenario), 'support-selection-summary')}
+    <section class="form-group" id="support-group">
+      ${pickerField('support', '辅助干员', '')}
       ${supportParameters(scenario)}
     </section>
   `
@@ -1335,17 +1358,13 @@ function readOutput(scenario: Scenario) {
 }
 
 function updateCivilightSupport(scenario: Scenario) {
-  const enabled = scenario.operator !== civilightOperatorId && scenario.supports.includes('civilight')
-  const automatic = enabled && scenario.supportAttack === null
-  const stats = enabled ? civilightSupportAttack(scenario) : null
-  element('support-attack-field').hidden = !enabled
-  element('support-attack-help').hidden = !enabled
+  const automatic = scenario.supportAttack === null
+  const stats = civilightSupportAttack(scenario)
   element('civilight-gear').hidden = !automatic
-  element('civilight-egirAttack-field').hidden = !automatic || !stats?.egir
-  const showVictoria = automatic && stats?.victoria && scenario.civilightLoadout === null
+  element('civilight-egirAttack-field').hidden = !automatic || !stats.egir
+  const showVictoria = automatic && stats.victoria && scenario.civilightLoadout === null
   element('civilight-normalEquipment-field').hidden = !showVictoria
   element('civilight-advancedEquipment-field').hidden = !showVictoria
-  if (!stats) return
   const { attack, inspiration } = stats
   element<HTMLInputElement>('support-attack').placeholder = String(attack)
   element('support-inspiration').textContent = `鼓舞 +${number.format(attack * inspiration)}`
@@ -1354,17 +1373,40 @@ function updateCivilightSupport(scenario: Scenario) {
   element<HTMLInputElement>('civilight-advancedEquipment').max = String(civilightAttackFields.advancedEquipment.max - normalEquipment)
 }
 
-function updateResultControls(scenario: Scenario) {
-  updateCivilightSupport(scenario)
-  const selected = scenario.supports.filter(id => canUseSupport(id, scenario))
-  element('tocka-state').hidden = element('tocka-help').hidden = !selected.includes('tocka')
+function updateSupportControls(scenario: Scenario) {
+  const selected = selectedSupports(scenario)
+  const skadi = selected.find(id => supports[id].operatorId === skadiOperatorId)
+  const hasTocka = selected.includes('tocka')
+  const adjusted = selected.filter(id => scenario.supportStartTimes[id] !== undefined).length
+  element('support-selection-summary').textContent = selected.length ? `已选 ${selected.length} 名` : ''
+  element('support-selected').hidden = !selected.length
+  for (const id of supportIds) {
+    element(`support-selected-${id}`).hidden = element(`support-time-${id}`).hidden = !selected.includes(id)
+  }
+  const showGroup = (id: string, show: boolean) => {
+    const group = element<HTMLDetailsElement>(id)
+    group.hidden = !show
+    if (!show) group.open = false
+  }
+  showGroup('support-times', !!selected.length)
+  showGroup('civilight-parameters', selected.includes('civilight'))
+  showGroup('skadi-parameters', !!skadi)
+  showGroup('tocka-parameters', hasTocka)
+  const defaultTime = !hasTocka ? '全部 0 秒' : selected.length === 1 ? '自动' : '冻河自动 · 其余 0 秒'
+  element('support-time-summary').textContent = adjusted ? `已调整 ${adjusted} 项` : defaultTime
+  element<HTMLButtonElement>('reset-support-times').disabled = !adjusted
+  element('tocka-help').hidden = !hasTocka
   const tocka = tockaSupport(scenario.tockaElite)
   element('tocka-bonus').textContent = `攻速 +${tocka.value} · ${tocka.duration} 秒`
-  const skadi = selected.find(id => supports[id].operatorId === skadiOperatorId)
-  element('skadi-attack-field').hidden = !skadi
-  if (skadi) element('skadi-inspiration').textContent =
-    `鼓舞 +${number.format((scenario.skadiAttack ?? defaultSkadiAttack) * supports[skadi].value)}`
-  for (const id of supportIds) element(`support-time-${id}`).hidden = !selected.includes(id)
+  if (selected.includes('civilight')) updateCivilightSupport(scenario)
+  if (skadi) {
+    element('skadi-title').textContent = `${supports[skadi].name} ${supports[skadi].skill.code}`
+    element('skadi-inspiration').textContent = `鼓舞 +${number.format((scenario.skadiAttack ?? defaultSkadiAttack) * supports[skadi].value)}`
+  }
+}
+
+function updateResultControls(scenario: Scenario) {
+  updateSupportControls(scenario)
   const enabledBonds = [...modeledBonds.keys()].filter(id => scenario.bondSettings[id])
   for (const id of bondParameterIds) {
     const setting = scenario.bondSettings[id]
@@ -2108,8 +2150,8 @@ app.addEventListener('toggle', event => {
   if (group.id === 'strategy-group' && group.open) {
     updatePickerScrollHint(element('strategy-tags'))
   }
-  if (group.id === 'operator-selection' && !group.open) {
-    const picker = openPickers.get('operator-group')
+  if (!group.open) {
+    const picker = transientPicker()
     if (picker && group.contains(picker.root)) closePicker(picker)
   }
 }, true)
@@ -2477,6 +2519,14 @@ app.addEventListener('click', event => {
     return
   }
   switch (action) {
+    case 'reset-support-times':
+      for (const id of selectedSupports(scenario)) {
+        delete scenario.supportStartTimes[id]
+        element(`support-time-${id}`).querySelector('input')!.value = supportTimeValue(scenario, id)
+      }
+      if (!event.detail) element('support-times').querySelector('summary')?.focus()
+      renderResult()
+      return
     case 'tocka-normal':
     case 'tocka-elite':
       scenario.tockaElite = action === 'tocka-elite'
@@ -2495,12 +2545,16 @@ app.addEventListener('click', event => {
         const optionId = option.dataset.id
         option.setAttribute('aria-pressed', String(isSupportId(optionId) && scenario.supports.includes(optionId)))
       }
-      element('support-selection-summary').textContent = supportSelection(scenario)
       if (id === 'civilight' && !selected) {
         scenario.supportAttack = null
         element<HTMLInputElement>('support-attack').value = ''
       }
       renderResult()
+      if (button.hidden && !event.detail) {
+        const next = element('support-selected').querySelector<HTMLButtonElement>('button:not([hidden])')
+          ?? element('support-group').querySelector<HTMLButtonElement>('[data-key="support"]')
+        next?.focus()
+      }
       return
     }
     case 'strategy-toggle': {
@@ -2745,7 +2799,7 @@ function updateParameterInput(input: HTMLInputElement, commit = false) {
       else delete scenario.supportStartTimes[timedSupport]
       renderResult()
     }
-    if (commit) input.value = String(scenario.supportStartTimes[timedSupport] ?? (timedSupport === 'tocka' ? '' : 0))
+    if (commit) input.value = supportTimeValue(scenario, timedSupport)
     return
   }
   if (input.id === 'skadi-attack') {
