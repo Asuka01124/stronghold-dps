@@ -36,6 +36,12 @@
 2. 在原项目所属的腾讯云 Makers 工作空间[创建专用令牌](https://cloud.tencent.com/document/product/1552/127422)，保存到该环境的 Secrets，名称为 `EDGEONE_API_TOKEN`。到期前替换该密钥。不要把令牌写入源码、Variables 或前端环境变量。
 3. 在仓库 Actions → Variables 设置 `EDGEONE_URL` 为站点完整地址、`VITE_SHARE_API_BASE` 为 Worker 源地址，再将 `EDGEONE_PROJECT_NAME` 设为现有的直接上传项目名。留空项目名会跳过腾讯云构建和发布。工作流使用 `overseas` 区域，即全球可用区（不含中国大陆）。
 
+**项目查询超时**
+
+CI 在 EdgeOne CLI 进程中对 `DescribePagesProjects` 请求单独处理 HTTP 408、429 和 5xx。每次发布最多额外重试 5 次，依次等待 5、10、20、40、80 秒。上传文件、创建部署和 HTTP 401、403 都不会触发这层重试。
+
+CLI 1.7.8 在验证接口超时时也可能提示令牌无效。先看同一次运行中有无项目查询超时警告。若持续出现 522，可将失败时间和日志中的 `EO-LOG-UUID` 提供给腾讯云排查。升级 CLI 时应复核查询方法、接口地址和预加载脚本是否仍然适用。
+
 **从本地手动发布**
 
 在腾讯云中国站登录后核对原工作区和项目名，将示例地址替换为实际的 Worker 源地址。

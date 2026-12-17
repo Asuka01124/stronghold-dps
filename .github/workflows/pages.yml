@@ -90,6 +90,43 @@ jobs:
             grep -q 'function onRequest(' "dist-edgeone/edge-functions/$route/[[default]].js"
           done
           npm install --prefix "$RUNNER_TEMP/edgeone-cli" --no-audit --no-fund --ignore-scripts edgeone@1.7.8
+      - name: 准备 EdgeOne 项目查询重试
+        run: |
+          # CLI 1.7.8 会把接口验证阶段的 522 也报告为令牌无效。只重试只读查询，绝不重跑整个部署。
+          cat > "$RUNNER_TEMP/edgeone-retry.mjs" <<'JS'
+          import { setTimeout as sleep } from 'node:timers/promises'
+
+          const endpoints = new Set(['https://pages-api.cloud.tencent.com/v1', 'https://pages-api.edgeone.ai/v1'])
+          const delays = [5, 10, 20, 40, 80]
+          const request = globalThis.fetch
+          let retries = 0
+
+          function isProjectQuery(url, init) {
+            if (!endpoints.has(url) || init?.method !== 'POST' || typeof init.body !== 'string') return false
+            try { return JSON.parse(init.body)?.Action === 'DescribePagesProjects' }
+            catch { return false }
+          }
+
+          globalThis.fetch = async (url, init) => {
+            if (!isProjectQuery(url, init)) return request(url, init)
+            for (;;) {
+              const response = await request(url, init)
+              const { status } = response
+              if (status !== 408 && status !== 429 && status < 500) return response
+              const id = response.headers.get('eo-log-uuid')
+              const trace = id && /^[a-zA-Z0-9-]{1,64}$/.test(id) ? '，EO-LOG-UUID ' + id : ''
+              const message = 'EdgeOne 项目查询返回 HTTP ' + status + trace
+              if (retries === delays.length) {
+                console.warn('::warning::' + message + '，已用完本次发布的重试次数')
+                return response
+              }
+              const seconds = delays[retries++]
+              console.warn('::warning::' + message + '，' + seconds + ' 秒后重试（' + retries + '/' + delays.length + '）')
+              await response.body?.cancel()
+              await sleep(seconds * 1000)
+            }
+          }
+          JS
       - name: 部署到原有境外加速项目
         env:
           EDGEONE_PAGES_API_TOKEN: ${{ secrets.EDGEONE_API_TOKEN }}
@@ -100,5 +137,5 @@ jobs:
             echo "::error::请在 edgeone 环境中配置 EDGEONE_API_TOKEN"
             exit 1
           fi
-          "$RUNNER_TEMP/edgeone-cli/node_modules/.bin/edgeone" makers deploy ./dist-edgeone \
+          node --import "$RUNNER_TEMP/edgeone-retry.mjs" "$RUNNER_TEMP/edgeone-cli/node_modules/.bin/edgeone" makers deploy ./dist-edgeone \
             --name "$EDGEONE_PROJECT_NAME" --area overseas --env production --skip-ai-gateway-sync
