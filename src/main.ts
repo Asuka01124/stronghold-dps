@@ -9,6 +9,7 @@ import {
 import { bonds, bosses, carrionStrategy, catalog, equipment, hasOutputModel, modeledBonds, modeledStrategies, modules, operators, solidarityStrategy, strategies, type Profile, type Skill } from './catalog'
 import { mountChart, type ChartLine } from './chart'
 import { coreBondSettings, type CoreBondSetting } from './core-bonds'
+import { bossDamageLimit } from './damage'
 import { mountGarrisonSync } from './garrison-import'
 import { applyGarrisonLoadout } from './garrison-records'
 import { mountGarrisonView } from './garrison-view'
@@ -66,6 +67,7 @@ const bondErrorTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>(
 const current = () => activePlan(state).scenario
 const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 })
+const bossLimitText = `${number.format(bossDamageLimit / 10000)} 万`
 const dps = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 const paths = {
@@ -147,7 +149,7 @@ app.innerHTML = `
           </ul>
         </dd>
         <dt>逐击结算</dt>
-        <dd>按 ${bossFps} 逻辑帧/秒安排出手和命中，逐段处理防御、法抗、血线与生效中的增减伤。元素损伤独立累计，达到阈值后结算爆发。概率伤害按期望估算，部分动画和弹道使用估计时点。</dd>
+        <dd>按 ${bossFps} 逻辑帧/秒安排出手和命中，逐段处理防御、法抗、血线与生效中的增减伤。对领袖本体的单段伤害超过 ${bossLimitText} 时整段作废，恰好 ${bossLimitText} 仍计入。概率分支分别判定限伤，再计算期望。元素损伤独立累计，达到阈值后结算爆发。部分动画和弹道使用估计时点。</dd>
         <dt>方案条件</dt>
         <dd>初始或精锐面板、模组、装备、盟约档位与层数、策略和辅助都取当前方案。距离、阻挡、已在场时间和预叠层等条件可在对应的「可改参数」中设置。辅助默认在统计窗口开始时开技。冻河 S2 默认在输出干员技能首次就绪或开启时触发一次，被动技能无法获得此效果。</dd>
         <dt>读图与对比</dt>
@@ -183,6 +185,7 @@ app.innerHTML = `
               <span class="visually-hidden" id="result-reading" aria-live="polite"></span>
               <p class="dps-value" id="dps-value" aria-hidden="true"><span id="dps-number"></span> <small>DPS</small></p>
               <p class="result-note" id="result-unavailable" hidden></p>
+              <p class="result-note" id="damage-limit-note" role="status" hidden>${icon('info')}<span></span></p>
               <div class="metrics" id="result-metrics">
                 ${['total', 'shots', 'cadence'].map(key => `<div id="result-metric-${key}"><span></span>
                   <strong><span></span><small></small></strong>
@@ -1235,7 +1238,8 @@ function updateComparison(plans: EvaluatedPlan[]) {
         </span></button></th>
       <td role="cell" class="comparison-context" data-column="统计窗口">${result ? `${number.format(result.window)}s<small>${result.windowStart}</small>` : '—'}</td>
       <td role="cell" data-column="DPS">${result ? dps.format(result.dps) : '<span class="comparison-muted">待建模</span>'}</td>
-      <td role="cell" data-column="总伤">${result ? integer.format(result.total) : '—'}</td>
+      <td role="cell" data-column="总伤">${result ? integer.format(result.total) : '—'}${result?.overLimitHits
+        ? `<small>限伤 ${formatLimitHits(result.overLimitHits)}</small>` : ''}</td>
       <td role="cell" data-column="曲线"><label class="comparison-curve" style="--plan-color:${planColors[id]}">
         <input type="checkbox" data-chart-plan="${id}" aria-label="显示${label}曲线"${graphed ? ' checked' : ''}${!result && !graphed ? ' disabled' : ''}>
       </label></td>
@@ -1303,6 +1307,25 @@ function updateDamageRows(rows: Result['rows'], transition?: ResultTransition) {
   element('damage-summary-empty').hidden = Boolean(rows.length)
 }
 
+function formatLimitHits(hits: number) {
+  return hits < 0.01 ? '不足 0.01 段' : `${number.format(hits)} 段`
+}
+
+function limitLabel(chance: number) {
+  if (chance >= 1 - 1e-12) return '超限作废'
+  const percent = chance * 100
+  const value = percent < 0.01 ? '不足 0.01' : percent > 99.99 ? '超过 99.99' : number.format(percent)
+  return `${value}% 超限`
+}
+
+function renderLimitDetail({ overLimitChance, overLimitDamage }: Result['damageEvents'][number]) {
+  if (!overLimitChance) return ''
+  const average = number.format(overLimitDamage / overLimitChance)
+  const value = average === number.format(bossDamageLimit) ? `&gt;${average}` : average
+  return `<small class="damage-limit" tabindex="0" data-tooltip-on-click
+    data-tooltip="超限部分在增减伤结算后平均每段 ${value}，超过 ${bossLimitText}，不计入总伤。">${limitLabel(overLimitChance)} <s>${value}</s></small>`
+}
+
 function renderDamageEvents() {
   const table = element('damage-event-body')
   const scroller = element('damage-event-scroll')
@@ -1315,8 +1338,9 @@ function renderDamageEvents() {
   scroller.hidden = false
   table.innerHTML = damageEvents.map(event => `<tr>
         <td>${number.format(event.frame / bossFps)} 秒</td>
-        <th scope="row">${escape(event.label)}<small>${event.type}${event.weight < 1 ? ` · 权重 ${number.format(event.weight * 100)}%` : ''}${event.fixedResPenetration ? ` · 无视法抗 ${number.format(event.fixedResPenetration)}` : ''}</small></th>
-        <td>${number.format(event.raw)}</td><td>${number.format(event.afterMitigation)}</td><td>${number.format(event.applied)}</td>
+        <th scope="row">${escape(event.label)}<small>${event.type}${event.weight < 1 ? `<span>权重 ${number.format(event.weight * 100)}%</span>` : ''}${event.fixedResPenetration ? `<span>无视法抗 ${number.format(event.fixedResPenetration)}</span>` : ''}</small></th>
+        <td>${number.format(event.raw)}</td><td>${number.format(event.afterMitigation)}</td>
+        <td>${number.format(event.applied)}${renderLimitDetail(event)}</td>
       </tr>`).join('')
   scroller.scrollTop = scroll
 }
@@ -1450,6 +1474,14 @@ function updateResult({ plans, result, empty, skill, approximation, reasons }: R
   updateCharts(plans, empty, transition)
   const unavailableNote = element('result-unavailable')
   unavailableNote.hidden = result !== null
+  const limitNote = element('damage-limit-note')
+  limitNote.hidden = !result?.overLimitHits
+  if (result?.overLimitHits) {
+    const expected = result.swiftSampled || result.damageEvents.some(event =>
+      event.overLimitChance > 0 && (event.overLimitChance < 1 || !Number.isInteger(event.weight)))
+    limitNote.querySelector('span')!.textContent =
+      `领袖限伤 · 单段伤害超过 ${bossLimitText}，${expected ? '预计' : '已'}作废 ${formatLimitHits(result.overLimitHits)}`
+  }
   const metrics = element('result-metrics')
   const dataMotion = metrics.hidden ? undefined : transition
   metrics.hidden = !result && !empty

@@ -3,7 +3,7 @@ import { createAttackRecovery } from './attack-recovery'
 import { createBasicAttack, defaultDirectAttackConditions, talentParams, type BasicAttackConditions, type DirectAttackConditions } from './basic-attacks'
 import { createCombatTimeline } from './combat-timeline'
 import { createCoreBondModel, defaultCoreBonds, readCoreBonds, yanElements, type CoreBondHit } from './core-bonds'
-import { createDamageLedger, type ConditionalPenetration, type DamageEvent, type DamageRow, type HitModifiers } from './damage'
+import { createDamageLedger, type ConditionalPenetration, type DamageEvent, type DamageRow, type HitModifiers, type RawDamageOutcome } from './damage'
 import { degenbrecherAttackBonus, degenbrecherTimeline } from './degenbrecher'
 import { createElementalState, type ElementBurst, type ElementKind } from './elemental-state'
 import { elementalSkill } from './elemental-skills'
@@ -333,7 +333,7 @@ export function readScenario(input: unknown, allowUnselected = false): Scenario 
 }
 
 type DamageHit = Pick<DamageRow, 'label' | 'type'> & HitModifiers & TimelineDamage & {
-  raw: number; wisdelEvent?: 'mark' | 'aftershock'; convertsDuringBurn?: boolean; refillsOnDefeat?: boolean
+  raw: number; rawOutcomes?: RawDamageOutcome[]; wisdelEvent?: 'mark' | 'aftershock'; convertsDuringBurn?: boolean; refillsOnDefeat?: boolean
   noSource?: boolean; morphsHit?: MorphsHit; independentAttack?: boolean; restoreSpOnSurvival?: number
 }
 type CombatImpact = DamageHit | { injuryKind: ElementKind; amount: number }
@@ -343,7 +343,7 @@ export type Point = { time: number; total: number }
 export type Result = {
   dps: number; total: number; window: number; shots: number; frames: number; speed: number
   windowStart: '部署起算' | '开技起算' | '瞄准窗口' | '观察窗口'
-  attack: number; phaseReduction: boolean; arcaneActive: boolean; nextSpeed: number | null
+  attack: number; phaseReduction: boolean; overLimitHits: number; arcaneActive: boolean; nextSpeed: number | null
   waveIntervals?: readonly [number, number]
   fixedTiming?: boolean
   changingSpeed?: boolean
@@ -756,7 +756,8 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
     const proc = defenseProc ? { scale: defenseProc.scale,
       chance: boss.defense > 0 && elements.defenseLoss > 0 ? defenseProc.loweredDefenseChance : defenseProc.chance,
     } : hit?.proc
-    const applied = ledger.apply({ frame, label, type, raw, weight, proc, penetration, gearProcs: useGear ? gearModel.procs : undefined,
+    const event = ledger.applyEvent({ frame, label, type, raw, weight, proc, penetration, gearProcs: useGear ? gearModel.procs : undefined,
+      rawOutcomes: hit?.rawOutcomes, multiplierProc: hit?.multiplierProc,
       multiplier: multiplier * gearDamage * vulnerability * (burst && !noSource && !independentAttack ? reactionScale : 1),
       hit: extraPierce === 0 ? hit : { ...hit, fixedDefenseIgnore: (hit?.fixedDefenseIgnore ?? 0) + extraPierce },
       independentAttack, targetFragility: hit?.targetFragility, damageAtHp: hit?.damageAtHp,
@@ -765,8 +766,10 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
       flatArtsAttack: logos?.artsAddition(frame),
       additionalResistanceLoss: elements.resistanceLossAt(frame) + (logos?.resistanceLoss(frame) ?? 0) + (thorn2?.resistanceLoss(frame) ?? 0),
       additionalDefenseLoss: elements.defenseLoss + (thorn2?.defenseLoss(frame) ?? 0) })
-    if (applied > 0 && !noSource) modifiers?.didDealDamage?.(frame, weight)
-    return applied
+    const applied = event?.applied ?? 0
+    const validWeight = event && applied > 0 ? weight * (1 - event.overLimitChance) : 0
+    if (validWeight && !noSource) modifiers?.didDealDamage?.(frame, validWeight)
+    return { applied, validWeight }
   }
 
   const applyInjury = (frame: number, kind: ElementKind, amount: number) => {
@@ -847,7 +850,7 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
   }
 
   let burstDotUntil = 0
-  const damageSegment = (frame: number, hit: DamageHit, weight = 1): boolean => {
+  const damageSegment = (frame: number, hit: DamageHit, weight = 1): number => {
     const { label } = hit
     const raw = Math.max(hit.raw, (hit.hpRawRatio ?? 0) * (ledger.remainingHp ?? boss.hp * scenario.hp / 100))
     const activeElement = elements.activeAt(frame)
@@ -858,17 +861,19 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
       : weakness ? ledger.weakerType(raw, elements.defenseLoss, elements.resistanceLossAt(frame), hit, penetration, frame) : hit.type
     if (raw <= 0 && hit.injury?.basis === 'flat') {
       applyInjury(frame, hit.injury.kind, hit.injury.ratio * weight)
-      return false
+      return 0
     }
     if (raw <= 0 && hit.injury?.basis === 'attack' && hit.flatInjury) {
       applyInjury(frame, hit.injury.kind, hit.injury.ratio * attackAt(frame) * weight)
-      return false
+      return 0
     }
-    if (hit.noSource) return add(frame, label, type, raw, weight, hit.damageMultiplier ?? 1, hit, true) > 0
+    if (hit.noSource) return add(frame, label, type, raw, weight, hit.damageMultiplier ?? 1, hit, true).validWeight
     const burstBonus = hit.skillHit && elementSkill.burstBonus?.kind === activeElement ? elementSkill.burstBonus : undefined
     const multiplier = multiplierAt(frame, hit.skillHit)
-    const applied = add(frame, label, type, raw, weight, multiplier * (hit.damageMultiplier ?? 1), hit, false, useGear, penetration)
-    if (!applied) return false
+    const { applied, validWeight } = add(frame, label, type, raw, weight, multiplier * (hit.damageMultiplier ?? 1), hit, false, useGear, penetration)
+    if (!validWeight) return 0
+    // 依赖造成伤害的效果只由未作废的分支触发。
+    weight = validWeight
     if (hit.coldFrames) core.applyCold(frame, hit.coldFrames)
     if (useGear) {
       gearModel.applyPalsy(weight)
@@ -877,7 +882,7 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
         for (let count = 0; count < extra.count; count += 1) {
           const damage = add(frame, extra.label, extra.type, extraRaw, weight, multiplier, undefined, false, false,
             gearModel.penetrationAt(frame))
-          applyDamageInjuries(frame, extra.type, damage, weight, hit.skillHit)
+          applyDamageInjuries(frame, extra.type, damage.applied, damage.validWeight, hit.skillHit)
         }
       }
     }
@@ -901,10 +906,10 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
     }
     if (arcaneActive) {
       const arcane = add(frame, '奥术附伤', '法术', attackAt(frame) * arcaneScale, weight, multiplier)
-      applyDamageInjuries(frame, '法术', arcane, weight)
-      if (arcane > 0) applyIberia(frame, weight)
+      applyDamageInjuries(frame, '法术', arcane.applied, arcane.validWeight)
+      if (arcane.validWeight) applyIberia(frame, arcane.validWeight)
     }
-    return true
+    return weight
   }
 
   const schedulesNormalAttacks = !talulah && !timeline && !lemuenAiming && basicAttack?.canAttack !== false
@@ -915,8 +920,14 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
       for (const frame of wisdelRounds) scheduleAttackStart(frame)
     } else scheduleAttackStart(frames)
   }
-  for (const { frame, scale, snapshotFrame = frame, attackBonus: extra = 0, flatRaw = 0, ...hit } of timeline?.hits ?? []) {
-    scheduleHit(frame, { ...hit, raw: (attackAt(snapshotFrame, hit.skillHit) + baseAttackAt(snapshotFrame) * extra) * scale + flatRaw })
+  for (const { frame, scale, snapshotFrame = frame, attackBonus: extra = 0, flatRaw = 0, attackVariants, ...hit } of timeline?.hits ?? []) {
+    const attack = attackAt(snapshotFrame, hit.skillHit)
+    const base = baseAttackAt(snapshotFrame)
+    const rawOutcomes = attackVariants?.map(variant => ({
+      raw: (attack + base * (variant.attackBonus ?? extra)) * variant.scale + flatRaw, chance: variant.chance,
+    }))
+    const raw = rawOutcomes?.reduce((sum, variant) => sum + variant.raw * variant.chance, 0) ?? (attack + base * extra) * scale + flatRaw
+    scheduleHit(frame, { ...hit, raw, rawOutcomes })
   }
   for (const { frame, ...bondHit } of core.periodicHits(lastFrame, attackAt, boss)) {
     scheduleHit(frame, { bondHit })
@@ -1073,7 +1084,7 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
       hit = { ...hit, raw: attackAt(frame, true) * morphs.castScale(), skillHit: true }
     }
     const applied = action === 'token'
-      ? add(frame, hit.label, hit.type, hit.raw, 1, 1, hit) > 0 : damageSegment(frame, hit)
+      ? add(frame, hit.label, hit.type, hit.raw, 1, 1, hit).validWeight : damageSegment(frame, hit)
     if (!applied) return
     if (action === 'token') morphs.tokenHit()
     if (action === 'cast' || action === 'attack') {
@@ -1154,8 +1165,9 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
       if (!logos) return
       const attack = attackAt(frame)
       const element = logos.echoElementScale && elements.activeAt(frame) === 'necrosis'
-      if (damageSegment(frame, { label: '语汇演化 · 法术（期望）', type: '法术', raw: attack * logos.echoScale }, logos.echoChance) && element) {
-        damageSegment(frame, { label: '语汇演化 · 元素（期望）', type: '元素', raw: attack * logos.echoElementScale }, logos.echoChance)
+      const weight = damageSegment(frame, { label: '语汇演化 · 法术（期望）', type: '法术', raw: attack * logos.echoScale }, logos.echoChance)
+      if (weight && element) {
+        damageSegment(frame, { label: '语汇演化 · 元素（期望）', type: '元素', raw: attack * logos.echoElementScale }, weight)
       }
       return
     }
@@ -1165,10 +1177,11 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
     }
     const { label, wisdelEvent, convertsDuringBurn } = hit
     const damage = convertsDuringBurn && elements.activeAt(frame) === 'burn' ? { ...hit, label: `${label} · 元素`, type: '元素' as const } : hit
-    if (!damageSegment(frame, damage, damage.weight) || !wisdelTalent) return
-    if (wisdelEvent === 'mark') markProbability = 1
+    const weight = damageSegment(frame, damage, damage.weight)
+    if (!weight || !wisdelTalent) return
+    if (wisdelEvent === 'mark') markProbability += (1 - markProbability) * weight
     if (wisdelEvent === 'aftershock' && markProbability > 0) {
-      const explosionProbability = markProbability * explosionChance
+      const explosionProbability = markProbability * explosionChance * weight
       markProbability -= explosionProbability
       damageSegment(frame, {
         label: wisdel === 'S3' ? '残影爆炸' : '残影爆炸（期望）', type: '物理', raw: attackAt(frame) * wisdelTalent.explosionScale,
@@ -1217,7 +1230,7 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
   const window = (finished === undefined ? timeline?.expectedLastFrame ?? lastFrame : Math.max(1, finished)) / bossFps
   if (points.at(-1)?.time !== window) points.push({ time: window, total })
   return {
-    dps: total / window, total, window, shots, frames, speed, attack, phaseReduction,
+    dps: total / window, total, window, shots, frames, speed, attack, phaseReduction, overLimitHits: ledger.overLimitHits,
     ...(tocka && tockaStart !== undefined && tockaStart < lastFrame ? { tockaStartSeconds: tockaStart / bossFps } : {}),
     windowStart: startsWithRecovery ? '部署起算' : lemuenAiming ? '瞄准窗口' : opensWithSkill ? '开技起算' : '观察窗口',
     ...(talulah ? { waveIntervals: talulahWaveIntervals } : {}),

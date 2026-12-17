@@ -5,6 +5,8 @@ export type TimelineDamage = {
   weight?: number
   coldFrames?: number
   proc?: RawDamageProc
+  // 与攻击倍率不同，这类概率增伤在防抗结算后生效。
+  multiplierProc?: RawDamageProc | (() => RawDamageProc)
   skillHit?: boolean
   injury?: { kind: ElementKind; ratio: number; basis: 'attack' | 'dealt' | 'flat' }
   bonusDuringBurst?: { kind: ElementKind; scale: number }
@@ -26,6 +28,7 @@ export type TimelineHit = TimelineDamage & {
   label: string
   type: DamageType
   scale: number
+  attackVariants?: { scale: number; attackBonus?: number; chance: number }[]
   flatRaw?: number
   snapshotFrame?: number
   attackBonus?: number

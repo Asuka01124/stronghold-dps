@@ -46,9 +46,9 @@ export function sampleSwiftBattle(run: (roll: SwiftRoll) => Result, fps: number)
   const rows = new Map<string, DamageRow>()
   const events = new Map<string, DamageEvent[]>()
   const numeric = ['raw', 'afterMitigation', 'multiplier', 'fragility', 'artsVulnerability', 'moduleArtsVulnerability',
-    'fixedDefenseIgnore', 'fixedResPenetration', 'damage'] as const
+    'fixedDefenseIgnore', 'fixedResPenetration', 'damage', 'overLimitChance', 'overLimitDamage'] as const
   let first: Result | undefined
-  let shots = 0, skillUses = 0
+  let shots = 0, skillUses = 0, overLimitHits = 0
   let phaseReduction = false
   for (let trial = 0; trial < samples; trial++) {
     let decision = 0
@@ -59,6 +59,7 @@ export function sampleSwiftBattle(run: (roll: SwiftRoll) => Result, fps: number)
     first ??= result
     shots += result.shots / samples
     skillUses += (result.skillUses ?? 0) / samples
+    overLimitHits += result.overLimitHits / samples
     phaseReduction ||= result.phaseReduction
     for (const row of result.rows) {
       const key = `${row.type}/${row.label}`
@@ -103,6 +104,6 @@ export function sampleSwiftBattle(run: (roll: SwiftRoll) => Result, fps: number)
     else points.push({ time, total })
   }
   if (points.at(-1)?.time !== base.window) points.push({ time: base.window, total })
-  return { ...base, total, dps: total / base.window, shots, skillUses, phaseReduction, swiftSampled: true,
+  return { ...base, total, dps: total / base.window, shots, skillUses, phaseReduction, overLimitHits, swiftSampled: true,
     rows: [...rows.values()], points, damageEvents, elementalBursts: [] }
 }

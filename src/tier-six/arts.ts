@@ -110,7 +110,7 @@ export const reed: Rule = c => {
     times = times.filter(time => frame - time < expiry)
     times.push(frame)
     const chance = always ? 1 : 1 - (1 - mark) ** times.length
-    return { scale, damageMultiplier: artsScale * (1 + chance * (markDamage - 1)) }
+    return { scale, damageMultiplier: artsScale, multiplierProc: { chance, scale: markDamage } }
   }
   if (skill.code === 'S2') {
     if (c.tier === 5) {
@@ -120,22 +120,22 @@ export const reed: Rule = c => {
       const hitModifier = (frame: number) => () => {
         times = times.filter(time => frame - time < expiry)
         times.push(frame)
-        return moduleScale * (1 + (1 - (1 - mark) ** times.length) * (markDamage - 1))
+        return { chance: 1 - (1 - mark) ** times.length, scale: markDamage }
       }
       const pulses = target.airborne ? [] : Array.from({ length: fireballs }, (_, i) => {
         const delay = i * 0.25
         return [0, ...intervals(skill.duration, p.cooldown)].map(time => time + delay)
           .filter(time => time < skill.duration)
           .flatMap(time => Array.from({ length: carriers }, () => ({
-            ...pulse(c, time, p.atk_scale, '法术', '枯荣共息 · 火球'), damageAtHp: hitModifier(Math.round(time * fps)),
+            ...pulse(c, time, p.atk_scale, '法术', '枯荣共息 · 火球'), damageMultiplier: moduleScale, multiplierProc: hitModifier(Math.round(time * fps)),
           })))
       }).flat()
-      return { ...base, pulses, shot: frame => [{ scale: 1, damageAtHp: hitModifier(frame) }] }
+      return { ...base, pulses, shot: frame => [{ scale: 1, damageMultiplier: moduleScale, multiplierProc: hitModifier(frame) }] }
     }
     const carriers = conditions.sixCompanion ? 2 : 1
     const pulses = target.airborne ? [] : [0, p.cooldown, p.cooldown * 2].flatMap(time => {
       const damage = markedShot(Math.round(time * fps), p.atk_scale)
-      return Array.from({ length: carriers }, () => ({ ...pulse(c, time, damage.scale, '法术', '火球'), damageMultiplier: damage.damageMultiplier }))
+      return Array.from({ length: carriers }, () => ({ ...pulse(c, time, damage.scale, '法术', '火球'), ...damage }))
     })
     return { ...base, pulses, shot: frame => [markedShot(frame, 1)] }
   }
@@ -525,18 +525,22 @@ export const floatCaster: Rule = c => {
     resistanceIgnore: Number(talent(c, '2')?.magic_resist_penetrate_fixed ?? 0),
     shot: () => {
       let regular = 0, exploded = 0
+      const attackVariants = c.target.kind === 'boss' ? new Map<number, number>() : undefined
       const next = Array.from({ length: Math.min(cap + 1, probabilities.length + 1) }, () => 0)
       for (const [step, weight] of probabilities.entries()) {
         const chance = Math.min(1, Number(t?.['attack@prob'] ?? 0) * (step + 1))
         exploded += weight * chance
-        regular += weight * Math.min(max, initial + ramp * step)
+        const scale = Math.min(max, initial + ramp * step)
+        regular += weight * scale
+        if (attackVariants && weight) attackVariants.set(scale, (attackVariants.get(scale) ?? 0) + weight)
         next[0] += weight * chance
         next[Math.min(cap, step + 1)] += weight * (1 - chance)
       }
       probabilities = next
       return [
         ...(c.skill.code === 'S3' ? [] : hits(1)),
-        { scale: regular, weight: count, label: '浮游单元 · 期望' },
+        { scale: regular, weight: count, label: '浮游单元 · 期望',
+          attackVariants: attackVariants && Array.from(attackVariants, ([scale, chance]) => ({ scale, chance })) },
         { scale: Number(t?.['attack@atk_scale_2'] ?? 0), weight: exploded * count, label: '浮游单元 · 自爆期望' },
       ]
     },

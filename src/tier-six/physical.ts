@@ -104,14 +104,16 @@ export const hoshiguma: Rule = c => {
   const incoming = c.conditions.sixIncomingInterval
   const duration = c.skill.duration > 0 ? c.skill.duration : 30
   const t = talent(c, '1')
-  const bonusAt = (seconds: number) => {
-    if (!incoming || !t?.atk) return 0
+  const bonusAt = (seconds: number, scale: number) => {
+    if (!incoming || !t?.atk) return {}
     const events = Math.floor(seconds / incoming) - Math.max(0, Math.floor((seconds - Number(t.duration)) / incoming))
-    return Number(t.atk) * (1 - (1 - Number(t.prob ?? 0)) ** events)
+    const chance = 1 - (1 - Number(t.prob ?? 0)) ** events
+    if (c.target.kind !== 'boss') return { attackBonus: Number(t.atk) * chance }
+    return { attackVariants: [{ scale, chance: 1 - chance }, { scale, chance, attackBonus: Number(t.atk) }] }
   }
-  return { duration, shot: frame => [{ scale: 1, attackBonus: bonusAt(frame / c.fps) }],
+  return { duration, shot: frame => [{ scale: 1, ...bonusAt(frame / c.fps, 1) }],
     pulses: c.skill.code === 'S2' ? intervals(duration, incoming).map(time => ({
-      ...pulse(c, time, c.skill.params.atk_scale, '物理', '荆棘 · 反伤'), attackBonus: bonusAt(time),
+      ...pulse(c, time, c.skill.params.atk_scale, '物理', '荆棘 · 反伤'), ...bonusAt(time, c.skill.params.atk_scale),
     })) : [],
   }
 }
@@ -626,13 +628,13 @@ export const chongyue: Rule = c => {
       if (charged) {
         if (s3) castCount++
         const count = s3 && castCount > p.cast_cnt ? 2 : s1 && c.conditions.sixSpecial ? p.times : 1
-        return hits(p.atk_scale, count, { scale: p.atk_scale, damageMultiplier: 1 + (1 - (1 - chance) ** trials.length) * (damage - 1) })
+        return hits(p.atk_scale, count, { scale: p.atk_scale, multiplierProc: { chance: 1 - (1 - chance) ** trials.length, scale: damage } })
       }
       const count = s3 && castCount >= p.cast_cnt ? 2 : 1
       const attacks = []
       for (let i = 0; i < count; i++) {
         trials.push(frame)
-        attacks.push({ scale: 1, damageMultiplier: 1 + (1 - (1 - chance) ** trials.length) * (damage - 1) })
+        attacks.push({ scale: 1, multiplierProc: { chance: 1 - (1 - chance) ** trials.length, scale: damage } })
       }
       return attacks
     },

@@ -288,8 +288,10 @@ const hoederer: Rule = c => {
       recent = recent.filter(previous => time - previous < p['attack@stun'])
       const chance = hasControl ? 1 : mayStun ? 1 - (1 - p['attack@buff_prob']) ** recent.length : 0
       recent.push(time)
-      const scale = value(t, 'atk_scale_2', 1) + (value(t, 'atk_scale', 1) - value(t, 'atk_scale_2', 1)) * chance
-      return [{ scale, damageMultiplier: damage }]
+      const normal = value(t, 'atk_scale_2', 1), enhanced = value(t, 'atk_scale', 1)
+      const attackVariants = c.target.kind === 'boss' && chance > 0 && chance < 1
+        ? [{ scale: normal, chance: 1 - chance }, { scale: enhanced, chance }] : undefined
+      return [{ scale: normal + (enhanced - normal) * chance, attackVariants, damageMultiplier: damage }]
     },
     afterAttacks: () => intervals(c.skill.duration, 1).filter(time => !c.target.airborne && time > markedAt)
       .map(time => ({ ...pulse(c, time, 0, '真实', '死境硝烟 · 持续伤害'), flatRaw: p['attack@damage'] })),

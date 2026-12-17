@@ -579,13 +579,20 @@ thead th, tbody td:nth-child(2) { color: var(--muted); }
 #damage-summary-table th:nth-child(4) { width: 7em; }
 #damage-summary-table :is(th, td) { overflow-wrap: anywhere; }
 .result-note { margin-top: 9px; }
+#damage-limit-note { display: flex; align-items: center; gap: 6px; }
+#damage-limit-note svg { flex: none; width: 15px; height: 15px; }
+#damage-limit-note, .damage-event-scroll small.damage-limit { color: #985615; }
+.damage-limit { cursor: help; }
+.damage-limit s { white-space: nowrap; }
 #damage-events { margin-block-start: 8px; }
 .damage-event-scroll { max-height: min(24rem, 65vh); overflow: auto; }
 .damage-event-scroll thead { position: sticky; top: 0; background: white; }
 .damage-event-scroll :is(th, td) { padding-inline: 4px; }
 .damage-event-scroll :is(td:first-child, th:nth-child(2)) { text-align: left; }
+.damage-event-scroll th:nth-child(2) { min-width: calc(2em + 8px); }
 .damage-event-scroll td:first-child { white-space: nowrap; }
 .damage-event-scroll small { display: block; color: var(--muted); font-size: var(--font-small); }
+.damage-event-scroll th small span::before { content: " · "; }
 .blocked-option { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
 .blocked-option input { width: 16px; height: 16px; margin: 0; accent-color: #333; cursor: pointer; }
 .comparison { margin: 0 0 var(--section-gap); }
@@ -890,10 +897,20 @@ thead th, tbody td:nth-child(2) { color: var(--muted); }
   :root { --page-padding: 16px; }
 }
 @media (max-width: 480px) {
+  .damage-limit s { display: block; }
+  .damage-event-scroll th small span { display: block; }
+  .damage-event-scroll th small span::before { content: none; }
   .header-actions { grid-template-columns: minmax(0,1fr) max-content; row-gap: 2px; }
   .header-nav { grid-column: 1 / -1; }
   .header-actions > .header-action { grid-row: 2; }
   .header-action { width: 100%; min-width: 0; padding-inline: 6px; justify-content: center; font-size: var(--font-base); }
+}
+@media (max-width: 425px) {
+  .damage-event-scroll table { font-size: var(--font-small); }
+  .damage-event-scroll :is(th, td) { padding-inline: 2px; }
+  .damage-event-scroll tr > :first-child { padding-inline-start: 0; }
+  .damage-event-scroll tr > :last-child { padding-inline-end: 0; }
+  .damage-event-scroll th:nth-child(2) { min-width: calc(2em + 4px); }
 }
 @keyframes notice-spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: no-preference) {

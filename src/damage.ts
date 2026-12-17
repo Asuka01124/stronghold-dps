@@ -2,7 +2,9 @@ import type { Target } from './catalog'
 import type { TimelineDamage, TimelineHit } from './skill-timeline'
 
 export type DamageType = '物理' | '法术' | '真实' | '元素'
+export const bossDamageLimit = 300_000
 export type RawDamageProc = { chance: number; scale: number }
+export type RawDamageOutcome = { raw: number; chance: number }
 export type ConditionalPenetration = { chance: number; defense: number; resistance: number }
 export type HitModifiers = Pick<TimelineHit,
   'defenseIgnore' | 'defenseIgnoreChance' | 'fixedDefenseIgnore' | 'damageMultiplier' | 'defenseReduction' | 'resistanceReduction'>
@@ -13,14 +15,15 @@ export type DamageEvent = {
   moduleArtsVulnerability: number; fixedDefenseIgnore: number
   fixedResPenetration: number
   damage: number; applied: number; remainingHp: number | null
+  overLimitChance: number; overLimitDamage: number
 }
 
-function physicalDamage(raw: number, defense: number, preciseIgnore: number, hit?: HitModifiers) {
+function physicalDamage(raw: number, defense: number, preciseIgnore: number, hit?: HitModifiers,
+  chance = hit?.defenseIgnoreChance ?? 1) {
   const reduced = defense * (1 - (hit?.defenseReduction ?? 0)) - (hit?.fixedDefenseIgnore ?? 0)
   const damageAt = (ignore: number) => Math.max(raw * 0.05, raw - Math.max(0, reduced * Math.max(0, 1 - ignore)))
   const normal = damageAt(preciseIgnore)
   const skillIgnore = hit?.defenseIgnore ?? 0
-  const chance = hit?.defenseIgnoreChance ?? 1
   return skillIgnore ? normal * (1 - chance) + damageAt(preciseIgnore + skillIgnore) * chance : normal
 }
 
@@ -36,6 +39,7 @@ export function createDamageLedger(config: {
   const initialHp = target.hp * config.hp / 100
   let remaining = initialHp
   let total = 0
+  let overLimitHits = 0
   let phaseReduction = false
   let resistanceLoss = 0
   const records = new Map<string, DamageRow>()
@@ -54,39 +58,30 @@ export function createDamageLedger(config: {
     return raw * Math.max(0.05, 1 - effective / 100)
   }
 
-  function apply({ frame, label, type, raw, multiplier, weight = 1, additionalResistanceLoss = 0, additionalDefenseLoss = 0,
+  function applyEvent({ frame, label, type, raw, multiplier, weight = 1, additionalResistanceLoss = 0, additionalDefenseLoss = 0,
     extraResPenetration = 0, independentAttack = false, flatArtsAttack = 0, hit, proc, gearProcs = [], penetration,
-    targetFragility = 0, damageAtHp, transfer }: {
+    targetFragility = 0, damageAtHp, transfer, rawOutcomes = [{ raw, chance: 1 }], multiplierProc }: {
     frame: number; label: string; type: DamageType; raw: number; multiplier: number
     weight?: number; additionalResistanceLoss?: number; additionalDefenseLoss?: number; hit?: HitModifiers; proc?: RawDamageProc
     extraResPenetration?: number; independentAttack?: boolean; flatArtsAttack?: number
-    gearProcs?: RawDamageProc[]; penetration?: ConditionalPenetration
-  } & Pick<TimelineDamage, 'targetFragility' | 'damageAtHp' | 'transfer'>) {
+    gearProcs?: RawDamageProc[]; penetration?: ConditionalPenetration; rawOutcomes?: RawDamageOutcome[]
+  } & Pick<TimelineDamage, 'targetFragility' | 'damageAtHp' | 'transfer' | 'multiplierProc'>): DamageEvent | undefined {
     const addition = type === '法术' ? flatArtsAttack : 0
-    if (raw + addition <= 0 || weight <= 0 || (trackHp && remaining <= 0)) return 0
-    if (transfer && transfer.remaining <= 0) return 0
+    if (raw + addition <= 0 || weight <= 0 || (trackHp && remaining <= 0)) return
+    if (transfer && transfer.remaining <= 0) return
     const fixedResPenetration = independentAttack ? 0 : config.fixedResPenetration + extraResPenetration
-    const mitigate = (amount: number, extra?: ConditionalPenetration) => type === '物理'
+    const mitigate = (amount: number, extra?: ConditionalPenetration, ignoreChance?: number) => type === '物理'
       ? physicalDamage(amount, defenseAt(frame, additionalDefenseLoss),
-        independentAttack ? 0 : config.defenseIgnore + (extra?.defense ?? 0), hit)
+        independentAttack ? 0 : config.defenseIgnore + (extra?.defense ?? 0), hit, ignoreChance)
       : type === '法术' ? mitigatedArts(frame, amount, additionalResistanceLoss, fixedResPenetration, independentAttack,
         extra?.resistance, hit?.resistanceReduction)
       : type === '元素' ? amount * Math.max(0, 1 - (target.epDamageResistance ?? 0) / 100) : amount
-    let rawOutcomes = [{ raw, chance: 1 }]
     for (const boost of proc ? [proc, ...gearProcs] : gearProcs) {
       if (boost.chance > 0) rawOutcomes = rawOutcomes.flatMap(outcome => [
         { raw: outcome.raw, chance: outcome.chance * (1 - boost.chance) },
         { raw: outcome.raw * boost.scale, chance: outcome.chance * boost.chance },
       ])
     }
-    const outcomes = rawOutcomes.flatMap(({ raw, chance }) => {
-      const amount = raw + addition
-      return penetration && penetration.chance > 0 && (type === '物理' || type === '法术') ? [
-        { amount, chance: chance * (1 - penetration.chance), mitigated: mitigate(amount) },
-        { amount, chance: chance * penetration.chance, mitigated: mitigate(amount, penetration) },
-      ] : [{ amount, chance, mitigated: mitigate(amount) }]
-    })
-    const afterMitigation = outcomes.reduce((sum, outcome) => sum + outcome.mitigated * outcome.chance, 0)
     const moduleArtsVulnerability = type === '法术' ? config.magicVulnerability : 1
     const fragility = transfer || type === '元素' ? 0 : Math.max(targetFragility, config.bondFragility, config.supportFragilityAt?.(frame) ?? 0)
     const artsVulnerability = type === '法术' ? config.supportArtsVulnerabilityAt?.(frame) ?? 0 : 0
@@ -97,11 +92,49 @@ export function createDamageLedger(config: {
       ? Math.min(transfer.remaining, Math.max(attack * transfer.minScale, amount))
       : amount * moduleArtsVulnerability * multiplier * hpFactor * (1 + fragility)
       * (1 + artsVulnerability) * (reduced ? 0.5 : 1)
-    const damage = transfer
-      ? outcomes.reduce((sum, outcome) => sum + finalDamage(outcome.mitigated, outcome.amount) * outcome.chance, 0)
-      : finalDamage(afterMitigation, raw)
-    const applied = (trackHp ? outcomes.reduce((sum, outcome) => sum
-      + Math.min(finalDamage(outcome.mitigated, outcome.amount), remaining) * outcome.chance, 0) : damage) * weight
+    const boost = typeof multiplierProc === 'function' ? multiplierProc() : multiplierProc
+    const expectedBoost = boost ? 1 + boost.chance * (boost.scale - 1) : 1
+    let expectedRaw = 0, afterMitigation = 0, damage = 0, applied = 0
+    let overLimitChance = 0, overLimitDamage = 0
+
+    // 领袖按单段最终伤害判定。先作废超限分支，再截取剩余生命，最后乘命中权重。
+    function settle(value: number, chance: number) {
+      if (target.kind === 'boss' && value > bossDamageLimit) {
+        overLimitChance += chance
+        overLimitDamage += value * chance
+        return
+      }
+      damage += value * chance
+      applied += (trackHp ? Math.min(value, remaining) : value) * chance
+    }
+    function resolve(amount: number, chance: number, extra?: ConditionalPenetration, ignoreChance?: number) {
+      if (!chance) return
+      const mitigated = mitigate(amount, extra, ignoreChance)
+      afterMitigation += mitigated * chance
+      const value = finalDamage(mitigated, amount)
+      if (target.kind === 'boss' && boost) {
+        settle(value, chance * (1 - boost.chance))
+        settle(value * boost.scale, chance * boost.chance)
+      } else settle(value * expectedBoost, chance)
+    }
+    function resolveDefense(amount: number, chance: number, extra?: ConditionalPenetration) {
+      const ignore = hit?.defenseIgnoreChance ?? 1
+      if (target.kind === 'boss' && type === '物理' && hit?.defenseIgnore && ignore > 0 && ignore < 1) {
+        resolve(amount, chance * (1 - ignore), extra, 0)
+        resolve(amount, chance * ignore, extra, 1)
+      } else resolve(amount, chance, extra)
+    }
+    for (const outcome of rawOutcomes) {
+      const amount = outcome.raw + addition
+      expectedRaw += amount * outcome.chance
+      if (penetration && penetration.chance > 0 && (type === '物理' || type === '法术')) {
+        resolveDefense(amount, outcome.chance * (1 - penetration.chance))
+        resolveDefense(amount, outcome.chance * penetration.chance, penetration)
+      } else resolveDefense(amount, outcome.chance)
+    }
+    applied = trackHp ? Math.min(remaining, applied * weight) : applied * weight
+    overLimitChance = Math.min(1, overLimitChance)
+    overLimitHits += overLimitChance * weight
     if (transfer) {
       transfer.remaining = Math.max(0, transfer.remaining - damage * weight)
       type = '真实'
@@ -114,18 +147,20 @@ export function createDamageLedger(config: {
     total += applied
     if (trackHp) remaining -= applied
     const stacking = config.stackingResistanceLoss
-    if (stacking && type !== '元素') resistanceLoss = Math.min(stacking.cap, resistanceLoss + stacking.step * weight)
-    const expectedRaw = outcomes.reduce((sum, outcome) => sum + outcome.amount * outcome.chance, 0)
-    events.push({ frame, label, type, raw: expectedRaw, weight, afterMitigation, multiplier: multiplier * hpFactor,
+    if (stacking && type !== '元素') resistanceLoss = Math.min(stacking.cap, resistanceLoss + stacking.step * weight * (1 - overLimitChance))
+    const expectedMultiplier = multiplier * hpFactor * expectedBoost
+    const event = { frame, label, type, raw: expectedRaw, weight, afterMitigation, multiplier: expectedMultiplier,
       fragility, artsVulnerability, moduleArtsVulnerability,
       fixedDefenseIgnore: type === '物理' ? hit?.fixedDefenseIgnore ?? 0 : 0,
       fixedResPenetration: type === '法术' ? fixedResPenetration : 0,
-      phaseReduction: reduced, damage, applied, remainingHp: trackHp ? remaining : null })
-    return applied
+      phaseReduction: reduced, damage, applied, overLimitChance, overLimitDamage, remainingHp: trackHp ? remaining : null }
+    events.push(event)
+    return event
   }
 
   return {
-    apply, events,
+    applyEvent, events,
+    apply: (input: Parameters<typeof applyEvent>[0]) => applyEvent(input)?.applied ?? 0,
     weakerType(raw: number, defenseLoss: number, resistanceLoss: number, hit: HitModifiers, penetration?: ConditionalPenetration, frame = 0): DamageType {
       const chance = penetration?.chance ?? 0
       const physical = (extra = 0) => physicalDamage(raw, defenseAt(frame, defenseLoss), config.defenseIgnore + extra, hit)
@@ -136,6 +171,7 @@ export function createDamageLedger(config: {
     get defeated() { return trackHp && remaining <= 0 },
     get remainingHp() { return trackHp ? remaining : null },
     get total() { return total },
+    get overLimitHits() { return overLimitHits },
     get phaseReduction() { return phaseReduction },
     get rows() { return Array.from(records.values()) },
   }

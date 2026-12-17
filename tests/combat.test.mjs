@@ -19,7 +19,8 @@ test('使用基线领袖血量时，完整输出与 42 个快照逐项一致', a
   for (const [name, config] of scenarios) {
     const result = legacyCalculator.calculate(config)
     // 旧快照覆盖计算结果。对比表显示的窗口起点有独立测试。
-    const { windowStart: _windowStart, ...legacyResult } = result
+    const { windowStart: _windowStart, overLimitHits, ...legacyResult } = result
+    assert.equal(overLimitHits, 0, name)
     assert.equal(resultDigest(legacyResult), baseline[name], name)
     closeTo(result.damageEvents.reduce((sum, hit) => sum + hit.applied, 0), result.total)
     assert.ok(result.damageEvents.every((hit, i, events) => !i || hit.frame >= events[i - 1].frame), name)
