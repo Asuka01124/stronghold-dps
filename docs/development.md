@@ -36,11 +36,13 @@
 2. 在原项目所属的腾讯云 Makers 工作空间[创建专用令牌](https://cloud.tencent.com/document/product/1552/127422)，保存到该环境的 Secrets，名称为 `EDGEONE_API_TOKEN`。到期前替换该密钥。不要把令牌写入源码、Variables 或前端环境变量。
 3. 在仓库 Actions → Variables 设置 `EDGEONE_URL` 为站点完整地址、`VITE_SHARE_API_BASE` 为 Worker 源地址，再将 `EDGEONE_PROJECT_NAME` 设为现有的直接上传项目名。留空项目名会跳过腾讯云构建和发布。工作流使用 `overseas` 区域，即全球可用区（不含中国大陆）。
 
-**项目查询超时**
+**上传前的请求超时**
 
-CI 在 EdgeOne CLI 进程中对 `DescribePagesProjects` 请求单独处理 HTTP 408、429 和 5xx。每次发布最多额外重试 5 次，依次等待 5、10、20、40、80 秒。上传文件、创建部署和 HTTP 401、403 都不会触发这层重试。
+CI 查询项目（`DescribePagesProjects`）遇到 HTTP 408、429 或 5xx 时自动重试。获取临时上传凭证（`DescribePagesCosTempToken`）仅在收到 [HTTP 522 回源建连超时](https://cloud.tencent.com/document/product/1552/112498) 时重试。两个步骤合计最多额外重试 5 次，依次等待 5、10、20、40、80 秒。HTTP 401、403 不触发重试。
 
-CLI 1.7.8 在验证接口超时时也可能提示令牌无效。先看同一次运行中有无项目查询超时警告。若持续出现 522，可将失败时间和日志中的 `EO-LOG-UUID` 提供给腾讯云排查。升级 CLI 时应复核查询方法、接口地址和预加载脚本是否仍然适用。
+这层重试不会重复上传文件或创建部署。如果 `CreatePagesDeployment` 超时，先在腾讯云控制台核对生产环境的部署记录，确认没有创建新部署且提交仍是 `main` 最新版本后，再从 GitHub Actions 重跑失败任务。
+
+CLI 1.7.8 在验证接口超时时也可能提示令牌无效。先看同一次运行中有无项目查询超时警告。若持续出现 522，可将失败时间和日志中的 `EO-LOG-UUID` 提供给腾讯云排查。升级 CLI 时应复核请求方法、接口地址和预加载脚本是否仍然适用。
 
 **从本地手动发布**
 

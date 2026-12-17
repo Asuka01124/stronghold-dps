@@ -90,9 +90,9 @@ jobs:
             grep -q 'function onRequest(' "dist-edgeone/edge-functions/$route/[[default]].js"
           done
           npm install --prefix "$RUNNER_TEMP/edgeone-cli" --no-audit --no-fund --ignore-scripts edgeone@1.7.8
-      - name: 准备 EdgeOne 项目查询重试
+      - name: 配置 EdgeOne 上传前的请求重试
         run: |
-          # CLI 1.7.8 会把接口验证阶段的 522 也报告为令牌无效。只重试只读查询，绝不重跑整个部署。
+          # CLI 1.7.8 可能把验证阶段的 522 报告为令牌无效。只重试上传前的指定请求。
           cat > "$RUNNER_TEMP/edgeone-retry.mjs" <<'JS'
           import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -101,21 +101,25 @@ jobs:
           const request = globalThis.fetch
           let retries = 0
 
-          function isProjectQuery(url, init) {
-            if (!endpoints.has(url) || init?.method !== 'POST' || typeof init.body !== 'string') return false
-            try { return JSON.parse(init.body)?.Action === 'DescribePagesProjects' }
-            catch { return false }
+          function apiAction(url, init) {
+            if (!endpoints.has(url) || init?.method !== 'POST' || typeof init.body !== 'string') return
+            try { return JSON.parse(init.body)?.Action }
+            catch { return undefined }
           }
 
           globalThis.fetch = async (url, init) => {
-            if (!isProjectQuery(url, init)) return request(url, init)
+            const action = apiAction(url, init)
+            if (action !== 'DescribePagesProjects' && action !== 'DescribePagesCosTempToken') return request(url, init)
             for (;;) {
               const response = await request(url, init)
               const { status } = response
-              if (status !== 408 && status !== 429 && status < 500) return response
+              // 临时上传凭证仅在 EdgeOne 回源建连超时（522）时重新请求。
+              const projectQuery = action === 'DescribePagesProjects'
+              const retry = projectQuery ? status === 408 || status === 429 || status >= 500 : status === 522
+              if (!retry) return response
               const id = response.headers.get('eo-log-uuid')
               const trace = id && /^[a-zA-Z0-9-]{1,64}$/.test(id) ? '，EO-LOG-UUID ' + id : ''
-              const message = 'EdgeOne 项目查询返回 HTTP ' + status + trace
+              const message = 'EdgeOne ' + action + ' 返回 HTTP ' + status + trace
               if (retries === delays.length) {
                 console.warn('::warning::' + message + '，已用完本次发布的重试次数')
                 return response
