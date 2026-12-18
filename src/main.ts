@@ -100,7 +100,10 @@ app.innerHTML = `
             <input id="import-code" type="text" placeholder="粘贴 16 位方案码" aria-label="导入方案码" aria-describedby="import-error"
               autocomplete="off" spellcheck="false" autocapitalize="off">
           </label>
-          <button class="share-import-submit" id="import-submit" type="submit" disabled><span id="import-submit-label">导入</span>${icon('arrowRight')}</button>
+          <button class="share-import-submit" id="import-submit" type="submit" disabled>
+            <span>导入${icon('arrowRight')}</span>
+            <span>查询中</span>
+          </button>
         </form>
         <p class="share-error" id="import-error" role="status"></p>
         <div class="share-preview" id="import-preview" hidden>
@@ -291,7 +294,7 @@ allowMotion.addEventListener('change', () => {
     moduleExitAnimation?.cancel()
     document.getElementById('operator-parameters')?.getAnimations().forEach(animation => animation.cancel())
     finishComparisonFold()
-    renderResult()
+    if (lastOutputKey !== undefined) renderResult()
   }
 })
 type FieldChoice = { id: string; name: string; code?: string; detail?: string }
@@ -1584,6 +1587,7 @@ function collapseModuleField(field: HTMLElement, height: number, marginBlockStar
 }
 
 function refresh({ animateModuleExit = false } = {}) {
+  calculatorPanel.removeAttribute('aria-busy')
   moduleExitAnimation?.cancel()
   const previousParameters = document.getElementById('operator-parameters')
   const switchingPlan = previousParameters !== null && previousParameters.dataset.plan !== String(state.editing)
@@ -1880,6 +1884,8 @@ function openPicker(button: HTMLButtonElement, view?: PickerView) {
   openPickers.set(key, picker)
   renderPickerFilter(picker)
   button.setAttribute('aria-expanded', 'true')
+  // 刷新配置时恢复已经展开的列表，只有用户主动展开才播放入场动画。
+  panel.toggleAttribute('data-animate-reveal', !view)
   panel.inert = false
   panel.hidden = search.hidden = false
   search.value = view?.query ?? ''
@@ -2217,13 +2223,15 @@ app.addEventListener('mousedown', event => {
 
 const importCode = element<HTMLInputElement>('import-code')
 const importSubmit = element<HTMLButtonElement>('import-submit')
-const importSubmitLabel = element('import-submit-label')
+const previewPanel = element('import-preview')
 let pendingImport: AbortController | undefined
 let importPreview: Scenario | null = null
 
 function setImportBusy(busy: boolean) {
+  previewPanel.inert = busy
+  previewPanel.setAttribute('aria-busy', String(busy))
   importSubmit.disabled = busy || !importCode.value.trim()
-  importSubmitLabel.textContent = busy ? '查询中…' : '导入'
+  importSubmit.setAttribute('aria-busy', String(busy))
 }
 
 function resetImportPreview() {
@@ -2233,18 +2241,21 @@ function resetImportPreview() {
   setImportBusy(false)
   importCode.removeAttribute('aria-invalid')
   element('import-error').textContent = ''
-  element('import-preview').hidden = true
+  previewPanel.hidden = true
 }
 
 async function renderImportPreview() {
-  resetImportPreview()
   const code = importCode.value.replace(/\s/g, '')
   const errorArea = element('import-error')
   if (!isShareCode(code)) {
+    resetImportPreview()
     importCode.setAttribute('aria-invalid', 'true')
     errorArea.textContent = '请输入 16 位字母数字方案码。'
     return
   }
+  // 输入变化时已清空预览，重复查询同一个码时保留原来的布局。
+  errorArea.textContent = ''
+  importPreview = null
   const request = new AbortController()
   pendingImport = request
   setImportBusy(true)
@@ -2259,9 +2270,11 @@ async function renderImportPreview() {
     const comparison = element('import-compare')
     comparison.hidden = !current().operator || !availablePlans(state)
     comparison.textContent = '添加为对比方案'
-    element('import-preview').hidden = false
+    previewPanel.hidden = false
   } catch (error) {
-    if (!request.signal.aborted) errorArea.textContent = error instanceof Error ? error.message : '无法导入方案。'
+    if (request.signal.aborted) return
+    previewPanel.hidden = true
+    errorArea.textContent = error instanceof Error ? error.message : '无法导入方案。'
   } finally {
     if (pendingImport === request) {
       pendingImport = undefined
@@ -2993,12 +3006,17 @@ async function openLinkedShare() {
   linkedShareRequest?.abort()
   linkedShareRequest = undefined
   const hash = location.hash
-  if (hash === '#records') {
-    selectView(recordsTab)
+  const code = new URLSearchParams(hash.slice(1)).get('s')
+  if (code === null) {
+    if (lastOutputKey === undefined) refresh()
+    if (hash === '#records') selectView(recordsTab)
     return
   }
-  const code = new URLSearchParams(hash.slice(1)).get('s')
-  if (code === null) return
+  // 分享链接首屏只渲染最终方案，失败或撤销链接时再显示本地工作区。
+  if (lastOutputKey === undefined) {
+    calculatorPanel.setAttribute('aria-busy', 'true')
+    element('share-copy-actions').hidden = true
+  }
   const request = new AbortController()
   linkedShareRequest = request
   const previousWorkspace = JSON.stringify(state)
@@ -3016,7 +3034,10 @@ async function openLinkedShare() {
     }
   } finally {
     stopLoading()
-    if (linkedShareRequest === request) linkedShareRequest = undefined
+    if (linkedShareRequest === request) {
+      linkedShareRequest = undefined
+      if (lastOutputKey === undefined) refresh()
+    }
   }
 }
 
@@ -3108,5 +3129,4 @@ calculatorTab.parentElement!.addEventListener('keydown', event => {
   target.focus()
 })
 
-refresh()
 void openLinkedShare()

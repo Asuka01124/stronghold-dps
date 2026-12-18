@@ -15,6 +15,13 @@
 }
 .garrison-scan-frame:has(img[hidden]) { background: var(--control-hover); }
 .garrison-scan-frame img { display: block; width: 132px; height: 132px; image-rendering: pixelated; }
+@media (prefers-reduced-motion: no-preference) {
+  .garrison-scan-frame { transition: background-color var(--dropdown-duration) ease-out; }
+  .garrison-scan-frame img { transition: opacity var(--dropdown-duration) ease-out; }
+  @starting-style {
+    .garrison-scan-frame img:not([hidden]) { opacity: 0; }
+  }
+}
 .garrison-scan-copy, .garrison-completion { display: grid; gap: 6px; }
 .garrison-scan-copy .dialog-button { justify-self: start; }
 .garrison-scan-progress {

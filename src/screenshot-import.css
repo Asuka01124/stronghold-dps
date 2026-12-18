@@ -49,6 +49,28 @@
 .ocr-drop span { font-size: var(--font-small); color: var(--muted); }
 .ocr-message { margin: 8px 0 14px; font-size: var(--font-small); }
 .ocr-error { color: #a33131; }
+.ocr-reading {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: fit-content;
+  height: fit-content;
+  max-width: calc(100% - 28px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 7px;
+  background: white;
+  font-size: var(--font-control);
+  pointer-events: none;
+}
+.ocr-dialog:has(.ocr-results[hidden]) .ocr-reading { background: transparent; inset-block-start: 32px; }
+.ocr-dialog:has(.ocr-reading:not([hidden])) :is(.ocr-drop > *, .ocr-message) { opacity: 0; }
+.ocr-results[inert], .ocr-selection-footer[inert] { opacity: .2; }
+@media (prefers-reduced-motion: no-preference) {
+  .ocr-reading svg { animation: notice-spin .8s linear infinite; }
+}
 .ocr-results { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: 24px; align-items: start; }
 .ocr-results h3 { min-height: 0; margin-bottom: 10px; }
 .ocr-cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; }

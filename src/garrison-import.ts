@@ -3,7 +3,8 @@ import qrcode from 'qrcode-generator'
 import { saveGarrisonCache } from './garrison-cache'
 import { readGarrisonRecords } from './garrison-records'
 import { credentialVault, VAULT_PIN_MIN, type VaultStatus } from './cred-vault'
-import { scanAvailable, syncFromCred, syncGarrison } from './skland-sync'
+import { createDialogResize } from './dialog-motion'
+import { scanAvailable, syncFromCred, syncGarrison, type SyncResult } from './skland-sync'
 
 const dayFormat = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
 
@@ -12,6 +13,8 @@ type Authorization =
   | { kind: 'expired' }
   | { kind: 'locked'; vault: VaultStatus }
   | { kind: 'ready'; cred: string; vault?: VaultStatus }
+
+type AuthorizationView = Exclude<Authorization, { kind: 'ready' }> | { kind: 'ready' }
 
 const authorizationActions = {
   'signed-out': scanAvailable
@@ -92,6 +95,7 @@ export function mountGarrisonSync(host: HTMLElement, syncTrigger: HTMLButtonElem
     </form>`
   host.append(dialog)
 
+  const resizeDialog = createDialogResize(dialog)
   const title = dialog.querySelector<HTMLElement>('#garrison-title')!
   const form = dialog.querySelector<HTMLFormElement>('form')!
   const status = dialog.querySelector<HTMLElement>('[data-status]')!
@@ -120,6 +124,7 @@ export function mountGarrisonSync(host: HTMLElement, syncTrigger: HTMLButtonElem
   let sessionCred = ''
   let authorizationRequest = 0
   let authorizationTimer: number | undefined
+  let entryView: AuthorizationView = { kind: 'signed-out' }
 
   function showCredPanel(hint: string) {
     credPanel.hidden = false
@@ -131,8 +136,7 @@ export function mountGarrisonSync(host: HTMLElement, syncTrigger: HTMLButtonElem
     vaultExpiry.textContent = `本地凭证保存至 ${dayFormat.format(status.expiresAt)}`
     pinInput.value = ''
     retry.hidden = !recovering
-    const focus = recovering ? vaultForget : pinInput
-    focus.focus()
+    if (recovering) vaultForget.focus()
   }
 
   function hideVaultPanel() {
@@ -163,6 +167,7 @@ export function mountGarrisonSync(host: HTMLElement, syncTrigger: HTMLButtonElem
     const authorization = await readAuthorization()
     if (current !== authorizationRequest) return authorization
     const action = authorizationActions[authorization.kind]
+    entryView = authorization.kind === 'ready' ? { kind: 'ready' } : authorization
     syncTrigger.textContent = action.label
     syncTrigger.disabled = false
     if (!dialog.open) title.textContent = action.title
@@ -175,16 +180,6 @@ export function mountGarrisonSync(host: HTMLElement, syncTrigger: HTMLButtonElem
       authorizationTimer = window.setTimeout(() => { void refreshAuthorization() }, delay)
     }
     return authorization
-  }
-
-  /** 授权成功后，如果这台设备还没保存过凭证，就邀请用户设一个 PIN */
-  async function offerRemember() {
-    if (!capturedCred) return
-    const currentRequest = request
-    const status = await vaultStatusSafe()
-    if (!dialog.open || currentRequest !== request || !status || (status.exists && !status.expired)) return
-    rememberPanel.hidden = false
-    pinNew.value = ''
   }
 
   async function savePin() {
@@ -201,17 +196,18 @@ export function mountGarrisonSync(host: HTMLElement, syncTrigger: HTMLButtonElem
     try {
       await credentialVault().save(cred, pin)
       if (sessionCred === cred) sessionCred = ''
-      void refreshAuthorization()
+      const authorization = await refreshAuthorization()
       if (!dialog.open || currentRequest !== request) return
-      pinNew.value = ''
-      rememberPanel.hidden = true
-      const status = await vaultStatusSafe()
-      if (!dialog.open || currentRequest !== request) return
-      deviceSaved.hidden = false
-      deviceSaved.textContent = status?.exists
-        ? `已记住此设备 · ${dayFormat.format(status.expiresAt)} 前可用 PIN 同步`
-        : '已记住此设备'
-      message('')
+      const vault = 'vault' in authorization ? authorization.vault : undefined
+      resizeDialog(() => {
+        pinNew.value = ''
+        rememberPanel.hidden = true
+        deviceSaved.hidden = false
+        deviceSaved.textContent = vault
+          ? `已记住此设备 · ${dayFormat.format(vault.expiresAt)} 前可用 PIN 同步`
+          : '已记住此设备'
+        message('')
+      })
       finish.focus({ preventScroll: true })
     } catch (error) {
       if (!dialog.open || currentRequest !== request) return
@@ -230,17 +226,31 @@ export function mountGarrisonSync(host: HTMLElement, syncTrigger: HTMLButtonElem
     active.classList.toggle('ocr-error', error)
   }
 
-  function showSyncedRecords(result: ReturnType<typeof readGarrisonRecords>, nickname?: string) {
+  async function completeSync({ normalized, nickname }: SyncResult, cred: string, currentRequest: number, fromVault = false) {
+    const result = readGarrisonRecords(normalized)
+    // 保持读取中的布局，等设备状态明确后再一起展示同步结果和 PIN 设置。
+    const vault = cred ? await vaultStatusSafe() : null
+    if (!dialog.open || currentRequest !== request) return
+    capturedCred = cred
+    if (fromVault) void extendVault(cred).then(refreshAuthorization)
+    else {
+      sessionCred = cred
+      void refreshAuthorization()
+    }
     const savedAt = saveGarrisonCache(result.snapshot)
     onSync(result, savedAt)
-    retry.hidden = true
-    finish.hidden = false
-    completion.hidden = false
-    const count = result.records.length
-      ? [nickname, `${result.records.length} 局战绩`].filter(Boolean).join(' · ')
-      : '没有读到逐局战绩。'
-    syncSummary.textContent = count
-    message(savedAt === null ? '本次战绩仅在当前页面可用。' : '')
+    resizeDialog(() => {
+      closeSync()
+      hideVaultPanel()
+      credInput.value = pinNew.value = ''
+      credPanel.hidden = retry.hidden = true
+      finish.hidden = completion.hidden = false
+      rememberPanel.hidden = !vault || (vault.exists && !vault.expired)
+      syncSummary.textContent = result.records.length
+        ? [nickname, `${result.records.length} 局战绩`].filter(Boolean).join(' · ')
+        : '没有读到逐局战绩。'
+      message(savedAt === null ? '本次战绩仅在当前页面可用。' : '')
+    })
     finish.focus({ preventScroll: true })
   }
 
@@ -301,18 +311,31 @@ export function mountGarrisonSync(host: HTMLElement, syncTrigger: HTMLButtonElem
     image.removeAttribute('src')
   }
 
-  async function startSync() {
-    capturedCred = ''
-    closeSync()
-    const currentRequest = ++request
-    const controller = new AbortController()
-    session = controller
-    retry.disabled = true
-    credPanel.hidden = true
-    credInput.value = ''
+  function showScanPlaceholder() {
     scanPanel.hidden = false
     restart.hidden = image.hidden = true
     message('正在生成二维码…')
+  }
+
+  function beginSync(prepare: () => void) {
+    const currentRequest = ++request
+    resizeDialog(() => {
+      closeSync()
+      retry.disabled = true
+      prepare()
+    })
+    const controller = new AbortController()
+    session = controller
+    return { currentRequest, controller }
+  }
+
+  async function startSync() {
+    capturedCred = ''
+    const { currentRequest, controller } = beginSync(() => {
+      credPanel.hidden = true
+      credInput.value = ''
+      showScanPlaceholder()
+    })
     try {
       const result = await syncGarrison({
         signal: controller.signal,
@@ -337,45 +360,56 @@ export function mountGarrisonSync(host: HTMLElement, syncTrigger: HTMLButtonElem
         },
       })
       if (!dialog.open || request !== currentRequest) return
-      const records = readGarrisonRecords(result.normalized)
-      closeSync()
-      sessionCred = capturedCred
-      void refreshAuthorization()
-      showSyncedRecords(records, result.nickname)
-      void offerRemember()
+      await completeSync(result, capturedCred, currentRequest)
     } catch (error) {
       if (!dialog.open || request !== currentRequest || controller.signal.aborted) return
-      stopCountdown()
-      image.hidden = true
-      restart.hidden = false
-      message(error instanceof Error ? error.message : '同步失败，请重试。', true)
-      showCredPanel('扫码链路没有连上。如果这是纯静态部署，请直接粘贴 cred 读取。')
-      restart.focus()
+      resizeDialog(() => {
+        stopCountdown()
+        image.hidden = true
+        restart.hidden = false
+        message(error instanceof Error ? error.message : '同步失败，请重试。', true)
+        showCredPanel('扫码链路没有连上。如果这是纯静态部署，请直接粘贴 cred 读取。')
+      })
+      restart.focus({ preventScroll: true })
     } finally {
       if (request === currentRequest) retry.disabled = false
     }
   }
 
+  function prepareAuthorization(view: AuthorizationView) {
+    title.textContent = authorizationActions[view.kind].title
+    hideVaultPanel()
+    credPanel.hidden = scanPanel.hidden = retry.hidden = true
+    message('')
+    if (view.kind === 'locked') showVaultPanel(view.vault)
+    else if (view.kind === 'ready') message('正在读取本赛季战绩…')
+    else if (scanAvailable) showScanPlaceholder()
+    else showCredPanel('这个页面是纯静态部署，没有扫码需要的反向代理。粘贴 cred 一样能读到战绩。')
+  }
+
   async function openAuthorization() {
     const currentRequest = ++request
-    hideVaultPanel()
-    retry.hidden = true
-    message('正在检查设备授权…')
+    // 先按入口排好首帧，等本次设备检查完成后再允许输入。
+    const preview = entryView
+    vaultPanel.inert = credPanel.inert = true
+    resizeDialog(() => prepareAuthorization(preview))
+    if (!dialog.open) dialog.showModal()
     const authorization = await refreshAuthorization()
     if (!dialog.open || request !== currentRequest) return
-    title.textContent = authorizationActions[authorization.kind].title
+    if (authorization.kind !== preview.kind || (authorization.kind === 'locked' && preview.kind === 'locked'
+      && authorization.vault.expiresAt !== preview.vault.expiresAt)) {
+      resizeDialog(() => prepareAuthorization(authorization))
+    }
+    vaultPanel.inert = credPanel.inert = false
     if (authorization.kind === 'ready') {
       return startCred(authorization.cred, authorization.vault ? 'vault' : 'session')
     }
     if (authorization.kind === 'locked') {
-      showVaultPanel(authorization.vault)
-      message('')
+      pinInput.focus({ preventScroll: true })
       return
     }
     if (scanAvailable) return startSync()
-    showCredPanel('这个页面是纯静态部署，没有扫码需要的反向代理。粘贴 cred 一样能读到战绩。')
-    message('')
-    credInput.focus()
+    credInput.focus({ preventScroll: true })
   }
 
   void refreshAuthorization()
@@ -383,7 +417,6 @@ export function mountGarrisonSync(host: HTMLElement, syncTrigger: HTMLButtonElem
   window.addEventListener('pageshow', () => { void refreshAuthorization() })
   syncTrigger.addEventListener('click', () => {
     if (dialog.open) return
-    dialog.showModal()
     void openAuthorization()
   })
   retry.addEventListener('click', () => { void openAuthorization() })
@@ -420,7 +453,7 @@ export function mountGarrisonSync(host: HTMLElement, syncTrigger: HTMLButtonElem
     }
     pinUnlock.disabled = true
     const currentRequest = ++request
-    message('正在解锁…')
+    resizeDialog(() => message('正在解锁…'))
     try {
       const cred = await credentialVault().unlock(pin)
       void refreshAuthorization()
@@ -458,11 +491,13 @@ export function mountGarrisonSync(host: HTMLElement, syncTrigger: HTMLButtonElem
       vaultForget.disabled = false
     }
     if (!dialog.open || request !== currentRequest) return
-    hideVaultPanel()
-    rememberPanel.hidden = true
-    capturedCred = ''
-    message('已忘记此设备。')
-    showRetry('signed-out')
+    resizeDialog(() => {
+      hideVaultPanel()
+      rememberPanel.hidden = true
+      capturedCred = ''
+      message('已忘记此设备。')
+      showRetry('signed-out')
+    })
   }
 
   function showRetry(kind: Authorization['kind']) {
@@ -487,13 +522,10 @@ export function mountGarrisonSync(host: HTMLElement, syncTrigger: HTMLButtonElem
       credInput.focus()
       return
     }
-    closeSync()
-    const currentRequest = ++request
-    const controller = new AbortController()
-    session = controller
-    retry.disabled = true
-    if (origin === 'paste') credApply.disabled = true
-    message(origin === 'paste' ? '正在验证凭证…' : '正在读取本赛季战绩…')
+    const { currentRequest, controller } = beginSync(() => {
+      if (origin === 'paste') credApply.disabled = true
+      message(origin === 'paste' ? '正在验证凭证…' : '正在读取本赛季战绩…')
+    })
     try {
       const result = await syncFromCred(cred, {
         signal: controller.signal,
@@ -503,19 +535,7 @@ export function mountGarrisonSync(host: HTMLElement, syncTrigger: HTMLButtonElem
         },
       })
       if (!dialog.open || request !== currentRequest) return
-      const records = readGarrisonRecords(result.normalized)
-      capturedCred = cred
-      if (origin === 'vault') {
-        hideVaultPanel()
-        void extendVault(cred).then(refreshAuthorization)
-      } else {
-        sessionCred = cred
-        credInput.value = ''
-        credPanel.hidden = true
-        void refreshAuthorization()
-      }
-      showSyncedRecords(records, result.nickname)
-      void offerRemember()
+      await completeSync(result, cred, currentRequest, origin === 'vault')
     } catch (error) {
       if (!dialog.open || request !== currentRequest || controller.signal.aborted) return
       const reason = error instanceof Error ? error.message : '读取失败，请重试。'

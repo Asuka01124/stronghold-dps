@@ -1,6 +1,8 @@
 import './screenshot-import.css'
 import type { BondSetting, Scenario } from './calculator'
 import { bonds, catalog, modeledBonds, modules, operators } from './catalog'
+import { createDialogResize } from './dialog-motion'
+import { icon } from './icons'
 import { bondIconUrl } from './ocr-image-assets'
 import { planScreenshotBonds, screenshotRosterCounts } from './screenshot-bonds'
 import type { ScreenshotBond, ScreenshotCard } from './screenshot-layout'
@@ -91,6 +93,7 @@ export function mountScreenshotImport(
         <p class="records-note" role="status"></p>
         <button class="dialog-button dialog-primary" type="submit" disabled>计算</button>
       </footer>
+      <div class="ocr-reading" role="status" hidden>${icon('loading')}<span></span></div>
     </form>`
   host.append(dialog)
 
@@ -102,6 +105,9 @@ export function mountScreenshotImport(
   host.append(veil)
 
   const form = dialog.querySelector<HTMLFormElement>('form')!
+  const resizeDialog = createDialogResize(dialog)
+  const reading = dialog.querySelector<HTMLElement>('.ocr-reading')!
+  const progress = reading.querySelector('span')!
   const input = dialog.querySelector<HTMLInputElement>('.ocr-file')!
   const choose = dialog.querySelector<HTMLButtonElement>('.ocr-drop')!
   const change = dialog.querySelector<HTMLButtonElement>('[data-ocr="upload"]')!
@@ -136,6 +142,14 @@ export function mountScreenshotImport(
     message.textContent = text
     message.hidden = !text
     message.classList.toggle('ocr-error', error)
+  }
+
+  function setReading(text: string) {
+    // 识别期间保持上传区或上一张截图的尺寸，禁止操作旧结果。
+    reading.hidden = !text
+    progress.textContent = text
+    results.inert = footer.inert = Boolean(text)
+    if (text) submit.disabled = true
   }
 
   function resetResults() {
@@ -272,22 +286,19 @@ export function mountScreenshotImport(
 
   async function read(file: File) {
     const job = ++sequence
-    resetResults()
-    choose.hidden = true
-    change.hidden = false
-    showMessage('正在读取图片…')
+    setReading('正在读取图片…')
     try {
       // 先拷贝文件内容，再等待识别模块加载。剪贴板和临时文件的引用可能失效。
       const image = await readImageBytes(file)
       if (job !== sequence) return
-      showMessage('正在定位盟约和干员卡片…')
+      progress.textContent = '正在定位盟约和干员卡片…'
       const { readScreenshotLayout } = await import('./screenshot-layout').catch(() => {
         throw new Error('截图识别组件加载失败，请刷新页面后重试。')
       })
       const report = await readScreenshotLayout(image)
       if (job !== sequence) return
       if (!report.cards.length) throw new Error('未识别到可导入的干员，请更换截图。')
-      showMessage('正在识别干员和盟约层数…')
+      progress.textContent = '正在识别干员和盟约层数…'
       const [digits, portraits] = await Promise.allSettled([
         import('./screenshot-recognition').then(({ readBondDigits }) => readBondDigits(report)),
         import('./screenshot-portraits').then(async ({ matchScreenshotOperators, portraitUrl }) => {
@@ -297,23 +308,36 @@ export function mountScreenshotImport(
       ])
       if (job !== sequence) return
       if (portraits.status === 'rejected') throw new Error('干员头像加载失败，请刷新页面后重试。')
-      cards = report.cards.filter((card): card is MatchedCard => Boolean(card.operatorId))
-      if (!cards.length) throw new Error('未识别到可导入的干员，请更换截图。')
-      recognizedBonds = report.bonds
-      rosterCounts = screenshotRosterCounts(report.cards)
-      drawCards(portraits.value)
-      drawBonds()
-      const warnings = []
-      if (cards.length < report.cards.length) warnings.push(`${report.cards.length - cards.length} 张干员卡片未识别`)
-      if (digits.status === 'rejected') warnings.push('盟约层数识别未完成，请核对应用预览')
-      showMessage(warnings.join('。'), digits.status === 'rejected')
-      results.hidden = footer.hidden = false
-      dialog.querySelector('.ocr-body')?.scrollTo(0, 0)
+      const matched = report.cards.filter((card): card is MatchedCard => Boolean(card.operatorId))
+      if (!matched.length) throw new Error('未识别到可导入的干员，请更换截图。')
+      resizeDialog(() => {
+        resetResults()
+        setReading('')
+        choose.hidden = true
+        change.hidden = false
+        cards = matched
+        recognizedBonds = report.bonds
+        rosterCounts = screenshotRosterCounts(report.cards)
+        drawCards(portraits.value)
+        drawBonds()
+        // 提前展示首名干员的详情，勾选仍由用户决定。
+        previewCard(cards[0])
+        const warnings = []
+        if (cards.length < report.cards.length) warnings.push(`${report.cards.length - cards.length} 张干员卡片未识别`)
+        if (digits.status === 'rejected') warnings.push('盟约层数识别未完成，请核对应用预览')
+        showMessage(warnings.join('。'), digits.status === 'rejected')
+        results.hidden = footer.hidden = false
+        dialog.querySelector('.ocr-body')?.scrollTo(0, 0)
+      })
     } catch (error) {
       if (job !== sequence) return
-      choose.hidden = false
-      change.hidden = true
-      showMessage(error instanceof Error && error.name === 'Error' ? error.message : '处理图片时出错，请刷新页面后重试。', true)
+      resizeDialog(() => {
+        resetResults()
+        setReading('')
+        choose.hidden = false
+        change.hidden = true
+        showMessage(error instanceof Error && error.name === 'Error' ? error.message : '处理图片时出错，请刷新页面后重试。', true)
+      })
     }
   }
 
@@ -333,6 +357,7 @@ export function mountScreenshotImport(
   for (const trigger of triggers) trigger.addEventListener('click', () => open())
   dialog.addEventListener('close', () => {
     sequence++
+    setReading('')
     resetResults()
     input.value = ''
     choose.hidden = false
@@ -369,23 +394,25 @@ export function mountScreenshotImport(
     if (!selected) return
     const next = cards.find(card => card.slot === Number(selected.dataset.slot))
     if (!next) return
-    const selection = previewCard(next)
-    if (selectedCards.has(next.slot)) selectedCards.delete(next.slot)
-    else if (selectedCards.size < remainingPlans()) selectedCards.set(next.slot, selection)
-    else {
-      updateSelection(`当前只可新增 ${remainingPlans()} 套方案`)
-      return
-    }
-    selected.setAttribute('aria-pressed', String(selectedCards.has(next.slot)))
-    updateSelection()
+    resizeDialog(() => {
+      const selection = previewCard(next)
+      if (selectedCards.has(next.slot)) selectedCards.delete(next.slot)
+      else if (selectedCards.size < remainingPlans()) selectedCards.set(next.slot, selection)
+      else {
+        updateSelection(`当前只可新增 ${remainingPlans()} 套方案`)
+        return
+      }
+      selected.setAttribute('aria-pressed', String(selectedCards.has(next.slot)))
+      updateSelection()
+    })
   })
-  keepBonds.addEventListener('change', drawBonds)
+  keepBonds.addEventListener('change', () => resizeDialog(drawBonds))
   bondList.addEventListener('change', event => {
     const input = event.target
     if (!(input instanceof HTMLInputElement) || !input.dataset.ocrBond) return
     const id = input.dataset.ocrBond
     bondOverrides.set(id, input.checked)
-    drawBonds()
+    resizeDialog(drawBonds)
     bondList.querySelector<HTMLInputElement>(`[data-ocr-bond="${id}"]`)?.focus({ preventScroll: true })
   })
   form.addEventListener('submit', event => {
