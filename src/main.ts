@@ -750,7 +750,7 @@ function timelineParameters(scenario: Scenario) {
     : skill === 'skchr_radian_2' ? '每轮三发子弹都命中'
     : skill === 'skchr_phenxi_2' ? 'Boss 命中最远端爆炸'
     : skill === 'skchr_phenxi_3' ? 'Boss 位于主爆点'
-    : skill.startsWith('skchr_leizi2_') ? '模组部署时的初始积蓄已生效'
+    : skill.startsWith('skchr_leizi2_') ? '蓄力达到上限后开技'
     : skill === 'skchr_oblvns_2' ? '处于 Fever'
     : skill === 'skchr_makoto_3' ? '切换为俄耳甫斯'
     : skill === 'skchr_necras_3' ? '特殊仆役已完成一次升级'
@@ -779,7 +779,6 @@ function timelineParameters(scenario: Scenario) {
     : /^skchr_(mgllan_[23]|ling_[123]|radian_[123]|necras_[123])$/.test(skill) ? '能命中 Boss 的召唤物数量'
     : skill === 'skchr_phenxi_2' ? '命中 Boss 的灼痕次数'
     : skill === 'skchr_yato2_3' ? '空中回旋命中次数'
-    : skill === 'skchr_leizi2_3' ? '每次攻击的电流命中次数'
     : skill === 'skchr_oblvns_1' ? '音符命中数'
     : /^skchr_oblvns_[23]$/.test(skill) ? '场上音符数'
     : skill === 'skchr_haruka_2' ? '治疗后能溅射到 Boss 的友军数'
@@ -804,7 +803,17 @@ function timelineParameters(scenario: Scenario) {
     skill === 'skchr_rosmon_3'
       ? conditionField('rosmontis-splash', '其他被阻挡目标的溅射命中 Boss', scenario.rosmontisSplash) : '',
     companion ? conditionField('six-companion', companion, scenario.sixCompanion) : '',
-    special ? conditionField('six-special', special, scenario.sixSpecial) : '',
+    skill === 'skchr_leizi2_3' ? `<div class="leizi-parameters">
+      ${conditionField('six-special', '满蓄力开技', scenario.sixSpecial)}
+      <label class="core-bond-parameter bond-control bond-value">
+        <span class="core-bond-label"><span>每击</span>电流命中</span>
+        <span class="core-bond-value">
+          <input id="six-contacts" type="number" min="0" max="24" step="1" inputmode="numeric"
+            placeholder="自动" title="留空或填 0 自动计算" value="${scenario.sixContacts || ''}">
+          <span aria-hidden="true">次</span>
+        </span>
+      </label>
+    </div>` : special ? conditionField('six-special', special, scenario.sixSpecial) : '',
     labels?.incoming || /^skchr_(hsguma|hsgma2|nian|lessng|crosly|phatm2|wang)_|^skchr_(mudrok_2|rmixer_[13]|dminon_3|mcnist_2|haruka_[23]|mantra_3|oxi_2|excu2_2)$/.test(skill)
       ? number('six-incoming', incoming, scenario.sixIncomingInterval, 0, 60, 0.1, '秒') : '',
     contactName ? number('six-contacts', contactName, scenario.sixContacts, ...numberFields.sixContacts, 1, '') : '',
@@ -862,7 +871,7 @@ const operatorSkillNotes: Partial<Record<string, string>> = {
   skchr_morphs_2: '按普通血条结算。目标进入噩梦后，6 秒内受到相当于最大生命值 40% 的伤害才会惊醒。附近敌人惊醒时也可能波及 Boss，此部分取决于站位。',
   skchr_morphs_3: '默认按单 Boss 直击计算。若第二个目标的溅射也能命中 Boss，可开启额外一段 105% 法术伤害。该段按基础溅射倍率估算。',
   skchr_leizi2_1: '目前按一道斩击计算。多方向斩击重叠时，Boss 可能吃到多道，取决于双方站位。',
-  skchr_leizi2_3: '用「每次攻击的电流命中次数」填写实际叠到 Boss 的电流数。',
+  skchr_leizi2_3: '默认技力就绪即开技，模组初始蓄力自动计入。电流留空或填 0 时按静止地面目标每次吃到四道首跳估算，对空无电流。反弹时可填写总命中数，追加命中按四向均分。',
   skchr_etlchi_2: '两道血镰的路径可以重叠。Boss 能否同时吃到两道取决于落点和站位，本技能的重叠伤害暂未建模。',
   skchr_makoto_1: makotoSplashNote,
   skchr_makoto_2: makotoSplashNote,
@@ -2778,11 +2787,13 @@ function updateParameterInput(input: HTMLInputElement, commit = false) {
     : input.id === 'six-contacts' ? 'sixContacts' : input.id === 'six-self-hp' ? 'sixSelfHp'
     : input.id === 'six-flow-attack' ? 'sixFlowAttack' : input.id === 'six-flow-interval' ? 'sixFlowInterval' : undefined
   if (timedCondition) {
-    if (input.validity.valid && Number.isFinite(input.valueAsNumber)) {
-      scenario[timedCondition] = input.valueAsNumber
+    const auto = timedCondition === 'sixContacts' && scenario.skill === 'skchr_leizi2_3'
+    const value = auto && !input.value ? 0 : input.valueAsNumber
+    if (input.validity.valid && Number.isFinite(value)) {
+      scenario[timedCondition] = value
       renderResult()
     }
-    if (commit) input.value = String(scenario[timedCondition])
+    if (commit) input.value = auto && !scenario[timedCondition] ? '' : String(scenario[timedCondition])
     return
   }
   if (input.id === 'active-bond-kinds') {

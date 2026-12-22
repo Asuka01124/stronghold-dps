@@ -486,6 +486,15 @@ export const leizi: Rule = c => {
   const p = c.skill.params, t = talent(c, '1'), s2 = c.skill.code === 'S2'
   const module = talent(c, '10_root')
   const duration = c.skill.code === 'S1' ? 1 : c.skill.duration
+  const initial = Number(module?.init_atk ?? 0)
+  const openingSeconds = c.conditions.sixSpecial ? Math.max(c.fieldSeconds, (2 - initial) * 20) : c.fieldSeconds
+  const charge = Math.min(2, initial + openingSeconds / 20)
+  // 静止地面目标按每道电流在起点命中一次估算。手动追加的命中按四向均分。
+  const contacts = c.skill.code === 'S3' && !c.target.airborne ? Math.min(24, c.conditions.sixContacts || 4) : 0
+  const currents = Array.from({ length: contacts }, (_, index) => ({
+    scale: p['attack@atk_scale_current'], type: '法术' as const, label: '电流',
+    delay: index % 4 * 0.28 + Math.floor(index / 4) * 0.6,
+  }))
   const interval = Number(t?.interval ?? 1)
   const lightning = Number(t?.atk_scale_t ?? 0)
   const opening = Number(talent(c, '2')?.atk_scale_t2 ?? 0)
@@ -501,12 +510,10 @@ export const leizi: Rule = c => {
   if (c.skill.code === 'S1' && !c.target.airborne) strikes.push({
     ...pulse(c, 0.45, p['attack@atk_scale_s1'] * active, '物理'), attackBonus: 0,
   })
-  return { duration, noAttacks: c.skill.code === 'S1', attackBonus: c.conditions.sixSpecial ? Number(module?.init_atk ?? 0) : 0,
+  return { duration, noAttacks: c.skill.code === 'S1', targetsAir: c.skill.code === 'S3', openingSeconds, attackBonus: charge,
     pulses: strikes, shot: frame => [
       { scale: active * (p['attack@atk_scale_s2'] ?? p['attack@atk_scale_s3']), attackBonus: level(frame) },
-      ...(c.skill.code === 'S3' ? Array.from({ length: c.conditions.sixContacts }, (_, index) => ({
-        scale: p['attack@atk_scale_current'], type: '法术' as const, delay: (index + 1) * 0.6, label: '电流',
-      })) : []),
+      ...currents,
     ] }
 }
 

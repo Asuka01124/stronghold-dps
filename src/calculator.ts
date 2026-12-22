@@ -325,7 +325,7 @@ export function readScenario(input: unknown, allowUnselected = false): Scenario 
     const value = raw[key]
     if (typeof value !== 'number' || !Number.isFinite(value)) continue
     const [min, max] = numberFields[key]
-    const bounded = clamp(value, min, max)
+    const bounded = clamp(value, min, key === 'sixContacts' && result.skill === 'skchr_leizi2_3' ? 24 : max)
     result[key] = key === 'hp' ? bounded : Math.round(bounded)
   }
   if (operator) updateProfile(result)
@@ -1241,6 +1241,8 @@ function calculateBattle(scenario: Scenario, beforeSkillSeconds?: number, swiftR
     ...(model && (model.observationWindow || model.recovery || skill.duration <= 0 && !model.ammo && !model.noAttacks) ? { observationWindow: true } : {}),
     ...(logos ? { firstReadySeconds: logos.firstReadySeconds(missingSp, naturalRate, nextFrames(0)) }
       : lemuen && !lemuenRecovery ? { firstReadySeconds: readyIn }
+      : skill.id.startsWith('skchr_leizi2_') && model && !preparing
+        ? { firstReadySeconds: fieldAge, openingSeconds: fieldAge }
       : scenario.tier < 6 && model
         ? { firstReadySeconds: model.firstReadySeconds ?? (model.recovery
           ? timeline?.skillStarts?.[0] === undefined ? undefined : timeline.skillStarts[0] / bossFps

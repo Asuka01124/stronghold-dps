@@ -10,6 +10,29 @@ const input = (operator, skill, options = {}) => calculator.readScenario({
 })
 const closeTo = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8, `${actual} 不等于 ${expected}`)
 
+test('司霆惊蛰四向电流独立触发奥术，技能窗口截断末尾电流', () => {
+  const scenario = share.readScenarioCode('SD5ElIbzHTsWZA1CdYfkdcHtMJ3UytAE5OjaryrL0JnKN')
+  const run = options => calculator.calculate({ ...scenario, ...options })
+  const result = run({})
+  const hits = (r, label) => r.rows.find(row => row.label === label)?.hits ?? 0
+  assert.equal(result.shots, 48)
+  assert.equal(hits(result, '电流'), 187)
+  assert.equal(run({ sixContacts: 4 }).dps, result.dps)
+  const single = run({ sixContacts: 1 })
+  closeTo(hits(result, '奥术附伤') - hits(single, '奥术附伤'), 187 - 48)
+  const air = run({ boss: 'enemy_10028_vtswd:0', sixContacts: 8 })
+  assert.ok(air.shots > 0)
+  assert.equal(hits(air, '电流'), 0)
+  assert.equal(hits(air, '落雷'), 0)
+  for (const [moduleId, full] of [[scenario.moduleId, 20], ['', 40]]) {
+    const ready = run({ moduleId })
+    const charged = run({ moduleId, sixSpecial: true })
+    assert.equal(ready.firstReadySeconds, 19)
+    assert.equal(charged.firstReadySeconds, full)
+    closeTo(charged.attack - ready.attack, (moduleId ? 413 : 371) * (full - 19) / 20)
+  }
+})
+
 test('妮芙二技能对同一目标结算直击和溅射，第二段触发凋亡时保留完整持续伤害', () => {
   const run = options => calculator.calculate(input('chess_char_6_10_a', 'nymph_2', options))
   const solo = run({ boss: 'trainingDummy' })

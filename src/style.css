@@ -327,7 +327,14 @@ span.selection-tag--pending { cursor: help; }
 .bond-value > .core-bond-value { display: flex; align-items: center; gap: 4px; white-space: nowrap; color: inherit; }
 .core-bond-value > span { color: var(--muted); }
 #lappland-parameters .bond-value { --bond-value-width: 4ch; }
-.keyboard-navigation :is(#bond-parameters, #morphs-parameters, #lappland-parameters, #gear-parameters) .bond-value:has(input:focus-visible) {
+.leizi-parameters { display: flex; flex-wrap: wrap; gap: 5px; }
+.leizi-parameters .bond-value { flex: 1 1 12em; max-inline-size: 16em; }
+.leizi-parameters input:placeholder-shown + span { display: none; }
+@media (max-width: 360px) {
+  .leizi-parameters .bond-value { flex-basis: 8em; --bond-value-width: 2.25em; }
+  .leizi-parameters .core-bond-label > span { display: none; }
+}
+.keyboard-navigation :is(#bond-parameters, #morphs-parameters, #lappland-parameters, #gear-parameters, .leizi-parameters) .bond-value:has(input:focus-visible) {
   outline: 2px solid #8a8a8a; outline-offset: -2px;
 }
 :is(.bond-value input, #carrion-stacks)::-webkit-inner-spin-button { appearance: none; }
