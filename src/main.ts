@@ -809,11 +809,11 @@ function timelineParameters(scenario: Scenario) {
         <span class="core-bond-label"><span>每击</span>电流命中</span>
         <span class="core-bond-value">
           <input id="six-contacts" type="number" min="0" max="24" step="1" inputmode="numeric"
-            placeholder="自动" title="留空或填 0 自动计算" value="${scenario.sixContacts || ''}">
+            aria-describedby="six-contacts-error" placeholder="自动" title="上限 24 次，留空或填 0 自动计算" value="${scenario.sixContacts || ''}">
           <span aria-hidden="true">次</span>
         </span>
       </label>
-    </div>` : special ? conditionField('six-special', special, scenario.sixSpecial) : '',
+    </div><p id="six-contacts-error" class="bond-error" role="status"></p>` : special ? conditionField('six-special', special, scenario.sixSpecial) : '',
     labels?.incoming || /^skchr_(hsguma|hsgma2|nian|lessng|crosly|phatm2|wang)_|^skchr_(mudrok_2|rmixer_[13]|dminon_3|mcnist_2|haruka_[23]|mantra_3|oxi_2|excu2_2)$/.test(skill)
       ? number('six-incoming', incoming, scenario.sixIncomingInterval, 0, 60, 0.1, '秒') : '',
     contactName ? number('six-contacts', contactName, scenario.sixContacts, ...numberFields.sixContacts, 1, '') : '',
@@ -2669,21 +2669,15 @@ function setBondError(error: HTMLElement, message: string) {
   }
 }
 
-function updateBondInput(scenario: Scenario, input: HTMLInputElement, commit: boolean) {
-  const id = input.dataset.bond
-  if (!id) return false
-  const setting = scenario.bondSettings[id]
-  if (!setting) return true
-  const [min, max] = bondNumberFields.stacks
-  const value = input.valueAsNumber
-  const error = element(`bond-error-${id}`)
+function rejectInvalidCount(input: HTMLInputElement, commit: boolean, error: HTMLElement,
+  previous: string, name: string, unit: string) {
   clearTimeout(bondErrorTimers.get(error))
   bondErrorTimers.delete(error)
   if (!input.validity.valid) {
-    const reason = value > max ? `上限为 ${max} 层` : `层数须为 ${min} 至 ${max} 的整数`
-    setBondError(error, `${reason}，已保留 ${setting.stacks} 层。`)
+    const reason = input.validity.rangeOverflow ? `上限为 ${input.max} ${unit}` : `${name}须为 ${input.min} 至 ${input.max} 的整数`
+    setBondError(error, `${reason}，已保留${previous ? ` ${previous} ${unit}` : '自动计算'}。`)
     if (commit) {
-      input.value = String(setting.stacks)
+      input.value = previous
       input.removeAttribute('aria-invalid')
       bondErrorTimers.set(error, setTimeout(() => {
         setBondError(error, '')
@@ -2696,6 +2690,16 @@ function updateBondInput(scenario: Scenario, input: HTMLInputElement, commit: bo
   }
   setBondError(error, '')
   input.removeAttribute('aria-invalid')
+  return false
+}
+
+function updateBondInput(scenario: Scenario, input: HTMLInputElement, commit: boolean) {
+  const id = input.dataset.bond
+  if (!id) return false
+  const setting = scenario.bondSettings[id]
+  if (!setting) return true
+  if (rejectInvalidCount(input, commit, element(`bond-error-${id}`), String(setting.stacks), '层数', '层')) return true
+  const value = input.valueAsNumber
   if (Number.isFinite(value)) setting.stacks = value
   if (commit) input.value = String(setting.stacks)
   renderResult()
@@ -2788,6 +2792,7 @@ function updateParameterInput(input: HTMLInputElement, commit = false) {
     : input.id === 'six-flow-attack' ? 'sixFlowAttack' : input.id === 'six-flow-interval' ? 'sixFlowInterval' : undefined
   if (timedCondition) {
     const auto = timedCondition === 'sixContacts' && scenario.skill === 'skchr_leizi2_3'
+    if (auto && rejectInvalidCount(input, commit, element('six-contacts-error'), String(scenario.sixContacts || ''), '命中次数', '次')) return
     const value = auto && !input.value ? 0 : input.valueAsNumber
     if (input.validity.valid && Number.isFinite(value)) {
       scenario[timedCondition] = value

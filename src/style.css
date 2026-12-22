@@ -328,6 +328,7 @@ span.selection-tag--pending { cursor: help; }
 .core-bond-value > span { color: var(--muted); }
 #lappland-parameters .bond-value { --bond-value-width: 4ch; }
 .leizi-parameters { display: flex; flex-wrap: wrap; gap: 5px; }
+#six-contacts-error { grid-column: 1; }
 .leizi-parameters .bond-value { flex: 1 1 12em; max-inline-size: 16em; }
 .leizi-parameters input:placeholder-shown + span { display: none; }
 @media (max-width: 360px) {
